@@ -441,7 +441,8 @@ func TestApprove_ConcurrentBudgetUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		<-done
-		if !policy.Refuse(policy.CodeInvalidTransition).Is(derr) && !policy.Refuse(policy.CodeProofStale).Is(derr) {
+		if !policy.Refuse(policy.CodeInvalidTransition).Is(derr) && !policy.Refuse(policy.CodeProofStale).Is(derr) &&
+			!policy.Refuse(policy.CodeProofChanged).Is(derr) { // P-AC16: any of the three
 			t.Fatalf("approval after budget update: %v", derr)
 		}
 		if f.status(t, c.ID) != policy.Stale {
