@@ -15,7 +15,7 @@ These files are pgairlock's public contract (JSON Schema draft 2020-12). Go type
 
 ## Fingerprints
 
-- **Canonical JSON**: object keys sorted, no insignificant whitespace, no HTML escaping, numbers as encoded by Go's `encoding/json`. Lists are always `[]`, never `null`. Attack parameter numbers and observation values keep their JSON literal (integers above 2^53 are not rounded); observation values are compared exactly.
+- **Canonical JSON**: object keys sorted, no insignificant whitespace, no HTML escaping, numbers as encoded by Go's `encoding/json`. Lists are always `[]`, never `null`. Attack parameter numbers, observation values, `offered_qps`, `completed_qps` and `cost_usd` keep their JSON literal (integers above 2^53 are not rounded); observation values are compared exactly.
 - **`manifest_sha`** = `sha256:` + hex sha256 of the canonical manifest. Rules and attacks are sorted by id, then version, before hashing; files keep execution order. Any edit to a migration file changes it, which makes an earlier proof `stale`.
 - **`proof_digest`** = `sha256:` + hex sha256 of the canonical proof with the `proof_digest` field removed. An approval binds to this value.
 
@@ -34,7 +34,9 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - a supported non-budget invariant fails its predicate over observations of its subject, whatever the stated status says: `no_invalid_index` needs `invalid_indexes_after_repair` = 0, `old_app_queries_ok` needs `old_app_query_errors` = 0, `rows_preserved` needs `row_count_before` = `row_count_after`. A lower-bound count `v` means "at least `v`": `rows_preserved` is red as soon as the counts cannot be equal (before ≥ 1000, after 999), amber while they could be;
 - an attack `broke` a required invariant, or an invariant the proof does not declare;
 - a `held` attack's evidence fails the predicate (or the declared budget) of the invariant the attack names, when that invariant is required or not declared;
-- a `create_index_concurrently` statement runs in a file (`statements[].file`) that is `transactional`, or names a repeated file name of which any copy is `transactional`. JSON Schema cannot cross-reference files, so only code checks this.
+- a trial reports `migration_completed: true` together with a `migration_error` (contradictory; the schema also rejects it);
+- a `*_concurrently` statement that PostgreSQL refuses inside a transaction block (`create_index_concurrently`, `drop_index_concurrently`, `reindex_concurrently`, `detach_partition_concurrently`, and any unknown `*_concurrently` form, fail closed) runs in a `transactional` file (`statements[].file`), or names a repeated file name of which any copy is `transactional`. `refresh_materialized_view_concurrently` is allowed in a transaction block. JSON Schema cannot cross-reference files, so only code checks this;
+- a known concurrent statement declares a lock other than the one it takes (`EXCLUSIVE` for `refresh_materialized_view_concurrently`, `SHARE UPDATE EXCLUSIVE` for the others).
 
 **Amber** when the proof is not red and any of these holds:
 - a required invariant is `unobserved`, has no evidence, cites an observation that does not exist, or has no usable applicable measurement (wrong type, probe or subject);
@@ -49,6 +51,7 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - a statement `requires` an invariant kind, and for some subject in its `subjects` there is no invariant `<kind>.<subject>`, or that invariant is marked optional, or the statement lists no subjects (the schema also requires at least one);
 - an attack is `inconclusive`, an attack that a statement `requires` was not run, or a `held` attack cites no evidence, a missing, failed or unusable observation, or evidence that does not measure the invariant it names (unrelated type, wrong subject). A contradiction on an invariant declared optional is amber, not red;
 - a statement names no file, or a file that is not in `change.files`;
+- a `*_concurrently` statement declares lock `UNKNOWN`, or its form is not known to code (its lock is unverified);
 - no trial was run, or no required invariant was checked.
 
 **Green** otherwise.

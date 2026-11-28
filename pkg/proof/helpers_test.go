@@ -2,8 +2,7 @@ package proof
 
 import "strings"
 
-func f64(v float64) *float64 { return &v }
-func i64(v int64) *int64     { return &v }
+func i64(v int64) *int64 { return &v }
 
 // num returns an observation value; NaN and ±Inf give an unusable literal.
 func num(v float64) *Number { n := NumberFromFloat(v); return &n }
@@ -30,7 +29,7 @@ func greenProof() Proof {
 		},
 		Trials: []Trial{{
 			Kind: TrialPerformance, Clone: "pgairlock_clone_1", MigrationCompleted: true,
-			WorkloadSHA: sha('3'), OfferedQPS: f64(200), CompletedQPS: f64(199),
+			WorkloadSHA: sha('3'), OfferedQPS: num(200), CompletedQPS: num(199),
 			ObservationIDs: []string{"O-1", "O-2"},
 		}},
 		Observations: []Observation{
