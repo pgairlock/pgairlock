@@ -2,7 +2,6 @@ package proof
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 )
 
@@ -34,7 +33,7 @@ func ofType(ev []Observation, typ string) []Observation {
 }
 
 // val returns the value of an observation that collect already accepted.
-func val(o Observation) *big.Rat { r, _ := measure(o); return r }
+func val(o Observation) decimal { d, _ := measure(o); return d }
 
 // zeroCount holds when every observation of typ is exactly 0 (and not a lower bound).
 func zeroCount(typ string) predicate {
@@ -157,7 +156,7 @@ func evaluateInvariant(inv Invariant, obs map[string]Observation) (red, amber []
 // and the invariant's subject) against budget_ms. Other evidence is
 // supplementary: allowed, never compared.
 func checkBudget(label string, inv Invariant, bk budgetKind, subject string, ev []Observation) (red, amber []string) {
-	budget := new(big.Rat).SetInt64(*inv.BudgetMS)
+	budget := decimalOf(*inv.BudgetMS)
 	measured := 0
 	for _, o := range ev {
 		if (subject != "" && o.Subject != subject) || o.Type != bk.obsType || o.Probe != bk.probe {
