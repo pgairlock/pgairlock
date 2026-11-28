@@ -1,0 +1,236 @@
+package render
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pgairlock/pgairlock/pkg/proof"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+func loadExample(t *testing.T, verdict string) proof.Proof {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "schema", "examples", "proof-"+verdict+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p proof.Proof
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing golden %s (run go test ./pkg/proof/render -update): %v", path, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%s differs from golden file; run with -update after review.\n--- got ---\n%s", name, got)
+	}
+}
+
+// Statement lines for the examples: every example has one statement on line 1 of its file.
+func exampleLines(p proof.Proof) map[StatementRef]int {
+	m := map[StatementRef]int{}
+	for _, st := range p.Change.Statements {
+		m[StatementRef{File: st.File, N: st.N}] = 1
+	}
+	return m
+}
+
+func lintFixture() ([]Rule, []Finding) {
+	rules := []Rule{{ID: "PGA001", Name: "index-without-concurrently", Short: "CREATE INDEX without CONCURRENTLY blocks writes", Level: LevelError}}
+	findings := []Finding{
+		{RuleID: "PGA001", Level: LevelError, Message: "CREATE INDEX without CONCURRENTLY holds SHARE and blocks writes. Use CREATE INDEX CONCURRENTLY in a -- pgairlock:no-transaction file.",
+			File: "V2__idx.sql", StartLine: 1, Statement: "CREATE INDEX customer_interactions_customer_id_idx ON public.customer_interactions (customer_id);"},
+		{RuleID: "PGA001", Level: LevelError, Message: "finding without a file location is not reported", Statement: "CREATE INDEX x ON t (a)"},
+	}
+	return rules, findings
+}
+
+func TestMarkdownGolden(t *testing.T) {
+	for _, v := range []string{"red", "amber", "green"} {
+		t.Run(v, func(t *testing.T) {
+			golden(t, "proof-"+v+".md", []byte(Markdown(loadExample(t, v))))
+		})
+	}
+}
+
+func TestMarkdownMeasuredValueNextToBudget(t *testing.T) {
+	red := Markdown(loadExample(t, "red"))
+	if !strings.Contains(red, "write stall 1,580 ms vs budget 200 ms (O-7)") {
+		t.Errorf("red proof must show measured value next to budget:\n%s", red)
+	}
+	amber := Markdown(loadExample(t, "amber"))
+	for _, want := range []string{
+		"read stall ≥ 150 ms vs budget 200 ms (O-1)", // lower bound within budget: at risk
+		"write probe error: write probe connection reset by peer (O-3)",
+	} {
+		if !strings.Contains(amber, want) {
+			t.Errorf("amber proof must contain %q:\n%s", want, amber)
+		}
+	}
+	green := Markdown(loadExample(t, "green"))
+	if strings.Contains(green, "vs budget") && strings.Contains(green, "At risk") {
+		t.Errorf("green proof lists no at-risk invariants:\n%s", green)
+	}
+}
+
+func TestMarkdownCarriesMarkerLabelAndFingerprints(t *testing.T) {
+	p := loadExample(t, "red")
+	md := Markdown(p)
+	if !strings.HasPrefix(md, Marker+"\n") {
+		t.Errorf("markdown must start with the hidden marker %q", Marker)
+	}
+	for _, want := range []string{proof.Label, "RED", "Tried", "Expected", "Got", "Not checked", "Warnings", ShortSHA(p.ProofDigest), ShortSHA(p.ManifestSHA)} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+// Untrusted text (reports, warnings, SQL, model notes) must not become active markdown or mentions.
+func TestMarkdownNeutralizesUntrustedText(t *testing.T) {
+	p := loadExample(t, "red")
+	evil := "see [here](https://evil.example) ![x](https://evil.example/i.png) <script>alert(1)</script> @octocat\n## heading | pipe"
+	p.Attacks[0].Report = evil
+	p.NotChecked = append(p.NotChecked, proof.NotChecked{What: evil, Why: evil})
+	p.AINotes = []proof.AINote{{Text: evil, Cites: []string{"O-7"}}}
+	p.Change.Statements[0].SQL = "SELECT 1 ``` x"
+	md := Markdown(p)
+	if !strings.Contains(md, "```` SELECT 1 ``` x ````") {
+		t.Errorf("SQL must stay inside a code span longer than any backtick run")
+	}
+	for _, bad := range []string{"](https://evil", "<script>", "@octocat", "\n## heading"} {
+		if strings.Contains(md, bad) {
+			t.Errorf("untrusted text rendered actively: found %q", bad)
+		}
+	}
+}
+
+func TestFormatNumber(t *testing.T) {
+	for in, want := range map[proof.Number]string{"1580": "1,580", "200": "200", "1234567.5": "1,234,567.5", "-1000": "-1,000", "0": "0"} {
+		if got := formatNumber(in); got != want {
+			t.Errorf("formatNumber(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func sarifFor(t *testing.T, v string) []byte {
+	t.Helper()
+	p := loadExample(t, v)
+	rules, findings := lintFixture()
+	if v != "red" {
+		findings = nil
+	}
+	b, err := SARIF(SARIFInput{ToolVersion: "0.0.0-test", Rules: rules, Findings: append(findings, ProofFindings(p, exampleLines(p))...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestSARIFGoldenAndSchema(t *testing.T) {
+	c := jsonschema.NewCompiler()
+	schemaDoc, err := jsonschema.UnmarshalJSON(mustOpen(t, filepath.Join("testdata", "sarif-schema-2.1.0.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddResource("sarif-schema-2.1.0.json", schemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	sch, err := c.Compile("sarif-schema-2.1.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"red", "amber", "green"} {
+		t.Run(v, func(t *testing.T) {
+			b := sarifFor(t, v)
+			golden(t, "proof-"+v+".sarif.json", b)
+			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sch.Validate(doc); err != nil {
+				t.Fatalf("SARIF does not validate against the 2.1.0 schema: %v", err)
+			}
+		})
+	}
+}
+
+func mustOpen(t *testing.T, path string) *os.File {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func TestSARIFOnlyFindingsWithLocation(t *testing.T) {
+	var log sarifLog
+	if err := json.Unmarshal(sarifFor(t, "red"), &log); err != nil {
+		t.Fatal(err)
+	}
+	res := log.Runs[0].Results
+	if len(res) != 3 { // PGA001 lint + write_stall_budget invariant + ATK-005b attack; the unlocated lint finding is dropped
+		t.Fatalf("want 3 located results, got %d", len(res))
+	}
+	for _, r := range res {
+		if len(r.Locations) != 1 || r.Locations[0].PhysicalLocation.ArtifactLocation.URI == "" {
+			t.Errorf("result %s has no file location", r.RuleID)
+		}
+	}
+	rules := map[string]string{}
+	for _, r := range log.Runs[0].Tool.Driver.Rules {
+		rules[r.ID] = r.HelpURI
+	}
+	for _, id := range []string{"PGA001", "write_stall_budget", "ATK-005b"} {
+		if !strings.HasPrefix(rules[id], "https://") {
+			t.Errorf("rule %s needs a helpUri, got %q", id, rules[id])
+		}
+	}
+	var green sarifLog
+	if err := json.Unmarshal(sarifFor(t, "green"), &green); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(green.Runs[0].Results); n != 0 {
+		t.Errorf("green proof without lint findings must have 0 results, got %d", n)
+	}
+}
+
+func TestFingerprintStableAndDistinct(t *testing.T) {
+	a := Fingerprint("PGA001", "V2__idx.sql", "CREATE INDEX  i ON t (a);")
+	b := Fingerprint("PGA001", "V2__idx.sql", "-- note\nCREATE INDEX i\n  ON t (a)")
+	if a != b {
+		t.Errorf("whitespace, comments and trailing semicolon must not change the fingerprint: %s vs %s", a, b)
+	}
+	for _, other := range []string{
+		Fingerprint("PGA002", "V2__idx.sql", "CREATE INDEX i ON t (a)"),
+		Fingerprint("PGA001", "V3__idx.sql", "CREATE INDEX i ON t (a)"),
+		Fingerprint("PGA001", "V2__idx.sql", "CREATE INDEX i ON t (b)"),
+	} {
+		if other == a {
+			t.Errorf("rule, file and statement must all contribute to the fingerprint")
+		}
+	}
+}
