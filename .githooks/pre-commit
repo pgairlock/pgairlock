@@ -7,5 +7,5 @@ if command -v gitleaks >/dev/null; then gitleaks protect --staged --redact --no-
 elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   # Mount the work tree and the common git dir at their real paths so linked worktrees resolve.
   common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
-  docker run --rm -v "$root:$root" -v "$common:$common" -w "$root" zricethezav/gitleaks:latest protect --staged --redact --no-banner -s "$root";
+  docker run --rm --network=none -v "$root:$root:ro" -v "$common:$common:ro" -w "$root" zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f protect --staged --redact --no-banner -s "$root";
 else echo "pre-commit: gitleaks not available (install gitleaks or run Docker); CI will still scan" >&2; fi

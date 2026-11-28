@@ -7,11 +7,14 @@ cat > "$tmp/gh" <<'G'
 #!/usr/bin/env bash
 case "$1 $2" in
   "pr diff") echo "diff --git a/x.go b/x.go"; echo "+MARKER_DIFF_LINE" ;;
-  "pr view") if [[ "$*" == *"--json comments"* ]]; then printf '%s\n' "<!-- review-decisions -->" "REJECTED_FINDING_MARKER"; else echo "Spec: none"; fi ;;
+  "pr view") # emulate --json/--jq on a fixed PR document
+    q=""; for ((i=1;i<=$#;i++)); do [[ "${!i}" == "--jq" ]] && { j=$((i+1)); q="${!j}"; }; done
+    doc='{"body":"Spec: none","headRefOid":"abc123","comments":[{"author":{"login":"stranger"},"body":"<!-- review-decisions sha=abc123 -->\nSTRANGER_MARKER"},{"author":{"login":"maintainer"},"body":"<!-- review-decisions sha=old999 -->\nSTALE_MARKER"},{"author":{"login":"maintainer"},"body":"<!-- review-decisions sha=abc123 -->\nREJECTED_FINDING_MARKER"}]}'
+    jq -r "$q" <<<"$doc" ;;
   *) exit 9 ;;
 esac
 G
-chmod +x "$tmp/gh"; export PATH="$tmp:$PATH"
+chmod +x "$tmp/gh"; export PATH="$tmp:$PATH" PGAIRLOCK_REVIEW_AUTHOR=maintainer
 fail=0
 printf '#!/usr/bin/env bash\ncat > "%s/got.txt"; echo "VERDICT: approve"\n' "$tmp" > "$tmp/rev-ok"; chmod +x "$tmp/rev-ok"
 printf '#!/usr/bin/env bash\ncat >/dev/null; exit 7\n' > "$tmp/rev-fail"; chmod +x "$tmp/rev-fail"
@@ -21,7 +24,9 @@ out="$(bash "$root/scripts/review-pr.sh" 3 second)"; rc=$?
 grep -q 'MARKER_DIFF_LINE' "$tmp/got.txt" && echo "ok   diff delivered on stdin" || { echo "FAIL diff not delivered"; fail=1; }
 grep -q 'independent code reviewer' "$tmp/got.txt" && echo "ok   prompt delivered" || { echo "FAIL prompt not delivered"; fail=1; }
 grep -q 'Spec: none' "$tmp/got.txt" && { echo "FAIL PR description leaked to reviewer"; fail=1; } || echo "ok   PR description not sent"
-grep -q 'REJECTED_FINDING_MARKER' "$tmp/got.txt" && echo "ok   maintainer decisions delivered" || { echo "FAIL maintainer decisions not delivered"; fail=1; }
+grep -q 'REJECTED_FINDING_MARKER' "$tmp/got.txt" && echo "ok   trusted current-head decisions delivered" || { echo "FAIL maintainer decisions not delivered"; fail=1; }
+grep -q 'STRANGER_MARKER' "$tmp/got.txt" && { echo "FAIL untrusted decisions delivered"; fail=1; } || echo "ok   untrusted decisions ignored"
+grep -q 'STALE_MARKER' "$tmp/got.txt" && { echo "FAIL stale-head decisions delivered"; fail=1; } || echo "ok   stale-head decisions ignored"
 export PGAIRLOCK_SECOND_REVIEWER="$tmp/rev-fail"
 bash "$root/scripts/review-pr.sh" 3 second >/dev/null 2>&1 && { echo "FAIL reviewer failure not propagated"; fail=1; } || echo "ok   reviewer failure propagated"
 export PGAIRLOCK_SECOND_REVIEWER="echo pwned"

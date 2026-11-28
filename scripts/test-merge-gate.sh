@@ -16,8 +16,9 @@ chmod +x "$tmp/gh"
 export PATH="$tmp:$PATH" FAKE_PR_JSON="$tmp/pr.json" FAKE_MERGE_LOG="$tmp/merge.log" PGAIRLOCK_REVIEW_AUTHOR=maintainer
 
 checks_ok='[{"name":"build + unit","conclusion":"SUCCESS"},{"name":"integration (postgres 17)","conclusion":"SUCCESS"},{"name":"private-check","conclusion":"SUCCESS"},{"name":"gitleaks","conclusion":"SUCCESS"},{"name":"govulncheck","conclusion":"SUCCESS"},{"name":"harness (hooks + agents)","conclusion":"SUCCESS"},{"name":"conventional PR title","conclusion":"SUCCESS"},{"name":"codeql (go)","conclusion":"SUCCESS"}]'
-pr() { # labels(json array) checks(json) comments(json) [body]
-  jq -n --argjson l "$1" --argjson c "$2" --argjson m "$3" --arg b "${4:-- [x] expand}" \
+pr() { # labels(json array; change:expand added unless a change:* label is given) checks(json) comments(json)
+  local l="$1"; jq -e 'any(.[]; startswith("change:"))' <<<"$l" >/dev/null || l="$(jq -c '. + ["change:expand"]' <<<"$l")"
+  jq -n --argjson l "$l" --argjson c "$2" --argjson m "$3" --arg b "" \
     '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; }
 approve() { jq -n --arg a "$1" --arg r "$2" --arg s "${3:-abc123}" '{author:{login:$a}, body:("<!-- ai-review:" + $r + " approve sha=" + $s + " -->\nlooks fine")}'; }
 fail=0
@@ -40,7 +41,9 @@ pr '["ai-review:passed","risk:high"]' "$checks_ok" "[$(approve maintainer codex)
 pr '["ai-review:passed","risk:high"]' "$checks_ok" "[$(approve maintainer codex),$(approve stranger second)]";  expect refuse "risk:high untrusted author"
 pr '["risk:high"]' "$checks_ok" "[$(approve maintainer codex),{\"author\":{\"login\":\"maintainer\"},\"body\":\"quote:\\n<!-- ai-review:second approve sha=abc123 -->\"}]"; expect refuse "risk:high marker on a later line"
 pr '["risk:high"]' "$checks_ok" "[$(approve maintainer codex),{\"author\":{\"login\":\"maintainer\"},\"body\":\"x<!-- ai-review:second approve sha=abc123 -->\"}]"; expect refuse "risk:high marker with prefix"
-pr '[]' "$checks_ok" "$one" "- [x] new";                                                            expect refuse "change type new with one reviewer"
-pr '[]' "$checks_ok" "$two" "- [x] new";                                                            expect merge  "change type new with two distinct reviewers"
+pr '["change:new"]' "$checks_ok" "$one";                                                         expect refuse "change type new with one reviewer"
+pr '["change:new"]' "$checks_ok" "$two";                                                         expect merge  "change type new with two distinct reviewers"
+pr '["change:reuse","change:new"]' "$checks_ok" "$two";                                          expect refuse "two change labels"
+jq -n --argjson c "$checks_ok" --argjson m "$one" '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", body:"- [x] reuse", labels:[], statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; expect refuse "no change label (body checkbox ignored)"
 (unset PGAIRLOCK_REVIEW_AUTHOR; pr '[]' "$checks_ok" "$one"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; rc=$?; [[ $rc != 0 && ! -s "$FAKE_MERGE_LOG" ]]) && echo "ok   no trusted identity configured refuses" || { echo "FAIL missing trusted identity did not refuse"; fail=1; }
 exit $fail

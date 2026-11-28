@@ -28,8 +28,10 @@ trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted m
 n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
       | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha) | .r] | unique | length' <<<"$j")"
 need=1; [[ ",$labels," == *",risk:high,"* ]] && need=2
-# Change type `new` (PR template checkbox) also requires two distinct reviewers.
-jq -r .body <<<"$j" | grep -E -q '^- \[[xX]\] new\b' && need=2
+# Change type comes from exactly one maintainer-set label change:{reuse,combine,expand,new}; `new` needs two reviewers.
+ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$j")"
+[[ "$ct" =~ ^change:(reuse|combine|expand|new)$ ]] || { echo "refuse: exactly one change:* label required (have '${ct}')"; exit 1; }
+[[ "$ct" == "change:new" ]] && need=2
 (( n >= need )) || { echo "refuse: needs $need approval(s) from distinct trusted reviewers for head $head_sha (have $n)"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
 gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"
