@@ -9,6 +9,8 @@ set -euo pipefail
 pr="$1"
 j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
 head_sha="$(jq -r .headRefOid <<<"$j")"
+# Keep only the latest run of each check (re-runs and reopened PRs leave older results in the rollup).
+j="$(jq '.statusCheckRollup |= (group_by(.name // .context) | map(max_by(.startedAt // .completedAt // "")))' <<<"$j")"
 labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .isDraft <<<"$j")" == "false" ]] || { echo "refuse: draft"; exit 1; }
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }

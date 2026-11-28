@@ -51,4 +51,8 @@ pr '["change:combine"]' "$checks_ok" "$one";                                    
 pr '[]' "$(jq '. + [{"name":"extra lint","conclusion":"FAILURE"}]' <<<"$checks_ok")" "$one";      expect refuse "non-required check failed"
 pr '[]' "$checks_ok" "$one"; jq '.isDraft=true' "$FAKE_PR_JSON" > "$tmp/d.json" && mv "$tmp/d.json" "$FAKE_PR_JSON"; expect refuse "draft PR"
 pr '[]' "$checks_ok" "$one"; jq '.mergeable="CONFLICTING"' "$FAKE_PR_JSON" > "$tmp/d.json" && mv "$tmp/d.json" "$FAKE_PR_JSON"; expect refuse "not mergeable"
+old_fail="$(jq '. + [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"}] | map(if .name=="gitleaks" and .startedAt==null then .startedAt="2026-01-02T00:00:00Z" else . end)' <<<"$checks_ok")"
+pr '[]' "$old_fail" "$one";                                                                        expect merge  "older failed run superseded by a newer success"
+new_fail="$(jq '. + [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-03T00:00:00Z"}] | map(if .name=="gitleaks" and .startedAt==null then .startedAt="2026-01-02T00:00:00Z" else . end)' <<<"$checks_ok")"
+pr '[]' "$new_fail" "$one";                                                                        expect refuse "newer failed run wins over an older success"
 exit $fail
