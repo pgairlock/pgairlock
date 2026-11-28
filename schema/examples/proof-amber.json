@@ -1,6 +1,6 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "proof_digest": "sha256:b630189194b672e9c6826a46b9b2febc52ca9e06a5fb7e32ccd7a88e6e3f384f",
   "manifest_sha": "sha256:2e4f6a8c0b1d3f5e7a9c1b3d5f7e9a0c2b4d6f8e0a1c3e5b7d9f1a3c5e7b9d0f",
   "label": "evidence from this workload on this clone",
   "change": {
