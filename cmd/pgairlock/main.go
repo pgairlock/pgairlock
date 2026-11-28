@@ -2,18 +2,19 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+	"os/signal"
+
+	"github.com/pgairlock/pgairlock/internal/cli"
 )
 
 // version is set at build time via -ldflags.
 var version = "dev"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println("pgairlock", version)
-		return
-	}
-	fmt.Fprintln(os.Stderr, "usage: pgairlock <command> (see `pgairlock version`)")
-	os.Exit(2)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := cli.Run(ctx, os.Args[1:], cli.Deps{Version: version})
+	stop()
+	os.Exit(code)
 }

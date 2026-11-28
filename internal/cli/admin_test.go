@@ -146,9 +146,9 @@ func TestAdminCLI_TokenCreatePrintsOnce(t *testing.T) {
 	}
 
 	for name, args := range map[string][]string{
-		"bad scope":       {"token", "create", "--owner", "dev@a.test", "--project", "team-a/pa", "--scope", "admin"},
-		"expiry over 90d": {"token", "create", "--owner", "dev@a.test", "--project", "team-a/pa", "--scope", "human", "--expires", "2400h"},
-		"unknown project": {"token", "create", "--owner", "dev@a.test", "--project", "team-a/nope", "--scope", "human"},
+		"bad scope":         {"token", "create", "--owner", "dev@a.test", "--project", "team-a/pa", "--scope", "admin"},
+		"expiry over 90d":   {"token", "create", "--owner", "dev@a.test", "--project", "team-a/pa", "--scope", "human", "--expires", "2400h"},
+		"unknown project":   {"token", "create", "--owner", "dev@a.test", "--project", "team-a/nope", "--scope", "human"},
 		"owner not in team": {"token", "create", "--owner", "ghost@a.test", "--project", "team-a/pa", "--scope", "human"},
 	} {
 		if out, code := h.run("", args...); code == 0 || strings.Contains(out, auth.TokenPrefix) {
