@@ -67,8 +67,10 @@ func TestVerdictDuplicateObservationIDs(t *testing.T) {
 			if got := ComputeVerdict(p); got == VerdictGreen {
 				t.Fatalf("duplicate observation ids gave green")
 			}
-			if got := ComputeVerdict(p); got != VerdictAmber {
-				t.Fatalf("got %s, want amber regardless of order", got)
+			// Round 8: the over-budget copy is a recorded applicable measurement,
+			// so the budget is red whichever copy comes first (it was amber).
+			if got := ComputeVerdict(p); got != VerdictRed {
+				t.Fatalf("got %s, want red regardless of order", got)
 			}
 			err := ValidateObservations(p)
 			if err == nil || !strings.Contains(err.Error(), "O-1") {

@@ -36,6 +36,9 @@ func TestVerdictUncitedMeasurementsCount(t *testing.T) {
 		{"uncited stall within budget", inTrial(stall("O-3", ProbeWrite, "public.t", 150, false)), VerdictGreen},
 		{"uncited read stall is not applicable to a write budget", inTrial(stall("O-3", ProbeRead, "public.t", 500, false)), VerdictGreen},
 		{"uncited stall on another subject is not applicable", inTrial(stall("O-3", ProbeWrite, "public.u", 500, false)), VerdictGreen},
+		{"cited id duplicated by an over-budget stall is not hidden by ambiguity", func(p *Proof) {
+			p.Observations = append(p.Observations, stall("O-1", ProbeWrite, "public.t", 500, false))
+		}, VerdictRed},
 		{"duplicate-id over-budget stall is not hidden by ambiguity", func(p *Proof) {
 			p.Observations = append(p.Observations, stall("O-3", ProbeWrite, "public.t", 20, false), stall("O-3", ProbeWrite, "public.t", 500, false))
 		}, VerdictRed},

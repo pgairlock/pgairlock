@@ -94,7 +94,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^CR-[1-9][0-9]*$" },
         "files": {
-          "description": "Migration files in execution order. File names must be unique: statements refer to a file by name. JSON Schema cannot enforce this, so code treats a repeated name as ambiguous (amber), and as red when any file of that name is transactional and a create_index_concurrently statement names it.",
+          "description": "Migration files in execution order. File names must be unique: statements refer to a file by name. JSON Schema cannot enforce this, so code treats a repeated name as ambiguous (amber), and as red when any file of that name is transactional and a *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) names it.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -116,7 +116,7 @@
             "required": ["file", "n", "sql", "lock", "operation", "subjects", "requires"],
             "properties": {
               "file": {
-                "description": "Name of the change file (files[].name) the statement runs in. A create_index_concurrently statement in a transactional file makes the proof red (checked by code: JSON Schema cannot cross-reference files).",
+                "description": "Name of the change file (files[].name) the statement runs in. A *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) in a transactional file makes the proof red (checked by code: JSON Schema cannot cross-reference files).",
                 "type": "string",
                 "minLength": 1
               },

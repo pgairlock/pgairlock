@@ -2,6 +2,7 @@ package proof
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -133,7 +134,12 @@ func verify(label string, inv Invariant, ev []Observation) (red, amber []string)
 	return pred(label, own)
 }
 
-func evaluateInvariant(inv Invariant, obs map[string]Observation) (red, amber []string) {
+// evaluateInvariant checks a required invariant. all is every observation of
+// the proof, in order and including ambiguous duplicates: a stall budget is
+// also compared against applicable measurements the invariant does not cite,
+// so leaving an unfavourable measurement out of the evidence cannot make it
+// hold.
+func evaluateInvariant(inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
 	label := "required invariant " + inv.ID
 	switch inv.Status {
 	case StatusBroken:
@@ -149,7 +155,40 @@ func evaluateInvariant(inv Invariant, obs map[string]Observation) (red, amber []
 	}
 	ev, a := collect(label, inv.Evidence, obs)
 	r2, a2 := verify(label, inv, ev)
-	return append(red, r2...), append(append(amber, a...), a2...)
+	r3, a3 := uncitedBudgetGaps(label, inv, obs, all)
+	return append(append(red, r2...), r3...), append(append(append(amber, a...), a2...), a3...)
+}
+
+// uncitedBudgetGaps compares every usable applicable measurement that inv
+// does not cite, or cites by an ambiguous (duplicated) id, (probe_stall_ms of the kind's probe and inv's subject) with
+// its budget: over budget is red, a lower bound within budget is amber.
+func uncitedBudgetGaps(label string, inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
+	kind, subject := SplitInvariantID(inv.ID)
+	bk, ok := budgetKinds[kind]
+	if !ok || inv.BudgetMS == nil {
+		return nil, nil
+	}
+	budget := decimalOf(*inv.BudgetMS)
+	for _, o := range all {
+		if _, unique := obs[o.ID]; unique && slices.Contains(inv.Evidence, o.ID) {
+			continue // cited and resolved to this observation: verify checked it
+		}
+		if o.Type != bk.obsType || o.Probe != bk.probe || (subject != "" && o.Subject != subject) || o.Error != "" || o.Value == nil {
+			continue
+		}
+		d, usable := measure(o)
+		if !usable {
+			continue // reported as unusable for the whole proof
+		}
+		switch {
+		case d.Cmp(budget) > 0:
+			red = append(red, fmt.Sprintf("%s broken: %s (not cited) is %s%s ms, budget %d ms", label, o.ID, atLeast(o), o.Value, *inv.BudgetMS))
+		case o.LowerBound:
+			amber = append(amber, fmt.Sprintf("%s incomplete: %s (not cited) is a lower bound (%s ms) within budget %d ms",
+				label, o.ID, o.Value, *inv.BudgetMS))
+		}
+	}
+	return red, amber
 }
 
 // checkBudget compares applicable evidence (probe_stall_ms of the kind's probe

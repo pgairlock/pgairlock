@@ -34,9 +34,11 @@ func ComputeVerdict(p Proof) Verdict {
 	return v
 }
 
-// Evaluate returns the verdict and, for red or amber, the reasons for it.
-// Red reasons are listed only when the proof is red, amber reasons only when
-// it is amber. A green proof has no reasons. The rules are documented in
+// Evaluate returns the verdict and, for red or amber, the reasons for it. A
+// red proof lists its red reasons first, then its amber gaps (both matter to
+// the reader: a self-reported break with missing evidence is red and its gaps
+// are reported). An amber proof lists its amber reasons. A green proof has no
+// reasons. The rules are documented in
 // schema/README.md ("Verdict rules").
 func Evaluate(p Proof) (Verdict, []string) {
 	var red, amber []string
@@ -102,7 +104,7 @@ func Evaluate(p Proof) (Verdict, []string) {
 			continue
 		}
 		required[inv.ID] = true
-		r, a := evaluateInvariant(inv, obs)
+		r, a := evaluateInvariant(inv, obs, p.Observations)
 		red = append(red, r...)
 		amber = append(amber, a...)
 	}
@@ -128,12 +130,13 @@ func Evaluate(p Proof) (Verdict, []string) {
 		switch atk.Status {
 		case AttackBroke:
 			// The evidence is checked on every path; a self-reported break is
-			// never downgraded below red when it matters (fail closed).
-			amber = append(amber, attackEvidenceGaps(atk, obs)...)
+			// never downgraded below red when it matters (fail closed), and is
+			// never green.
 			_, declared := byID[atk.Invariant]
 			if requiredAttacks[atk.ID] || required[atk.Invariant] || !declared {
 				red = append(red, fmt.Sprintf("attack %s broke %s", atk.ID, atk.Invariant))
 			}
+			amber = append(amber, brokeAttackFindings(atk, byID, obs)...)
 		case AttackInconclusive:
 			amber = append(amber, fmt.Sprintf("attack %s is inconclusive", atk.ID))
 		case AttackHeld:
@@ -180,7 +183,7 @@ func Evaluate(p Proof) (Verdict, []string) {
 
 	switch {
 	case len(red) > 0:
-		return VerdictRed, red
+		return VerdictRed, append(red, amber...)
 	case len(amber) > 0:
 		return VerdictAmber, amber
 	default:
@@ -304,13 +307,29 @@ func concurrentGaps(st Statement, fs []ChangeFile) (red, amber []string) {
 	return red, amber
 }
 
-// attackEvidenceGaps: an attack's status rests on its evidence, which must be
-// present, resolve to unique observations and be usable.
-func attackEvidenceGaps(atk Attack, obs map[string]Observation) []string {
-	label := fmt.Sprintf("attack %s (%s, %s)", atk.ID, atk.Status, atk.Invariant)
+// brokeAttackFindings: a broke attack's evidence must be present, usable and
+// measure the invariant the attack names; the invariant's predicate (or the
+// declared budget) is run on it and its result recorded. Every finding is
+// amber: whether the break is red is decided by the caller (required attack,
+// required or undeclared invariant). A broke attack always yields at least one
+// finding, so it is never green.
+func brokeAttackFindings(atk Attack, byID map[string]Invariant, obs map[string]Observation) []string {
+	label := fmt.Sprintf("attack %s (broke) %s", atk.ID, atk.Invariant)
 	if len(atk.Evidence) == 0 {
-		return []string{label + " cites no evidence"}
+		return []string{fmt.Sprintf("attack %s (broke, %s) cites no evidence", atk.ID, atk.Invariant)}
 	}
-	_, gaps := collect(label, atk.Evidence, obs)
-	return gaps
+	ev, gaps := collect(label, atk.Evidence, obs)
+	check := Invariant{ID: atk.Invariant, Required: true, Status: StatusHeld, Evidence: atk.Evidence}
+	if declared, ok := byID[atk.Invariant]; ok {
+		check.BudgetMS = declared.BudgetMS
+	}
+	r, a := verify(label, check, ev)
+	out := append(append(gaps, r...), a...)
+	if len(r) == 0 && len(a) == 0 && len(gaps) == 0 {
+		out = append(out, label+": the evidence does not show the break (the invariant's check holds on it)")
+	}
+	if len(r) > 0 {
+		out = append(out, fmt.Sprintf("attack %s broke optional invariant %s; a broken attack is never green", atk.ID, atk.Invariant))
+	}
+	return out
 }
