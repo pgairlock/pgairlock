@@ -71,6 +71,28 @@ Issue: n.a. (spike)   Spec: technical contract sections 3, 4.3, 4.5, 4.6   Branc
     ```
   GREEN (100k-row fixture): S1 write stall 48.6 ms vs S2 1.6 ms; S3 read/write 1001.7 ms for a 1 s hold; S4 55P03 after 105 ms, stalls 102.7 ms.
 
+### Review fixes, round 2 (four findings accepted)
+- R2-2 censoring (a53ae6f). RED:
+  ```
+  censor_test.go:21: censored below median and max: got 50 / 60, want ≥ 50 / ≥ 60
+  censor_test.go:21: censored below, even count: got 45 / 70, want ≥ 45 / ≥ 70
+  censor_test.go:29: cell = "50 / 60", want "≥ 50 / ≥ 60"
+  ```
+- R2-1 scenario expectations (2656a7a). RED with the expectation check disabled:
+  ```
+  validate_test.go:35: S1: an unexpected DDL error must make the run incomplete, issues=[]
+  validate_test.go:44: missing VALIDATE step not flagged: []
+  validate_test.go:61: absent lock wait not flagged (sync=<nil>): []
+  validate_test.go:77: S4 ending in "" must be incomplete (want 55P03): []
+  validate_test.go:93: a failed intermediate step must make the run incomplete
+  ```
+- R2-4 clone drop failure (2656a7a). RED with the old drop handling (stderr only):
+  ```
+  scenarios_integration_test.go:163: run() = <nil>, want an error so the command exits non-zero
+  --- FAIL: TestDropFailurePropagatesToRunErrorAndExitCode
+  ```
+- R2-3 client-side deadlines (54757e4). RED with `StartWith` as a wrapper without deadlines: the test hung in `Runner.Stop` until `panic: test timed out after 20s`. GREEN: `Stop()` with an unresponsive server returned in 253–257 ms (3 runs, bound 1.5 s).
+
 ## Decisions / open questions
 - The lab Postgres for this spike is the Docker container on 127.0.0.1:55432 (as instructed for this task), not native Homebrew PG as the contract prefers. Docker VM noise is recorded in the report.
 - Lease: `pg_try_advisory_lock` on the admin connection (the contract says "lease in the state DB"; the state DB does not exist yet).
