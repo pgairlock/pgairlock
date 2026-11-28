@@ -91,7 +91,19 @@ Issue: n.a. (spike)   Spec: technical contract sections 3, 4.3, 4.5, 4.6   Branc
   scenarios_integration_test.go:163: run() = <nil>, want an error so the command exits non-zero
   --- FAIL: TestDropFailurePropagatesToRunErrorAndExitCode
   ```
-- R2-3 client-side deadlines (54757e4). RED with `StartWith` as a wrapper without deadlines: the test hung in `Runner.Stop` until `panic: test timed out after 20s`. GREEN: `Stop()` with an unresponsive server returned in 253–257 ms (3 runs, bound 1.5 s).
+- R2-3 client-side deadlines (54757e4). (see below for round 3)
+
+### Review fixes, round 3 (five findings accepted)
+- R3-1 ownership by exact name + OID (65784b3). A real `hashtext()` collision exists among clone names (`pgairlock_clone_it_h26580` / `pgairlock_clone_it_h315576`). RED on the hash-based lease:
+  ```
+  drop of colliding name pgairlock_clone_it_h315576 (clone is pgairlock_clone_it_h26580): err = <nil>, want clone_not_lease_holder
+  drop of a same-name database with a different OID: err = <nil>, want clone_not_lease_holder
+  ```
+- R3-2 convoy goroutine (073ade4). RED: `TestConvoyEarlyReturnWaitsForDDL` under `-race`: `WARNING: DATA RACE` (m closed while the DDL goroutine used it).
+- R3-3 cross-process lab lock (7d4064a): `labtest.Main` in every integration package; `go test -tags integration ./...` passes without `-p 1`. Incomplete templates are rebuilt (`TestEnsureTemplateRebuildsIncompleteAndReusesComplete`).
+- R3-4 S1/S2 on a 1M-row template (eb11dfd): S1 write stall 393–494 ms (tracks the build), same-run noise floor 2.0–2.3 ms, CONCURRENTLY 1.7–2.7 ms (3 runs).
+- R3-5 options/aggregation/hang waits (291c47d, 8b5bd02). RED: `options{…}.selected undefined`; `column 4 = "4700 / 9000" includes the incomplete run`, `no complete run: column 5 = "9000 / 9000", want n/a`.
+- R2-3 note continued: RED with `StartWith` as a wrapper without deadlines: the test hung in `Runner.Stop` until `panic: test timed out after 20s`. GREEN: `Stop()` with an unresponsive server returned in 253–257 ms (3 runs, bound 1.5 s).
 
 ## Decisions / open questions
 - The lab Postgres for this spike is the Docker container on 127.0.0.1:55432 (as instructed for this task), not native Homebrew PG as the contract prefers. Docker VM noise is recorded in the report.

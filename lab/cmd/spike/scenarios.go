@@ -162,13 +162,25 @@ func convoy(ctx context.Context, e env, preamble string) ([]Step, *Sync, error) 
 	holdStart := time.Now()
 
 	ddl := "ALTER TABLE customer_interactions ADD COLUMN note text"
+	// The goroutine is the only user of m until its result is received from
+	// done. Every return path below receives it first (cancelling the DDL on
+	// early returns), and only then do the deferred closes of m and h run.
+	pid := m.PgConn().PID()
+	ddlCtx, cancelDDL := context.WithCancel(ctx)
+	defer cancelDDL()
 	done := make(chan Step, 1)
+	var ddlStep *Step
+	defer func() {
+		if ddlStep == nil {
+			cancelDDL()
+			st := <-done
+			ddlStep = &st
+		}
+	}()
 	sent := time.Now()
-	go func() { done <- execStep(ctx, m, ddl) }()
+	go func() { done <- execStep(ddlCtx, m, ddl) }()
 
 	sync := &Sync{}
-	pid := m.PgConn().PID()
-	var ddlStep *Step
 	// Observe the migration backend waiting on a lock; stop early if the DDL already returned.
 	for time.Since(sent) < 5*time.Second {
 		var waiting bool

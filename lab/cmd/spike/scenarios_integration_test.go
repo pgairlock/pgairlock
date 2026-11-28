@@ -54,8 +54,13 @@ func adminConn(t *testing.T) *pgx.Conn {
 
 func runScenario(t *testing.T, a *pgx.Conn, id string, hold time.Duration) RunResult {
 	t.Helper()
+	return runScenarioOn(t, a, golden.TestTemplate, id, hold)
+}
+
+func runScenarioOn(t *testing.T, a *pgx.Conn, template, id string, hold time.Duration) RunResult {
+	t.Helper()
 	rep := Report{}
-	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+"it_spike_", scenarioByID(t, id), 1, env{hold: hold}, itBaseline, itTail, &rep)
+	rr, _ := runOne(context.Background(), a, template, clone.Prefix+"it_spike_", scenarioByID(t, id), 1, env{hold: hold}, itBaseline, itTail, &rep)
 	t.Logf("%s: %s", id, oneLine(rr))
 	if !rr.Complete {
 		t.Fatalf("%s: incomplete run: %v", id, rr.Issues)
@@ -83,11 +88,17 @@ func ddl(t *testing.T, rr RunResult) Step {
 }
 
 // S1 blocks writes for about the whole index build; S2 (CONCURRENTLY, outside
-// any transaction) does not.
+// any transaction) does not. Runs on the 1M-row scenario template, where a
+// plain build blocks writes for several hundred milliseconds, and compares
+// against the same run's untouched table and the CONCURRENTLY run instead of
+// absolute thresholds.
 func TestScenarioS1VsS2WriteStall(t *testing.T) {
 	a := adminConn(t)
-	s1 := runScenario(t, a, "S1", 0)
-	s2 := runScenario(t, a, "S2", 0)
+	if err := golden.EnsureTemplate(context.Background(), a, golden.ScenarioOptions); err != nil {
+		t.Fatal(err)
+	}
+	s1 := runScenarioOn(t, a, golden.ScenarioTemplate, "S1", 0)
+	s2 := runScenarioOn(t, a, golden.ScenarioTemplate, "S2", 0)
 
 	st1, st2 := ddl(t, s1), ddl(t, s2)
 	if st1.Error != "" {
@@ -98,19 +109,20 @@ func TestScenarioS1VsS2WriteStall(t *testing.T) {
 		t.Fatalf("S2 must run CREATE INDEX CONCURRENTLY outside a transaction, got %s %s", st2.SQLState, st2.Error)
 	}
 	w1, w2 := probeMax(t, s1, "write:customer_interactions"), probeMax(t, s2, "write:customer_interactions")
-	// The write probe is queued behind the build for nearly all of it (minus at most one probe interval).
-	if w1 < st1.DurationMs*0.5 {
+	// Noise floor of the same S1 run: probes on customers, which the index does not touch.
+	floor := max(probeMax(t, s1, "read:customers"), probeMax(t, s1, "write:customers"), probeMax(t, s1, "read:customer_interactions"))
+	t.Logf("S1 write %.1f ms (build %.1f ms), S1 noise floor %.1f ms, S2 write %.1f ms (build %.1f ms)", w1, st1.DurationMs, floor, w2, st2.DurationMs)
+	if w1 < st1.DurationMs*0.8 {
 		t.Errorf("S1 write stall %.1f ms is not tracking the %.1f ms index build", w1, st1.DurationMs)
+	}
+	if w1 < 5*floor {
+		t.Errorf("S1 write stall %.1f ms not clearly above the noise floor %.1f ms of the same run", w1, floor)
+	}
+	if w1 < 5*w2 {
+		t.Errorf("S1 write stall %.1f ms not clearly above the CONCURRENTLY run %.1f ms", w1, w2)
 	}
 	if w2 > st2.DurationMs*0.5 {
 		t.Errorf("S2 write stall %.1f ms tracks the %.1f ms concurrent build: writes were blocked", w2, st2.DurationMs)
-	}
-	if w1 < 3*w2 {
-		t.Errorf("S1 write stall %.1f ms not clearly above S2 %.1f ms", w1, w2)
-	}
-	// SHARE does not block reads.
-	if r1 := probeMax(t, s1, "read:customer_interactions"); r1 > st1.DurationMs*0.5 {
-		t.Errorf("S1 read stall %.1f ms: reads must not wait for a SHARE lock", r1)
 	}
 }
 
@@ -172,6 +184,47 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 	}
 	if len(rep.Runs) != 1 || rep.Runs[0].Complete || !strings.Contains(rep.Runs[0].Error, "drop clone") || !strings.Contains(rep.Runs[0].Error, "55006") {
 		t.Fatalf("run result %+v: want incomplete with the drop failure (55006 object_in_use) as run error", rep.Runs)
+	}
+}
+
+// Review round 3, finding 2: on an early return (here: the observer fails),
+// convoy must stop the DDL goroutine and wait for it before closing the
+// migration session, so the session is never used concurrently (run with -race)
+// and no DDL is left running.
+func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
+	a := adminConn(t)
+	ctx := context.Background()
+	name := clone.Prefix + "it_spike_convoy_early"
+	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := clone.Drop(ctx, a, name); err != nil {
+			t.Errorf("drop: %v", err)
+		}
+	})
+	cfg := a.Config().Copy()
+	cfg.Database = name
+	broken, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = broken.Close(ctx) // every observer query fails at once
+
+	start := time.Now()
+	_, _, err = convoy(ctx, env{cfg: cfg, observer: broken, hold: 3 * time.Second}, "")
+	if err == nil || !strings.Contains(err.Error(), "observe") {
+		t.Fatalf("err = %v, want the observer error", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("early return took %v: it waited for the hold instead of cancelling the DDL", took)
+	}
+	var running int
+	if err := a.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND state <> 'idle'`, name).Scan(&running); err != nil {
+		t.Fatal(err)
+	}
+	if running != 0 {
+		t.Fatalf("%d backends still active on the clone after convoy returned", running)
 	}
 }
 

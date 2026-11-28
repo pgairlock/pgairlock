@@ -215,6 +215,78 @@ func TestDropOfOtherNameCannotReleaseLease(t *testing.T) {
 	}
 }
 
+// Review round 3, finding 1: ownership is the exact name and OID, not a 32-bit
+// hash of the name. Two different names with the same hashtext() must not be
+// able to drop each other or release each other's lease.
+func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
+	a := admin(t)
+	ctx := context.Background()
+	var n1, n2 string
+	// Birthday search for a hashtext collision among valid clone names.
+	err := a.QueryRow(ctx, `WITH c AS (
+		SELECT 'pgairlock_clone_it_h' || i AS n, hashtext('pgairlock_clone_it_h' || i) AS h FROM generate_series(1, 400000) i)
+		SELECT min(n), max(n) FROM c GROUP BY h HAVING count(*) > 1 LIMIT 1`).Scan(&n1, &n2)
+	if err != nil {
+		t.Fatalf("no hashtext collision found: %v", err)
+	}
+	var h1, h2 int32
+	_ = a.QueryRow(ctx, `SELECT hashtext($1), hashtext($2)`, n1, n2).Scan(&h1, &h2)
+	if n1 == n2 || h1 != h2 {
+		t.Fatalf("not a collision: %s %s", n1, n2)
+	}
+	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, n1); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clone.Drop(ctx, a, n1) })
+	if err := clone.Drop(ctx, a, n2); !errors.Is(err, clone.ErrNotLeaseHolder) {
+		t.Fatalf("drop of colliding name %s (clone is %s): err = %v, want clone_not_lease_holder", n2, n1, err)
+	}
+	b, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close(ctx)
+	if _, err := clone.CreateFromTemplate(ctx, b, golden.TestTemplate, n2); !errors.Is(err, clone.ErrLeaseBusy) {
+		t.Fatalf("lease released by a colliding drop: err = %v", err)
+	}
+	if !exists(t, a, n1) {
+		t.Fatal("clone dropped by a colliding name")
+	}
+}
+
+// The same name recreated by someone else (new OID) is not the lease holder's clone.
+func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
+	a := admin(t)
+	ctx := context.Background()
+	name := clone.Prefix + "it_oid"
+	_, _ = clone.CleanupStale(ctx, a, name)
+	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OID == 0 {
+		t.Fatal("clone OID not recorded")
+	}
+	b, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close(ctx) })
+	if _, err := b.Exec(ctx, "DROP DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+golden.TestTemplate); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = b.Exec(ctx, "DROP DATABASE IF EXISTS "+name) })
+	if err := clone.Drop(ctx, a, name); !errors.Is(err, clone.ErrNotLeaseHolder) {
+		t.Fatalf("drop of a same-name database with a different OID: err = %v, want clone_not_lease_holder", err)
+	}
+	if !exists(t, a, name) {
+		t.Fatal("someone else's database was dropped")
+	}
+}
+
 func TestCleanupStale(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()

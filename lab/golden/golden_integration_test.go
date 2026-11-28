@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 )
 
 // digest returns an order-stable hash of both lab tables.
@@ -36,6 +37,50 @@ func digest(t *testing.T, admin *pgx.Conn, db string) string {
 		t.Fatal(err)
 	}
 	return h
+}
+
+func TestMain(m *testing.M) { labtest.Main(m) }
+
+// An interrupted build (database exists but is not yet a template) is rebuilt;
+// a complete template is reused as is.
+func TestEnsureTemplateRebuildsIncompleteAndReusesComplete(t *testing.T) {
+	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
+	if dsn == "" {
+		t.Skip("PGAIRLOCK_TEST_DSN not set")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	opts := golden.Options{Database: "pgairlock_golden_ensure", Customers: 10, Interactions: 100, Seed: 1}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(ctx, "ALTER DATABASE pgairlock_golden_ensure IS_TEMPLATE false")
+		_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS pgairlock_golden_ensure")
+	})
+	_, _ = admin.Exec(ctx, "ALTER DATABASE pgairlock_golden_ensure IS_TEMPLATE false")
+	_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS pgairlock_golden_ensure")
+	// Simulate an interrupted build: an empty, non-template database.
+	if _, err := admin.Exec(ctx, "CREATE DATABASE pgairlock_golden_ensure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := golden.EnsureTemplate(ctx, admin, opts); err != nil {
+		t.Fatal(err)
+	}
+	var oid1 uint32
+	var tmpl bool
+	if err := admin.QueryRow(ctx, `SELECT oid, datistemplate FROM pg_database WHERE datname = $1`, opts.Database).Scan(&oid1, &tmpl); err != nil || !tmpl {
+		t.Fatalf("incomplete database not rebuilt as a template: %v %v", tmpl, err)
+	}
+	if err := golden.EnsureTemplate(ctx, admin, opts); err != nil {
+		t.Fatal(err)
+	}
+	var oid2 uint32
+	_ = admin.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, opts.Database).Scan(&oid2)
+	if oid1 != oid2 {
+		t.Fatal("a complete template was rebuilt instead of reused")
+	}
 }
 
 func TestGenerateIsDeterministicAndTemplate(t *testing.T) {

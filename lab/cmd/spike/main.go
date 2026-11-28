@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -118,6 +119,37 @@ func main() {
 	}
 }
 
+// selected validates the options and returns the scenarios to run, in catalog
+// order: runs must be positive, every requested id must exist, and the
+// selection must not be empty.
+func (o options) selected() ([]scenario, error) {
+	if o.runs <= 0 {
+		return nil, fmt.Errorf("-runs must be > 0, got %d", o.runs)
+	}
+	if o.only == nil {
+		return scenarios, nil
+	}
+	known := map[string]bool{}
+	for _, s := range scenarios {
+		known[s.ID] = true
+	}
+	for _, id := range o.only {
+		if !known[id] {
+			return nil, fmt.Errorf("unknown scenario %q in -scenarios", id)
+		}
+	}
+	var out []scenario
+	for _, s := range scenarios {
+		if slices.Contains(o.only, s.ID) {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no scenario selected")
+	}
+	return out, nil
+}
+
 // minSamples is the fewest samples a probe must take in a run: a quarter of
 // what the baseline and tail windows alone would give at the probe interval.
 func minSamples(baseline, tail time.Duration) int {
@@ -125,6 +157,10 @@ func minSamples(baseline, tail time.Duration) int {
 }
 
 func run(ctx context.Context, admin *pgx.Conn, o options) error {
+	selected, err := o.selected()
+	if err != nil {
+		return err
+	}
 	rep := Report{StartedAt: time.Now().UTC(), Template: o.template, IntervalMs: ms(probe.DefaultInterval),
 		BaselineMs: ms(o.baseline), TailMs: ms(o.tail), HoldMs: ms(o.hold), MinSamples: minSamples(o.baseline, o.tail)}
 	if err := admin.QueryRow(ctx, "SHOW server_version").Scan(&rep.ServerVersion); err != nil {
@@ -136,10 +172,7 @@ func run(ctx context.Context, admin *pgx.Conn, o options) error {
 	} else if len(dropped) > 0 {
 		fmt.Fprintf(os.Stderr, "spike: dropped stale clones %v\n", dropped)
 	}
-	for _, sc := range scenarios {
-		if o.only != nil && !slices.Contains(o.only, sc.ID) {
-			continue
-		}
+	for _, sc := range selected {
 		for i := 1; i <= o.runs; i++ {
 			rr, series := runOne(ctx, admin, o.template, prefix, sc, i, env{hold: o.hold}, o.baseline, o.tail, &rep)
 			rep.Runs = append(rep.Runs, rr)
@@ -190,9 +223,8 @@ func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc sc
 	e.cfg.Database = name
 	e.observer = admin
 	if rep.Rows == 0 {
-		if cc, err := pgx.ConnectConfig(ctx, e.cfg); err == nil {
-			_ = cc.QueryRow(ctx, `SELECT reltuples::bigint FROM pg_class WHERE relname = 'customer_interactions'`).Scan(&rep.Rows)
-			_ = cc.Close(ctx)
+		if err := readRows(ctx, e.cfg, &rep.Rows); err != nil {
+			rr.Error = joinErr(rr.Error, "read row estimate: "+err.Error())
 		}
 	}
 
@@ -230,6 +262,16 @@ func joinErr(a, b string) string {
 		return b
 	}
 	return a + "; " + b
+}
+
+// readRows reads the planner row estimate of customer_interactions from the clone.
+func readRows(ctx context.Context, cfg *pgx.ConnConfig, rows *int64) error {
+	cc, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer cc.Close(ctx)
+	return cc.QueryRow(ctx, `SELECT reltuples::bigint FROM pg_class WHERE relname = 'customer_interactions'`).Scan(rows)
 }
 
 // validate sets Complete and Issues: a run is complete only if it has no run

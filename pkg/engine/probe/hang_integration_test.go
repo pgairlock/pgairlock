@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ type freezer struct {
 	ln     net.Listener
 	target string
 	frozen atomic.Bool
+	held   atomic.Int64 // client-to-server chunks currently held while frozen
 	mu     sync.Mutex
 	conns  []net.Conn
 }
@@ -65,8 +67,12 @@ func (f *freezer) pump(src, dst net.Conn) {
 	buf := make([]byte, 32*1024)
 	for {
 		n, err := src.Read(buf)
-		for f.frozen.Load() {
-			time.Sleep(2 * time.Millisecond)
+		if n > 0 && f.frozen.Load() {
+			f.held.Add(1)
+			for f.frozen.Load() {
+				time.Sleep(2 * time.Millisecond)
+			}
+			f.held.Add(-1)
 		}
 		if n > 0 {
 			if _, werr := dst.Write(buf[:n]); werr != nil {
@@ -80,6 +86,34 @@ func (f *freezer) pump(src, dst net.Conn) {
 			return
 		}
 	}
+}
+
+// waitFor polls cond until it holds or the limit passes.
+func waitFor(t *testing.T, limit time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %v waiting for %s", limit, what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waitAll waits until every probe of r has recorded a sample matching ok.
+func waitAll(t *testing.T, r *Runner, limit time.Duration, what string, ok func(Sample) bool) {
+	t.Helper()
+	waitFor(t, limit, what, func() bool {
+		for _, p := range r.probes {
+			p.mu.Lock()
+			found := slices.ContainsFunc(p.samples, ok)
+			p.mu.Unlock()
+			if !found {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func (f *freezer) close() {
@@ -110,17 +144,21 @@ func TestHungConnectionIsBoundedAndReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
+	limit := opts.MaxSample() + time.Second
+	waitAll(t, r, limit, "a first successful sample", func(smp Sample) bool { return smp.Err == nil })
+
 	frozeAt := time.Now()
 	f.frozen.Store(true)
-	time.Sleep(time.Second)
+	waitAll(t, r, limit, "an error sample while frozen", func(smp Sample) bool { return smp.StartedAt.After(frozeAt) && smp.Err != nil })
+
 	f.frozen.Store(false)
 	thawedAt := time.Now()
-	time.Sleep(700 * time.Millisecond)
+	waitAll(t, r, limit, "a successful sample after thaw", func(smp Sample) bool { return smp.StartedAt.After(thawedAt) && smp.Err == nil })
 
-	// Freeze again and stop while the server is unresponsive.
+	// Freeze again and stop while every probe is waiting on the unresponsive server.
+	f.held.Store(0)
 	f.frozen.Store(true)
-	time.Sleep(150 * time.Millisecond)
+	waitFor(t, limit, "both probes blocked on the frozen proxy", func() bool { return f.held.Load() >= 2 })
 	stopStart := time.Now()
 	series := r.Stop()
 	stopTook := time.Since(stopStart)
