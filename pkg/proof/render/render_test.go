@@ -134,6 +134,19 @@ func TestFormatNumber(t *testing.T) {
 	}
 }
 
+// Huge exponents are not expanded (bounded work) and stay as written.
+func TestHugeExponentIsNotExpanded(t *testing.T) {
+	if _, ok := ratOf("1e999999999"); ok {
+		t.Error("1e999999999 must not be parsed exactly")
+	}
+	if got := formatNumber("1e999999999"); got != "1e999999999" {
+		t.Errorf("formatNumber = %s", got)
+	}
+	if got := formatNumber("1.58e3"); got != "1,580" {
+		t.Errorf("formatNumber(1.58e3) = %s", got)
+	}
+}
+
 func sarifFor(t *testing.T, v string) []byte {
 	t.Helper()
 	p := loadExample(t, v)
