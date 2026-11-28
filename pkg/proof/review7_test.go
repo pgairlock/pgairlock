@@ -53,9 +53,11 @@ func TestVerdictBrokeAttackEvidence(t *testing.T) {
 		)
 	}
 	cases = append(cases,
+		// Round 8: a broke attack is never green; here its evidence (0 invalid
+		// indexes) even contradicts the break.
 		tc{"attack not required, optional invariant, valid evidence, clean proof", all(optional, notRequired, func(p *Proof) {
 			p.Attacks[0].Status = AttackBroke
-		}), VerdictGreen},
+		}), VerdictAmber},
 		tc{"attack not required, optional invariant, no evidence, clean proof", all(optional, notRequired, func(p *Proof) {
 			p.Attacks[0].Status = AttackBroke
 			p.Attacks[0].Evidence = nil
