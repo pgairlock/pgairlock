@@ -1,0 +1,189 @@
+package attack
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/pgairlock/pgairlock/pkg/engine/plan"
+	"github.com/pgairlock/pgairlock/pkg/engine/probe"
+	"github.com/pgairlock/pgairlock/pkg/proof"
+)
+
+// Migration is the outcome of executing the forward file once, as authored.
+type Migration struct {
+	Completed bool
+	Statement int    // failing statement (0 if unknown or none)
+	SQLState  string // of the failure
+	Error     string
+	Duration  time.Duration
+}
+
+// Env is what the rehearsal gives an attack. Every attack gets its own clone.
+type Env struct {
+	Plan     plan.Plan
+	BudgetMS int64
+	Probe    probe.Options
+	// NewClone creates a fresh clone for this attack and returns its config and a drop function.
+	NewClone func(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, error)
+	// Observer is a connection outside the clone, for pg_stat_activity.
+	Observer *pgx.Conn
+	// Migrate executes the forward file as authored on conn.
+	Migrate func(ctx context.Context, conn *pgx.Conn) Migration
+	// Add records an observation and returns its id (O-n).
+	Add func(proof.Observation) string
+	// Params overrides catalog defaults (validated by the attack).
+	Params proof.AttackParams
+	// OldQueries is the previous-version query catalog (lab/queries/v1) for ATK-001.
+	OldQueries []Query
+	// Undo is the down migration (U file) for ATK-004, if any.
+	Undo *plan.Plan
+}
+
+// Query is one previous-version application query.
+type Query struct {
+	ID  string
+	SQL string
+}
+
+// Fixtures are an attack's documentation and its bad and good migrations.
+type Fixtures struct {
+	Doc, Bad, Good string
+}
+
+// Attack is a registered attack template.
+type Attack interface {
+	ID() string
+	// Subjects returns the tables of the plan the attack runs on (empty: not applicable).
+	Subjects(p plan.Plan) []string
+	Run(ctx context.Context, env Env, subject string) proof.Attack
+	Fixtures() Fixtures
+}
+
+var (
+	mu       sync.Mutex
+	registry = map[string]Attack{}
+)
+
+// Register adds an attack; a duplicate id panics at init.
+func Register(a Attack) {
+	mu.Lock()
+	defer mu.Unlock()
+	if _, dup := registry[a.ID()]; dup {
+		panic("attack: duplicate " + a.ID())
+	}
+	registry[a.ID()] = a
+}
+
+// Get returns a registered attack.
+func Get(id string) (Attack, bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	a, ok := registry[id]
+	return a, ok
+}
+
+// All returns registered attacks sorted by id.
+func All() []Attack {
+	mu.Lock()
+	defer mu.Unlock()
+	out := make([]Attack, 0, len(registry))
+	for _, a := range registry {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
+	return out
+}
+
+// Ts formats a time for observations.
+func Ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+// SHA returns sha256:<hex> of v's JSON.
+func SHA(v any) string {
+	b, _ := json.Marshal(v)
+	s := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(s[:])
+}
+
+func num(v float64) *proof.Number { n := proof.NumberFromFloat(v); return &n }
+
+// Num returns an observation value.
+func Num(v float64) *proof.Number { return num(v) }
+
+// ProbeIDs are the observation ids recorded for one probe series.
+type ProbeIDs struct {
+	Stall  string // probe_stall_ms
+	Extra  []string
+	Max    float64
+	Lower  bool
+	Errors int
+	Gaps   int
+}
+
+// Evidence returns the stall id plus error and gap ids.
+func (p ProbeIDs) Evidence() []string { return append([]string{p.Stall}, p.Extra...) }
+
+// RecordProbe turns one probe series into observations: probe_stall_ms (the
+// max stall of the series, stall = finished_at − scheduled_at), probe_error
+// (count, with error text) and probe_gap (count) when non-zero. Errors and
+// gaps carry an error field, so they can never make an invariant held.
+func RecordProbe(add func(proof.Observation) string, s probe.Series, interval time.Duration) ProbeIDs {
+	var out ProbeIDs
+	var worst probe.Sample
+	var worstStall time.Duration
+	var firstErr string
+	for _, smp := range s.Samples {
+		stall := smp.StartedAt.Sub(smp.ScheduledAt) + smp.Duration
+		if stall > worstStall {
+			worstStall, worst = stall, smp
+		}
+		if smp.LowerBound {
+			out.Lower = true
+		}
+		if smp.Err != nil {
+			out.Errors++
+			if firstErr == "" {
+				firstErr = smp.Err.Error()
+			}
+		}
+	}
+	st := probe.Summarize(s.Samples, interval)
+	out.Gaps = len(st.Gaps)
+	out.Max = float64(worstStall.Microseconds()) / 1000
+	sha := SHA(s.Samples)
+	pk := proof.Probe(s.Target.Kind)
+	if len(s.Samples) == 0 {
+		out.Stall = add(proof.Observation{Type: "probe_stall_ms", Probe: pk, Subject: s.Target.Table, SHA: sha,
+			ScheduledAt: Ts(time.Now()), StartedAt: Ts(time.Now()), Error: "no samples recorded"})
+		return out
+	}
+	out.Stall = add(proof.Observation{Type: "probe_stall_ms", Probe: pk, Subject: s.Target.Table, Value: num(out.Max),
+		LowerBound: out.Lower, ScheduledAt: Ts(worst.ScheduledAt), StartedAt: Ts(worst.StartedAt), SHA: sha})
+	first := s.Samples[0]
+	if out.Errors > 0 {
+		out.Extra = append(out.Extra, add(proof.Observation{Type: "probe_error", Probe: pk, Subject: s.Target.Table,
+			Value: num(float64(out.Errors)), ScheduledAt: Ts(first.ScheduledAt), StartedAt: Ts(first.StartedAt), SHA: sha, Error: firstErr}))
+	}
+	if out.Gaps > 0 {
+		out.Extra = append(out.Extra, add(proof.Observation{Type: "probe_gap", Probe: pk, Subject: s.Target.Table,
+			Value: num(float64(out.Gaps)), ScheduledAt: Ts(first.ScheduledAt), StartedAt: Ts(first.StartedAt), SHA: sha,
+			Error: "sampling gaps: the probe did not cover every slot"}))
+	}
+	return out
+}
+
+// Targets returns a read and a write probe on the sentinel row of each table.
+func Targets(tables []string, kinds ...probe.Kind) []probe.Target {
+	var out []probe.Target
+	for _, t := range tables {
+		for _, k := range kinds {
+			out = append(out, probe.Target{Kind: k, Table: t, Key: 0, Column: "id"})
+		}
+	}
+	return out
+}
