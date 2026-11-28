@@ -1,0 +1,84 @@
+package probe
+
+import (
+	"sort"
+	"time"
+)
+
+// Sample is one probe execution.
+type Sample struct {
+	ScheduledAt time.Time
+	StartedAt   time.Time
+	Duration    time.Duration
+	// Err is the error returned by the probe statement, if any. Errors are recorded, never dropped.
+	Err error
+	// LowerBound is true when the probe hit its statement_timeout: the real stall is at least Duration.
+	LowerBound bool
+}
+
+// Gap is a sample that started more than two intervals after it was scheduled.
+type Gap struct {
+	ScheduledAt time.Time
+	Late        time.Duration
+}
+
+// Stats summarizes one probe series.
+type Stats struct {
+	Count      int
+	Errors     int
+	LowerBound bool
+	MaxStall   time.Duration
+	P95        time.Duration
+	Gaps       []Gap
+	MaxGap     time.Duration
+}
+
+// Complete reports whether the series is usable as evidence on its own:
+// at least one sample, no errors, no timeouts and no sampling gaps.
+func (s Stats) Complete() bool {
+	return s.Count > 0 && s.Errors == 0 && !s.LowerBound && len(s.Gaps) == 0
+}
+
+// Summarize computes max stall, nearest-rank p95 and sampling gaps.
+// The stall of a sample is its duration; errored samples are included, so a
+// failing probe is never reported as a short stall.
+func Summarize(samples []Sample, interval time.Duration) Stats {
+	st := Stats{Count: len(samples)}
+	if len(samples) == 0 {
+		return st
+	}
+	durs := make([]time.Duration, 0, len(samples))
+	for _, s := range samples {
+		durs = append(durs, s.Duration)
+		if s.Duration > st.MaxStall {
+			st.MaxStall = s.Duration
+		}
+		if s.Err != nil {
+			st.Errors++
+		}
+		if s.LowerBound {
+			st.LowerBound = true
+		}
+		if late := s.StartedAt.Sub(s.ScheduledAt); late > 2*interval {
+			st.Gaps = append(st.Gaps, Gap{ScheduledAt: s.ScheduledAt, Late: late})
+			if late > st.MaxGap {
+				st.MaxGap = late
+			}
+		}
+	}
+	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+	st.P95 = durs[nearestRank(len(durs), 0.95)]
+	return st
+}
+
+// nearestRank returns the 0-based index of percentile p by the nearest-rank method.
+func nearestRank(n int, p float64) int {
+	r := int(p*float64(n) + 0.999999999)
+	if r < 1 {
+		r = 1
+	}
+	if r > n {
+		r = n
+	}
+	return r - 1
+}
