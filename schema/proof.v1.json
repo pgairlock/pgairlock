@@ -112,7 +112,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["n", "sql", "lock", "operation", "requires"],
+            "required": ["n", "sql", "lock", "operation", "subjects", "requires"],
             "properties": {
               "n": { "type": "integer", "minimum": 1 },
               "sql": { "type": "string", "minLength": 1 },
@@ -124,6 +124,11 @@
                 ]
               },
               "operation": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "subjects": {
+                "description": "Schema-qualified objects the statement touches (both tables for a foreign key). Each invariant kind in requires must be checked as a required invariant <kind>.<subject> for every subject.",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
               "requires": {
                 "description": "Invariant kinds and attack ids this operation requires (contract §3.3).",
                 "type": "array",
