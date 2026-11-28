@@ -5,7 +5,7 @@ root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
 "$root/scripts/check-private.sh"
 # Scan exactly the staged content, exported to a temp dir under $HOME (shared with Docker VMs such as Colima), so no git is needed inside the container (works in worktrees).
 mkdir -p "$HOME/.cache"; tmp="$(mktemp -d "$HOME/.cache/pgairlock-gitleaks.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
-git diff --cached --name-only --diff-filter=ACMR -z > "$tmp.list" || { echo "pre-commit: cannot list staged files" >&2; exit 1; }
+git diff --cached --name-only --diff-filter=ACMRT -z > "$tmp.list" || { echo "pre-commit: cannot list staged files" >&2; exit 1; }
 if [[ ! -s "$tmp.list" ]]; then rm -f "$tmp.list"; exit 0; fi   # nothing added or modified
 git checkout-index --stdin -z --prefix="$tmp/" < "$tmp.list" || { echo "pre-commit: cannot export staged content; refusing to commit unscanned" >&2; rm -f "$tmp.list"; exit 1; }
 rm -f "$tmp.list"

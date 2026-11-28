@@ -17,4 +17,17 @@ git -C "$tmp" rm -q -f --cached leak.txt; commit || { echo "FAIL setup: clean in
 mkdir -p "$tmp/bin"; printf '#!/usr/bin/env bash\n[[ "$1" == checkout-index ]] && exit 1\nexec %s "$@"\n' "$(command -v git)" > "$tmp/bin/git"; chmod +x "$tmp/bin/git"
 echo "more" > "$tmp/ok2.txt"; git -C "$tmp" add ok2.txt
 (cd "$tmp" && PATH="$tmp/bin:$PATH" bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL export failure passed"; fail=1; } || echo "ok   export failure refuses commit"
+# Type change (symlink -> regular file holding a token) must be scanned.
+git -C "$tmp" commit -q -m init --no-verify; ln -s ok.txt "$tmp/link"; git -C "$tmp" add link; git -C "$tmp" commit -q -m link --no-verify
+rm "$tmp/link"; tok2="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"; printf 'token = "%s"\n' "$tok2" > "$tmp/link"; git -C "$tmp" add link
+commit && { echo "FAIL type-changed file with secret passed"; fail=1; } || echo "ok   type-changed file is scanned"
+git -C "$tmp" reset -q HEAD link; rm -f "$tmp/link"; git -C "$tmp" checkout -q -- link 2>/dev/null || true
+# No scanner available: refuse unless explicitly overridden; override never hides a scanner finding.
+mkdir -p "$tmp/noscan"; printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/noscan/docker"; chmod +x "$tmp/noscan/docker"
+echo "x" > "$tmp/ok3.txt"; git -C "$tmp" add ok3.txt
+noscan_path="$tmp/noscan:$(dirname "$(command -v git)"):/usr/bin:/bin"
+(cd "$tmp" && PATH="$noscan_path" bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL missing scanner did not refuse"; fail=1; } || echo "ok   missing scanner refuses commit"
+(cd "$tmp" && PATH="$noscan_path" PGAIRLOCK_ALLOW_UNSCANNED=1 bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && echo "ok   explicit override allows unscanned commit" || { echo "FAIL override did not allow"; fail=1; }
+printf 'token = "%s"\n' "$tok2" > "$tmp/leak2.txt"; git -C "$tmp" add leak2.txt
+(cd "$tmp" && PGAIRLOCK_ALLOW_UNSCANNED=1 bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL override hid a scanner finding"; fail=1; } || echo "ok   override never hides a finding"
 exit $fail
