@@ -20,9 +20,11 @@ import (
 type Migration struct {
 	Completed bool
 	Statement int    // failing statement (0 if unknown or none)
-	SQLState  string // of the failure
+	SQLState  string // of the failure; "00000" on success
 	Error     string
 	Duration  time.Duration
+	Planned   int // statements the engine planned to send
+	Executed  int // statements that completed
 }
 
 // Env is what the rehearsal gives an attack. Every attack gets its own clone.

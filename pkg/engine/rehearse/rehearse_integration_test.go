@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -546,5 +547,56 @@ func TestRehearse_LongStepKeepsItsLease(t *testing.T) {
 		if !tr.MigrationCompleted {
 			t.Fatalf("%s trial did not complete: %s", tr.Kind, tr.MigrationError)
 		}
+	}
+}
+
+func outcome(t *testing.T, p proof.Proof, trial int) (planned, executed float64, state string) {
+	t.Helper()
+	byID := map[string]proof.Observation{}
+	for _, o := range p.Observations {
+		byID[o.ID] = o
+	}
+	for _, id := range p.Trials[trial].ObservationIDs {
+		o := byID[id]
+		v, _ := strconv.ParseFloat(o.Value.String(), 64)
+		switch o.Type {
+		case proof.ObsMigrationPlanned:
+			planned = v
+		case proof.ObsMigrationExecuted:
+			executed = v
+		case proof.ObsMigrationSQLState:
+			state = o.Subject
+		}
+	}
+	return
+}
+
+// #69: migration_completed is backed by observations, and a proof whose flag
+// contradicts them is red.
+func TestRehearse_MigrationOutcomeObserved(t *testing.T) {
+	ok := rehearseFile(t, golden.TestOptions, "V40__ok.sql", lt+"ALTER TABLE customer_interactions ADD COLUMN note text;\n")
+	for i := range ok.Trials {
+		if pl, ex, st := outcome(t, ok, i); pl != 2 || ex != 2 || st != proof.SQLStateSuccess {
+			t.Fatalf("trial %d outcome = %v/%v/%s, want 2/2/00000", i, ex, pl, st)
+		}
+	}
+	tampered := ok
+	tampered.Trials = append([]proof.Trial(nil), ok.Trials...)
+	tampered.Trials[0].MigrationCompleted = false
+	if v, why := proof.Evaluate(tampered); v != proof.VerdictRed || !strings.Contains(strings.Join(why, "\n"), "claims the migration did not complete") {
+		t.Fatalf("flag flipped to false: %s %v", v, why)
+	}
+
+	bad := rehearseFile(t, golden.TestOptions, "V41__fail.sql", "-- pgairlock:no-transaction\n"+lt+"ALTER TABLE customers ADD COLUMN segment text;\nALTER TABLE nope ADD COLUMN x int;\n")
+	if pl, ex, st := outcome(t, bad, 0); pl != 3 || ex != 2 || st != "42P01" {
+		t.Fatalf("failing statement 3: outcome = %v of %v, %s; want 2 of 3, 42P01", ex, pl, st)
+	}
+	forged := bad
+	forged.Trials = append([]proof.Trial(nil), bad.Trials...)
+	for i := range forged.Trials {
+		forged.Trials[i].MigrationCompleted, forged.Trials[i].MigrationError = true, ""
+	}
+	if v, why := proof.Evaluate(forged); v != proof.VerdictRed || !strings.Contains(strings.Join(why, "\n"), "claims the migration completed") {
+		t.Fatalf("flag forged to true: %s %v", v, why)
 	}
 }

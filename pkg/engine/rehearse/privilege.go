@@ -59,12 +59,23 @@ func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles
 END $$`, owner),
 		"GRANT USAGE ON SCHEMA public TO " + prb,
 	}
-	for _, t := range hot {
-		stmts = append(stmts, "GRANT SELECT (id), UPDATE (id) ON "+ident(t)+" TO "+prb)
-	}
 	for _, sql := range stmts {
 		if _, err := c.Exec(ctx, sql); err != nil {
 			return fmt.Errorf("%s: %w", firstLine(sql), err)
+		}
+	}
+	// Probe grants only on hot tables that exist before the migration (a
+	// migration may name a table that does not exist; it then fails on its own).
+	for _, t := range hot {
+		var exists bool
+		if err := c.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, ident(t)).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if _, err := c.Exec(ctx, "GRANT SELECT (id), UPDATE (id) ON "+ident(t)+" TO "+prb); err != nil {
+			return fmt.Errorf("grant probe on %s: %w", t, err)
 		}
 	}
 	return nil

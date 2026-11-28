@@ -654,6 +654,18 @@ func (r *run) compareData(ctx context.Context, refCfg, workCfg *pgx.ConnConfig, 
 	return out
 }
 
+// existing keeps the tables that exist on the clone.
+func existing(ctx context.Context, c *pgx.Conn, tables []string) []string {
+	var out []string
+	for _, t := range tables {
+		var ok bool
+		if err := c.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, ident(t)).Scan(&ok); err == nil && ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // physicalOrder returns the live columns of table in attnum order.
 func physicalOrder(ctx context.Context, c *pgx.Conn, table string) ([]string, error) {
 	rows, err := c.Query(ctx, `SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, ident(table))
@@ -698,7 +710,7 @@ func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	defer c.Close(ctx)
 	r.goldenSHA = schemaSHA(ctx, c)
 
-	subjects := r.plan.Subjects()
+	subjects := existing(ctx, c, r.plan.Subjects()) // probes need the table and its sentinel row before the migration
 	var pr *probe.Runner
 	if len(subjects) > 0 {
 		if pr, err = probe.StartWith(ctx, r.probeConfig(cfg), attack.Targets(subjects, probe.Read, probe.Write), r.o.Probe); err != nil {
@@ -738,6 +750,22 @@ func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 
 func (r *run) recordMigration(t *proof.Trial, m attack.Migration) {
 	now := time.Now()
+	// The outcome observations migration_completed is verified against (pkg/proof).
+	last := m.Executed
+	if !m.Completed {
+		last = m.Statement
+	}
+	for _, o := range []struct {
+		typ, subject string
+		v            int
+	}{
+		{proof.ObsMigrationPlanned, r.plan.File.Name, m.Planned},
+		{proof.ObsMigrationExecuted, r.plan.File.Name, m.Executed},
+		{proof.ObsMigrationSQLState, m.SQLState, last},
+	} {
+		r.b.add(proof.Observation{Type: o.typ, Subject: o.subject, Value: attack.Num(float64(o.v)),
+			ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{o.typ, o.subject, o.v, r.plan.File.SHA})})
+	}
 	if m.Completed {
 		t.MigrationCompleted = true
 		r.b.add(proof.Observation{Type: "migration_ms", Subject: r.plan.File.Name, Value: attack.Num(float64(m.Duration.Microseconds()) / 1000),
@@ -1001,8 +1029,10 @@ func requiredAttacks(p plan.Plan) []string {
 // statement by statement in autocommit. Nothing is injected.
 func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
 	start := time.Now()
-	fail := func(n int, err error) attack.Migration {
-		m := attack.Migration{Statement: n, Error: err.Error(), Duration: time.Since(start)}
+	planned := len(p.Statements)
+	fail := func(n, executed int, err error) attack.Migration {
+		m := attack.Migration{Statement: n, Error: err.Error(), Duration: time.Since(start), Planned: planned, Executed: executed,
+			SQLState: "XX000"} // not a server error (e.g. a lost connection): internal_error
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) {
 			m.SQLState, m.Error = pe.Code, pe.Message
@@ -1026,23 +1056,25 @@ func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
 	}
 	if p.File.Transactional {
 		if _, err := c.PgConn().Exec(ctx, "BEGIN").ReadAll(); err != nil {
-			return fail(0, err)
+			return fail(0, 0, err)
 		}
-		if _, err := c.PgConn().Exec(ctx, p.Parsed.Text).ReadAll(); err != nil {
+		// One simple-protocol batch: the server returns one result per completed statement.
+		results, err := c.PgConn().Exec(ctx, p.Parsed.Text).ReadAll()
+		if err != nil {
 			_, _ = c.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll()
-			return fail(0, err)
+			return fail(0, len(results), err)
 		}
 		if _, err := c.PgConn().Exec(ctx, "COMMIT").ReadAll(); err != nil {
-			return fail(0, err)
+			return fail(0, len(results), err)
 		}
-		return attack.Migration{Completed: true, Duration: time.Since(start)}
+		return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: len(results), SQLState: proof.SQLStateSuccess}
 	}
-	for _, s := range p.Statements {
+	for i, s := range p.Statements {
 		if _, err := c.PgConn().Exec(ctx, s.SQL).ReadAll(); err != nil {
-			return fail(s.N, err)
+			return fail(s.N, i, err)
 		}
 	}
-	return attack.Migration{Completed: true, Duration: time.Since(start)}
+	return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: planned, SQLState: proof.SQLStateSuccess}
 }
 
 // statementAt maps a byte offset in the file to the statement containing it.
