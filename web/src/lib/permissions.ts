@@ -34,6 +34,16 @@ export function editChange(viewer: Viewer, teamId: string, change: { status: Cha
   return { enabled: false, reason: "Only the author or a DBA of this team can edit this change request." };
 }
 
+/** Deleting a draft (draft or linted): the author or a DBA of the team; never an agent token. */
+export function deleteChange(viewer: Viewer, teamId: string, change: { status: ChangeStatus; author_owner: string }): ActionState {
+  if (viewer.kind === "agent_token") return { enabled: false, reason: "Agent tokens cannot delete change requests." };
+  if (!editable.includes(change.status)) {
+    return { enabled: false, reason: `Only draft change requests can be deleted. This one is ${human(change.status)}.` };
+  }
+  if (viewer.user_id === change.author_owner || roleIn(viewer, teamId) === "dba") return { enabled: true };
+  return { enabled: false, reason: "Only the author or a DBA of this team can delete this change request." };
+}
+
 /** Lint: from draft or stale (state machine). */
 export function lintAction(status: ChangeStatus): ActionState {
   if (status === "draft" || status === "stale") return { enabled: true };

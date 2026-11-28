@@ -1,4 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiProvider } from "@/api/context";
 import { createFixtureApi, fixtureViewers } from "@/api/fixtures";
@@ -83,6 +84,27 @@ describe("change request steps on the detail page", () => {
     cleanup();
     await renderWith(api, "CR-3", "developer");
     expect(screen.queryByRole("link", { name: /^Edit/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("draft actions on the detail page", () => {
+  it("shows the intent and deletes the draft after confirming", async () => {
+    const user = userEvent.setup();
+    const api = createFixtureApi("developer");
+    const c = await api.createChange("1", { title: "Mine", intent: "Faster lookups.", files: [{ kind: "V", name: "V9.sql", sql: "SELECT 1;", transactional: true }] });
+    const onDeleted = vi.fn();
+    const detail = await api.getChange(c.id);
+    render(
+      <ApiProvider api={api}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ProofView detail={detail} viewer={fixtureViewers.developer} onDeleted={onDeleted} />
+        </QueryClientProvider>
+      </ApiProvider>,
+    );
+    expect(screen.getByText("Intent: Faster lookups.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: `Delete ${c.id}` }));
+    await user.click(within(screen.getByRole("dialog", { name: `Delete ${c.id}?` })).getByRole("button", { name: "Delete draft" }));
+    await vi.waitFor(() => expect(onDeleted).toHaveBeenCalledWith("1"));
   });
 });
 

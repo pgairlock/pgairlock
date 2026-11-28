@@ -105,6 +105,15 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
   const isDba = () => viewer.kind === "session" && viewer.role === "dba";
   const listBudgets = () => [...budgets].map(([invariant, budget_ms]) => ({ invariant, budget_ms })).sort((a, b) => a.invariant.localeCompare(b.invariant));
   const step = (c: ChangeDetail, findings: LintFinding[] = []): ChangeStep => ({ id: c.request.id, status: c.request.status, version: c.version, findings });
+  /** A manifest input changed: proofs and approvals of the project become stale (approval spec R04). */
+  const staleAll = () => {
+    for (const c of changes) {
+      if (c.request.status.startsWith("rehearsed_") || c.request.status.startsWith("approved")) {
+        c.request.status = "stale";
+        c.version += 1;
+      }
+    }
+  };
   const casLoad = (id: string, expectedVersion: number) => {
     const c = find(id) ?? refuse("not_found");
     if (c.version !== expectedVersion) refuse("proof_changed");
@@ -154,19 +163,13 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
     async setBudget(_id, invariant, ms) {
       if (!isDba()) refuse("role_required_dba");
       budgets.set(invariant, ms);
-      // A manifest input changed: proofs and approvals of the project become stale (approval spec R04).
-      for (const c of changes) {
-        if (c.request.status.startsWith("rehearsed_") || c.request.status.startsWith("approved")) {
-          c.request.status = "stale";
-          c.version += 1;
-        }
-      }
+      staleAll();
       return listBudgets();
     },
     async createChange(_id, input) {
       const id = `CR-${next++}`;
       const c: ChangeDetail = {
-        request: { schema: "pgairlock.change-request/v1", id, project: project.name, title: input.title, author: { kind: "user", id: viewer.user_id }, status: "draft", files: toRequestFiles(input.files) },
+        request: { schema: "pgairlock.change-request/v1", id, project: project.name, title: input.title, ...(input.intent ? { intent: input.intent } : {}), author: { kind: "user", id: viewer.user_id }, status: "draft", files: toRequestFiles(input.files) },
         team: "payments", team_id: project.team_id, project_id: project.id, author_owner: viewer.user_id, author_label: viewer.name,
         updated_at: new Date().toISOString(), verdict: null, version: 1, proof: null, environments,
       };
@@ -192,6 +195,41 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
       c.request.status = "linted";
       c.version += 1;
       return step(c, findings);
+    },
+    async updateChange(id, expectedVersion, meta) {
+      const c = casLoad(id, expectedVersion);
+      if (c.request.status !== "draft" && c.request.status !== "linted") refuse("invalid_transition");
+      if (viewer.user_id !== c.author_owner && !isDba()) refuse("author_or_dba_required");
+      if (meta.title !== undefined) c.request.title = meta.title;
+      if (meta.intent !== undefined) c.request.intent = meta.intent;
+      c.version += 1;
+      return step(c);
+    },
+    async deleteChange(id, expectedVersion) {
+      const c = casLoad(id, expectedVersion);
+      if (c.request.status !== "draft" && c.request.status !== "linted") refuse("invalid_transition");
+      if (viewer.user_id !== c.author_owner && !isDba()) refuse("author_or_dba_required");
+      changes.splice(changes.indexOf(c), 1);
+    },
+    async updateConnection(id, patch) {
+      if (!isDba()) refuse("role_required_dba");
+      const c = connections.find((x) => x.id === id) ?? refuse("not_found");
+      if (patch.env !== undefined) c.env = patch.env;
+      if (patch.dsn !== undefined) c.dsn_masked = maskDSN(patch.dsn);
+      if (patch.system_identifier !== undefined) c.system_identifier = patch.system_identifier || undefined;
+      return structuredClone(c);
+    },
+    async deleteConnection(id) {
+      if (!isDba()) refuse("role_required_dba");
+      const i = connections.findIndex((x) => x.id === id);
+      if (i < 0) refuse("not_found");
+      connections.splice(i, 1);
+    },
+    async deleteBudget(_id, invariant) {
+      if (!isDba()) refuse("role_required_dba");
+      if (!budgets.delete(invariant)) refuse("not_found");
+      staleAll();
+      return listBudgets();
     },
     async rehearse(id, expectedVersion) {
       const c = casLoad(id, expectedVersion);

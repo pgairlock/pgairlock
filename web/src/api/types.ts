@@ -37,6 +37,13 @@ export interface ConnectionInput {
   system_identifier?: string;
 }
 
+/** Absent fields are unchanged. The DSN is sent, never read back. */
+export interface ConnectionPatch {
+  env?: string;
+  dsn?: string;
+  system_identifier?: string;
+}
+
 /** A lock budget: `<kind>.<schema>.<table>` → milliseconds. */
 export interface Budget {
   invariant: string;
@@ -130,7 +137,15 @@ export interface Api {
   listBudgets(projectId: string): Promise<Budget[]>;
   /** Sets one budget (DBA); proofs of the project become stale. Returns all budgets. */
   setBudget(projectId: string, invariant: string, budgetMs: number): Promise<Budget[]>;
-  createChange(projectId: string, input: { title: string; files: ChangeFileInput[] }): Promise<ChangeStep>;
+  createChange(projectId: string, input: { title: string; intent?: string; files: ChangeFileInput[] }): Promise<ChangeStep>;
+  /** Title and intent of a draft (author or DBA); the status is unchanged. */
+  updateChange(id: string, expectedVersion: number, meta: { title?: string; intent?: string }): Promise<ChangeStep>;
+  /** Deletes a draft (author or DBA; draft or linted only). */
+  deleteChange(id: string, expectedVersion: number): Promise<void>;
+  updateConnection(id: string, patch: ConnectionPatch): Promise<Connection>;
+  deleteConnection(id: string): Promise<void>;
+  /** Removes a budget (DBA); proofs of the project become stale. Returns the remaining budgets. */
+  deleteBudget(projectId: string, invariant: string): Promise<Budget[]>;
   /** Replaces the files (compare-and-swap on the version). */
   editChange(id: string, expectedVersion: number, files: ChangeFileInput[]): Promise<ChangeStep>;
   lint(id: string, expectedVersion: number): Promise<ChangeStep>;

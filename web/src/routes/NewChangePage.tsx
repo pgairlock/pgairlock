@@ -63,7 +63,7 @@ export interface ChangeFormProps {
   /** Called with the change id once its rehearsal finished (the route then opens the proof page). */
   onRehearsed: (id: string) => void;
   /** Edit an existing draft instead of creating one. */
-  edit?: { id: string; version: number; title: string; files: ChangeFileInput[] };
+  edit?: { id: string; version: number; title: string; intent: string; files: ChangeFileInput[] };
 }
 
 /** New (or edited) change request → lint (findings shown) → rehearse (progress) → proof page. */
@@ -72,6 +72,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
   const qc = useQueryClient();
   const initial = (k: "V" | "U") => edit?.files.find((f) => f.kind === k);
   const [title, setTitle] = useState(edit?.title ?? "");
+  const [intent, setIntent] = useState(edit?.intent ?? "");
   const [vSql, setVSql] = useState(initial("V")?.sql ?? "");
   const [vName, setVName] = useState(initial("V")?.name ?? "");
   const [uSql, setUSql] = useState(initial("U")?.sql ?? "");
@@ -96,7 +97,17 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
     if (uSql.trim() !== "") files.push({ kind: "U", name: migrationName("U", uName), sql: uSql, transactional: inferTransactional(uSql) });
     setBusy("saving");
     try {
-      const saved = edit ? await api.editChange(edit.id, edit.version, files) : await api.createChange(projectId, { title: title.trim(), files });
+      let saved: ChangeStep;
+      if (edit) {
+        let version = edit.version;
+        const meta: { title?: string; intent?: string } = {};
+        if (title.trim() !== edit.title) meta.title = title.trim();
+        if (intent.trim() !== edit.intent) meta.intent = intent.trim();
+        if (Object.keys(meta).length > 0) version = (await api.updateChange(edit.id, version, meta)).version;
+        saved = await api.editChange(edit.id, version, files);
+      } else {
+        saved = await api.createChange(projectId, { title: title.trim(), ...(intent.trim() ? { intent: intent.trim() } : {}), files });
+      }
       setStep(saved);
       setStep(await api.lint(saved.id, saved.version));
     } catch (err) {
@@ -129,8 +140,21 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
       <form className="space-y-4" onSubmit={(e) => void submit(e)} noValidate>
         <div className="space-y-1">
           <Label htmlFor={titleId}>Title</Label>
-          <Input id={titleId} value={title} disabled={locked || edit !== undefined} onChange={(e) => setTitle(e.target.value)} />
-          {edit && <p className="text-xs text-muted-foreground">The title cannot be changed after creation.</p>}
+          <Input id={titleId} value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={`${titleId}-intent`}>Intent (optional)</Label>
+          <Textarea
+            id={`${titleId}-intent`}
+            maxLength={2000}
+            value={intent}
+            disabled={locked}
+            aria-describedby={`${titleId}-intent-help`}
+            onChange={(e) => setIntent(e.target.value)}
+          />
+          <p id={`${titleId}-intent-help`} className="text-xs text-muted-foreground">
+            Why this change, for the DBA who reviews it. Not part of the proof.
+          </p>
         </div>
         <FileField kind="V" sql={vSql} name={vName} onSql={setVSql} onName={setVName} disabled={locked} />
         <FileField kind="U" sql={uSql} name={uName} onSql={setUSql} onName={setUName} disabled={locked} />
@@ -245,7 +269,7 @@ export function EditChangePage({ id }: { id: string }) {
         Edit <span className="font-mono">{d.request.id}</span> {d.request.title}
       </h1>
       {allowed.enabled ? (
-        <ChangeForm projectId={d.project_id} onRehearsed={openProof} edit={{ id: d.request.id, version: d.version, title: d.request.title ?? "", files }} />
+        <ChangeForm projectId={d.project_id} onRehearsed={openProof} edit={{ id: d.request.id, version: d.version, title: d.request.title ?? "", intent: d.request.intent ?? "", files }} />
       ) : (
         <p role="note" className="text-sm">
           {allowed.reason}

@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { GuardedButton } from "@/components/GuardedButton";
-import { editChange, lintAction, rehearseAction, roleIn } from "@/lib/permissions";
+import { deleteChange, editChange, lintAction, rehearseAction, roleIn } from "@/lib/permissions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api/context";
 import { ApiError } from "@/api/http";
@@ -74,10 +75,12 @@ function PlanTable({ proof }: { proof: Proof }) {
 }
 
 /** Edit, lint and rehearse, with the state machine's reasons when unavailable. */
-function ChangeSteps({ detail, viewer }: { detail: ChangeDetail; viewer: Viewer }) {
+function ChangeSteps({ detail, viewer, onDeleted }: { detail: ChangeDetail; viewer: Viewer; onDeleted: (projectId: string) => void }) {
   const api = useApi();
   const qc = useQueryClient();
   const r = detail.request;
+  const del = deleteChange(viewer, detail.team_id, { status: r.status, author_owner: detail.author_owner });
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState<"lint" | "rehearse" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [findings, setFindings] = useState<LintFinding[] | null>(null);
@@ -115,10 +118,30 @@ function ChangeSteps({ detail, viewer }: { detail: ChangeDetail; viewer: Viewer 
             Edit files
           </a>
         )}
+        {del.enabled && (
+          <GuardedButton variant="destructive" size="sm" state={del} aria-label={`Delete ${r.id}`} onClick={() => setConfirmDelete(true)}>
+            Delete draft
+          </GuardedButton>
+        )}
         <a className="inline-flex h-8 items-center text-sm text-primary underline underline-offset-2" href={`${basepath}/projects/${detail.project_id}`}>
           Project
         </a>
       </div>
+      {confirmDelete && (
+        <ConfirmDialog
+          title={`Delete ${r.id}?`}
+          confirmLabel="Delete draft"
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={async () => {
+            await api.deleteChange(r.id, detail.version);
+            setConfirmDelete(false);
+            await Promise.all([qc.invalidateQueries({ queryKey: ["changes"] }), qc.invalidateQueries({ queryKey: ["project-changes", detail.project_id] })]);
+            onDeleted(detail.project_id);
+          }}
+        >
+          This deletes the draft and its files. It cannot be undone; the audit log keeps a record.
+        </ConfirmDialog>
+      )}
       {busy === "rehearse" && (
         <p role="status" className="text-sm">
           Rehearsing {r.id} on a clone: building the clone, running the workload and the attacks.
@@ -138,7 +161,9 @@ function ChangeSteps({ detail, viewer }: { detail: ChangeDetail; viewer: Viewer 
   );
 }
 
-export function ProofView({ detail, viewer: signedIn }: { detail: ChangeDetail; viewer: Viewer }) {
+const openProject = (projectId: string) => window.location.assign(`${basepath}/projects/${projectId}`);
+
+export function ProofView({ detail, viewer: signedIn, onDeleted = openProject }: { detail: ChangeDetail; viewer: Viewer; onDeleted?: (projectId: string) => void }) {
   const api = useApi();
   const qc = useQueryClient();
   const proof = detail.proof;
@@ -158,7 +183,8 @@ export function ProofView({ detail, viewer: signedIn }: { detail: ChangeDetail; 
           <ChangeStatusBadge status={r.status} />
           <StatusTimeline status={r.status} />
         </div>
-        <ChangeSteps detail={detail} viewer={viewer} />
+        {r.intent && <p className="text-sm">Intent: {r.intent}</p>}
+        <ChangeSteps detail={detail} viewer={viewer} onDeleted={onDeleted} />
         {r.status === "stale" && (
           <p role="note" className="rounded-md border border-amber-border bg-amber-bg p-3 text-sm text-amber-fg">
             This proof is stale: the change or its inputs changed after it was made. Lint and rehearse again before deciding.

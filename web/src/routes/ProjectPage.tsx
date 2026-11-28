@@ -3,12 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api/context";
 import { ApiError } from "@/api/http";
 import { basepath } from "@/api/mode";
-import type { Budget, ConnectionKind, Project, Viewer } from "@/api/types";
+import type { Budget, Connection, ConnectionKind, ConnectionPatch, Project, Viewer } from "@/api/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Input, Label, Select } from "@/components/ui/form";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { GuardedButton } from "@/components/GuardedButton";
 import { ChangeStatusBadge, EmptyState, ErrorState } from "@/components/proof";
-import { budgetWrite, connectionWrite, editChange } from "@/lib/permissions";
+import { budgetWrite, connectionWrite, deleteChange, editChange } from "@/lib/permissions";
 
 const link = "text-primary underline underline-offset-2";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -34,7 +35,9 @@ function Alert({ children }: { children: ReactNode }) {
 
 function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer }) {
   const api = useApi();
+  const qc = useQueryClient();
   const q = useQuery({ queryKey: ["project-changes", project.id], queryFn: () => api.listProjectChanges(project.id) });
+  const [deleting, setDeleting] = useState<{ id: string; version: number } | null>(null);
   return (
     <Section id="sec-changes" title="Change requests">
       <a className={`${link} text-sm`} href={`${basepath}/projects/${project.id}/changes/new`}>
@@ -51,11 +54,13 @@ function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer 
               <TableHead>Status</TableHead>
               <TableHead>Author</TableHead>
               <TableHead>Edit</TableHead>
+              <TableHead>Delete</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {q.data.map((c) => {
               const edit = editChange(viewer, project.team_id, { status: c.request.status, author_owner: c.author_owner });
+              const del = deleteChange(viewer, project.team_id, { status: c.request.status, author_owner: c.author_owner });
               return (
                 <TableRow key={c.request.id}>
                   <TableCell>
@@ -76,13 +81,37 @@ function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer 
                       <span className="text-xs text-muted-foreground">{edit.reason}</span>
                     )}
                   </TableCell>
+                  <TableCell>
+                    <GuardedButton
+                      size="sm"
+                      variant="destructive"
+                      state={del}
+                      aria-label={`Delete ${c.request.id}`}
+                      onClick={() => setDeleting({ id: c.request.id, version: c.version })}
+                    >
+                      Delete
+                    </GuardedButton>
+                  </TableCell>
                 </TableRow>
               );
             })}
           </TableBody>
         </Table>
       )}
-      <p className="text-xs text-muted-foreground">Deleting a draft is not available yet (#86).</p>
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete ${deleting.id}?`}
+          confirmLabel="Delete draft"
+          onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            await api.deleteChange(deleting.id, deleting.version);
+            setDeleting(null);
+            await Promise.all([qc.invalidateQueries({ queryKey: ["project-changes", project.id] }), qc.invalidateQueries({ queryKey: ["changes"] })]);
+          }}
+        >
+          This deletes the draft and its files. It cannot be undone; the audit log keeps a record.
+        </ConfirmDialog>
+      )}
     </Section>
   );
 }
@@ -92,6 +121,47 @@ const kinds: { value: ConnectionKind; label: string }[] = [
   { value: "other", label: "Other" },
   { value: "lab_golden", label: "Lab golden" },
 ];
+
+function ConnectionEditDialog({ conn, onCancel, onSave }: { conn: Connection; onCancel: () => void; onSave: (p: ConnectionPatch) => Promise<void> }) {
+  const id = useId();
+  const [env, setEnv] = useState(conn.env);
+  const [dsn, setDsn] = useState("");
+  const [sysId, setSysId] = useState(conn.system_identifier ?? "");
+  return (
+    <ConfirmDialog
+      title={`Edit connection ${conn.env}`}
+      confirmLabel="Save connection"
+      destructive={false}
+      onCancel={onCancel}
+      onConfirm={async () => {
+        if (env.trim() === "") throw new Error("An environment name is required.");
+        const patch: ConnectionPatch = {};
+        if (env.trim() !== conn.env) patch.env = env.trim();
+        if (dsn !== "") patch.dsn = dsn;
+        if (sysId.trim() !== (conn.system_identifier ?? "")) patch.system_identifier = sysId.trim();
+        await onSave(patch);
+      }}
+      body={
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-env`}>Environment name</Label>
+            <Input id={`${id}-env`} value={env} onChange={(e) => setEnv(e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-dsn`}>New DSN (leave empty to keep the current one)</Label>
+            <Input id={`${id}-dsn`} type="password" autoComplete="off" className="font-mono" value={dsn} onChange={(e) => setDsn(e.target.value)} />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={`${id}-sys`}>System identifier (empty clears it)</Label>
+            <Input id={`${id}-sys`} className="font-mono" value={sysId} onChange={(e) => setSysId(e.target.value)} />
+          </div>
+        </div>
+      }
+    >
+      The current DSN is {conn.dsn_masked}. Approvals already made keep the system identifier they recorded.
+    </ConfirmDialog>
+  );
+}
 
 function ConnectionsSection({ project, viewer }: { project: Project; viewer: Viewer }) {
   const api = useApi();
@@ -104,6 +174,9 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
   const [dsn, setDsn] = useState("");
   const [sysId, setSysId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<{ kind: "edit" | "delete"; conn: Connection } | null>(null);
+  const refresh = () =>
+    Promise.all([qc.invalidateQueries({ queryKey: ["connections", project.id] }), qc.invalidateQueries({ queryKey: ["change"] })]);
 
   async function add(e: FormEvent) {
     e.preventDefault();
@@ -133,6 +206,7 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
               <TableHead>Kind</TableHead>
               <TableHead>DSN</TableHead>
               <TableHead>System identifier</TableHead>
+              <TableHead>Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -142,10 +216,45 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
                 <TableCell>{kinds.find((k) => k.value === c.kind)?.label ?? c.kind}</TableCell>
                 <TableCell className="font-mono text-xs">{c.dsn_masked}</TableCell>
                 <TableCell className="font-mono text-xs">{c.system_identifier ?? "—"}</TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap gap-2">
+                    <GuardedButton size="sm" variant="outline" state={allowed} aria-label={`Edit connection ${c.env}`} onClick={() => setDialog({ kind: "edit", conn: c })}>
+                      Edit
+                    </GuardedButton>
+                    <GuardedButton size="sm" variant="destructive" state={allowed} aria-label={`Delete connection ${c.env}`} onClick={() => setDialog({ kind: "delete", conn: c })}>
+                      Delete
+                    </GuardedButton>
+                  </div>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+      )}
+      {dialog?.kind === "delete" && (
+        <ConfirmDialog
+          title={`Delete connection ${dialog.conn.env}?`}
+          confirmLabel="Delete connection"
+          onCancel={() => setDialog(null)}
+          onConfirm={async () => {
+            await api.deleteConnection(dialog.conn.id);
+            setDialog(null);
+            await refresh();
+          }}
+        >
+          Rehearsals and approvals can no longer use this environment. An environment an approval points at cannot be deleted.
+        </ConfirmDialog>
+      )}
+      {dialog?.kind === "edit" && (
+        <ConnectionEditDialog
+          conn={dialog.conn}
+          onCancel={() => setDialog(null)}
+          onSave={async (patch) => {
+            await api.updateConnection(dialog.conn.id, patch);
+            setDialog(null);
+            await refresh();
+          }}
+        />
       )}
       <form className="grid gap-3 rounded-lg border border-border p-4 md:grid-cols-2" onSubmit={(e) => void add(e)} noValidate aria-label="Add connection">
         <div className="space-y-1">
@@ -199,7 +308,7 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
 
 const budgetKinds = ["write_stall_budget", "read_stall_budget"] as const;
 
-function BudgetRow({ budget, editable, onSave }: { budget: Budget; editable: boolean; onSave: (ms: number) => Promise<void> }) {
+function BudgetRow({ budget, editable, onSave, onDelete }: { budget: Budget; editable: boolean; onSave: (ms: number) => Promise<void>; onDelete: () => void }) {
   const id = useId();
   const [value, setValue] = useState(String(budget.budget_ms));
   return (
@@ -221,6 +330,9 @@ function BudgetRow({ budget, editable, onSave }: { budget: Budget; editable: boo
             <GuardedButton type="submit" size="sm" variant="outline" state={{ enabled: true }} aria-label={`Save budget for ${budget.invariant}`}>
               Save
             </GuardedButton>
+            <GuardedButton type="button" size="sm" variant="destructive" state={{ enabled: true }} aria-label={`Delete budget for ${budget.invariant}`} onClick={onDelete}>
+              Delete
+            </GuardedButton>
           </form>
         ) : (
           <span className="font-mono">{budget.budget_ms} ms</span>
@@ -241,6 +353,13 @@ function BudgetsSection({ project, viewer }: { project: Project; viewer: Viewer 
   const [ms, setMs] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const staleRefresh = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["project-changes", project.id] }),
+      qc.invalidateQueries({ queryKey: ["changes"] }),
+      qc.invalidateQueries({ queryKey: ["change"] }),
+    ]);
 
   async function save(invariant: string, value: number) {
     setError(null);
@@ -276,7 +395,7 @@ function BudgetsSection({ project, viewer }: { project: Project; viewer: Viewer 
           </TableHeader>
           <TableBody>
             {q.data.map((b) => (
-              <BudgetRow key={`${b.invariant}-${b.budget_ms}`} budget={b} editable={allowed.enabled} onSave={(v) => save(b.invariant, v)} />
+              <BudgetRow key={`${b.invariant}-${b.budget_ms}`} budget={b} editable={allowed.enabled} onSave={(v) => save(b.invariant, v)} onDelete={() => setDeleting(b.invariant)} />
             ))}
           </TableBody>
         </Table>
@@ -317,6 +436,21 @@ function BudgetsSection({ project, viewer }: { project: Project; viewer: Viewer 
         </div>
       </form>
       {error && <Alert>{error}</Alert>}
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete budget ${deleting}?`}
+          confirmLabel="Delete budget"
+          onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            const all = await api.deleteBudget(project.id, deleting);
+            qc.setQueryData(["budgets", project.id], all);
+            setDeleting(null);
+            await staleRefresh();
+          }}
+        >
+          Proofs of this project become stale and must be rehearsed again.
+        </ConfirmDialog>
+      )}
       {saved && (
         <p role="status" className="text-sm">
           Budget saved. Proofs of this project are now stale.

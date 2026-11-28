@@ -52,6 +52,8 @@ const messages: Record<string, string> = {
   proof_changed: "The proof changed since you loaded it. Review the new proof and decide again.",
   idempotency_key_reused: "This decision was already sent with different content. Reload and try again.",
   engine_unavailable: "The rehearsal engine is not configured on this server.",
+  author_or_dba_required: "Only the author or a DBA of this team can do this.",
+  connection_in_use: "An approval points at this environment, so it cannot be deleted.",
 };
 
 export function refusalMessage(code: string, fallback?: string): string {
@@ -161,6 +163,7 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
       id: crId(c.id),
       project,
       title: c.title,
+      ...(c.intent ? { intent: c.intent } : {}),
       author,
       status: c.status as ChangeStatus,
       files,
@@ -325,6 +328,26 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
 
     async lint(id, expectedVersion) {
       return toStep(await call<ServerChange>("POST", `/changes/${crNumber(id)}/lint`, { expected_version: expectedVersion }));
+    },
+
+    async updateChange(id, expectedVersion, meta) {
+      return toStep(await call<ServerChange>("PATCH", `/changes/${crNumber(id)}`, { expected_version: expectedVersion, ...meta }));
+    },
+
+    async deleteChange(id, expectedVersion) {
+      await call("DELETE", `/changes/${crNumber(id)}?expected_version=${expectedVersion}`);
+    },
+
+    async updateConnection(id, patch) {
+      return toConnection(await call<S["ConnectionView"]>("PATCH", `/connections/${Number(id)}`, patch));
+    },
+
+    async deleteConnection(id) {
+      await call("DELETE", `/connections/${Number(id)}`);
+    },
+
+    async deleteBudget(projectId, invariant) {
+      return toBudgets(await call<Record<string, number> | null>("DELETE", `${projectPath(projectId)}/budgets/${encodeURIComponent(invariant)}`));
     },
 
     async rehearse(id, expectedVersion) {
