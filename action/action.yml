@@ -79,7 +79,7 @@ runs:
         INPUT_FILES: ${{ inputs.files }}
         INPUT_PATTERN: ${{ inputs.pattern }}
         INPUT_PG_VERSION: ${{ inputs.pg-version }}
-        OUT_DIR: ${{ runner.temp }}/pgairlock
+        OUT_DIR: ${{ runner.temp }}/pgairlock-proof-${{ inputs.artifact-name }}
       run: bash "$ACTION_PATH/scripts/run.sh"
 
     - name: Upload proof artifacts

@@ -8,7 +8,12 @@ set -uo pipefail
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 bin="${PGAIRLOCK_BIN:?PGAIRLOCK_BIN is required}"
 dir="${OUT_DIR:?OUT_DIR is required}"
-mkdir -p "$dir"
+if ! mkdir -p "$dir" || [[ ! -d "$dir" || ! -w "$dir" ]]; then
+  # Without a writable output directory there is no proof: environment error (5), never a verdict.
+  echo "::error::output directory '$dir' is not a writable directory" >&2
+  { echo "exit-code=5"; echo "verdict="; echo "out-dir="; echo "markdown="; echo "sarif="; } >> "$out"
+  exit 0
+fi
 
 files=()
 if [[ -n "${INPUT_FILES:-}" ]]; then

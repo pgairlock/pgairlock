@@ -50,6 +50,12 @@ o="$tmp/out-opt"; : > "$o"
   INPUT_FILES="--help" INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null 2>&1)
 expect "run.sh option-like file name: usage exit code" 2 "$(out_value "$o" exit-code)"
 
+# an output path that is not a directory is an environment error, never a verdict
+o="$tmp/out-notdir"; : > "$o"; : > "$tmp/not-a-dir"
+(cd "$tmp" && GITHUB_OUTPUT="$o" PGAIRLOCK_BIN="$here/fake-pgairlock" OUT_DIR="$tmp/not-a-dir" \
+  INPUT_FILES="mig/V2__idx.sql" INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null 2>&1)
+expect "run.sh output path is a file: environment exit code" 5 "$(out_value "$o" exit-code)"
+
 # environment error without a proof
 o="$tmp/out-env"; : > "$o"
 (cd "$tmp" && GITHUB_OUTPUT="$o" PGAIRLOCK_BIN="$here/fake-pgairlock" FAKE_VERDICT=none FAKE_EXIT=5 OUT_DIR="$tmp/res-env" \

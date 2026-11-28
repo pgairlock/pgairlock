@@ -70,7 +70,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build pgairlock
-        run: go build -o "$RUNNER_TEMP/pgairlock" ./cmd/pgairlock
+        run: go build -o "$RUNNER_TEMP/bin/pgairlock" ./cmd/pgairlock
       - name: Build the lab template
         run: go run ./lab/cmd/labgen -dsn "$PGAIRLOCK_LAB_DSN" -lab-port 5432 -db "$PGAIRLOCK_TEMPLATE" -rows 100000 -customers 5000
 
@@ -79,7 +79,7 @@ jobs:
         continue-on-error: true
         uses: ./action
         with:
-          binary-path: ${{ runner.temp }}/pgairlock
+          binary-path: ${{ runner.temp }}/bin/pgairlock
           files: action/test/fixtures/red/V4__idx.sql
           comment: "false"
           sarif: "false"
@@ -105,7 +105,7 @@ jobs:
         id: green
         uses: ./action
         with:
-          binary-path: ${{ runner.temp }}/pgairlock
+          binary-path: ${{ runner.temp }}/bin/pgairlock
           files: action/test/fixtures/green/V3__col.sql
           pg-version: "17"
           comment: "false"
