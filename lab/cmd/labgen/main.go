@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -42,6 +43,10 @@ func run(dsn string, labPort int, opts golden.Options) error {
 	}
 	defer admin.Close(ctx)
 	d, err := golden.Generate(ctx, admin, opts)
+	if errors.Is(err, golden.ErrExists) {
+		fmt.Printf("labgen: %s exists, kept (use -force to rebuild)\n", opts.Database)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
