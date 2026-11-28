@@ -37,7 +37,7 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
 	name := clone.Prefix + "it_create"
-	_ = clone.Drop(ctx, a, name)
+	_, _ = clone.CleanupStale(ctx, a, name)
 
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
@@ -130,6 +130,87 @@ func TestOneCloneAtATime(t *testing.T) {
 		t.Fatalf("after release: %v", err)
 	}
 	if err := clone.Drop(ctx, b, n2); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exists(t *testing.T, a *pgx.Conn, name string) bool {
+	t.Helper()
+	var ok bool
+	if err := a.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&ok); err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+// Finding 1: cleanup takes the same lease, so it can never drop the clone of an active rehearsal.
+func TestCleanupStaleDoesNotDropActiveClone(t *testing.T) {
+	a := admin(t)
+	ctx := context.Background()
+	active := clone.Prefix + "it_active_a"
+	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, active); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clone.Drop(ctx, a, active) })
+
+	b, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close(ctx)
+	dropped, err := clone.CleanupStale(ctx, b, clone.Prefix+"it_active_")
+	if !errors.Is(err, clone.ErrLeaseBusy) {
+		t.Fatalf("cleanup from a second session while the lease is held: err = %v, want clone_lease_busy", err)
+	}
+	if len(dropped) != 0 || !exists(t, a, active) {
+		t.Fatalf("cleanup dropped the active clone (dropped=%v)", dropped)
+	}
+	// The holder itself must not clean up its own active clone either.
+	if _, err := clone.CleanupStale(ctx, a, clone.Prefix+"it_active_"); !errors.Is(err, clone.ErrLeaseBusy) {
+		t.Fatalf("cleanup by the lease holder: err = %v, want clone_lease_busy", err)
+	}
+	if !exists(t, a, active) {
+		t.Fatal("active clone dropped by its own session's cleanup")
+	}
+}
+
+// Finding 2: the lease is bound to the clone and the session that created it.
+func TestDropOfOtherNameCannotReleaseLease(t *testing.T) {
+	a := admin(t)
+	ctx := context.Background()
+	nameA, nameB := clone.Prefix+"it_bound_a", clone.Prefix+"it_bound_b"
+	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, nameA); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = clone.Drop(ctx, a, nameA) })
+
+	// Same session, different name: rejected, lease kept.
+	if err := clone.Drop(ctx, a, nameB); !errors.Is(err, clone.ErrNotLeaseHolder) {
+		t.Fatalf("drop of a name this session did not create: err = %v, want clone_not_lease_holder", err)
+	}
+	b, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close(ctx)
+	// Other session, same name as A: rejected, A stays, lease kept.
+	if err := clone.Drop(ctx, b, nameA); !errors.Is(err, clone.ErrNotLeaseHolder) {
+		t.Fatalf("drop of A from another session: err = %v, want clone_not_lease_holder", err)
+	}
+	if !exists(t, a, nameA) {
+		t.Fatal("clone A dropped by a session that does not hold its lease")
+	}
+	// The lease is still held: a second session still cannot clone.
+	if _, err := clone.CreateFromTemplate(ctx, b, golden.TestTemplate, nameB); !errors.Is(err, clone.ErrLeaseBusy) {
+		t.Fatalf("lease was released by a foreign drop: err = %v", err)
+	}
+	if err := clone.Drop(ctx, a, nameA); err != nil {
+		t.Fatalf("owner drop: %v", err)
+	}
+	if _, err := clone.CreateFromTemplate(ctx, b, golden.TestTemplate, nameB); err != nil {
+		t.Fatalf("after owner drop: %v", err)
+	}
+	if err := clone.Drop(ctx, b, nameB); err != nil {
 		t.Fatal(err)
 	}
 }
