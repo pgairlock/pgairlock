@@ -49,6 +49,7 @@ var predicateTypes = map[string][]string{
 	"no_invalid_index":   {"invalid_indexes_after_repair"},
 	"old_app_queries_ok": {"old_app_query_errors"},
 	"rows_preserved":     {"row_count_before", "row_count_after"},
+	"data_preserved":     {"table_checksum_before", "table_checksum_after"},
 }
 
 func ofType(ev []Observation, typ string) []Observation {
