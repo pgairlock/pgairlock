@@ -14,14 +14,16 @@ import (
 // with this prefix are ever created or dropped by this package.
 const Prefix = "pgairlock_clone_"
 
-// The lease is two session-level advisory locks held by the admin session:
-//   - leaseKey (bigint form) serializes cloning, cleanup and measurement
-//     (a FILE_COPY clone forces a checkpoint, which disturbs measurements);
-//   - (cloneClass, hashtext(name)) (two-int form) binds the lease to the clone
-//     this session created, so only that session can drop it and release the lease.
+// The lease is a session-level advisory lock (leaseKey) held by the admin
+// session; it serializes cloning, cleanup and measurement (a FILE_COPY clone
+// forces a checkpoint, which disturbs measurements). Ownership of the clone is
+// the exact database name and OID, stored in session-local settings of the
+// same admin session (ownerName, ownerOID), so only that session can drop that
+// exact database and release the lease.
 const (
-	leaseKey   int64 = 0x7067_6169_726c_6f63 // "pgairloc"
-	cloneClass int32 = 0x7067_6169           // "pgai"
+	leaseKey  int64 = 0x7067_6169_726c_6f63 // "pgairloc"
+	ownerName       = "pgairlock.lease_clone"
+	ownerOID        = "pgairlock.lease_clone_oid"
 )
 
 // Error codes.
@@ -35,6 +37,7 @@ var (
 // Clone is a created clone database.
 type Clone struct {
 	Name     string
+	OID      uint32 // pg_database.oid of the created clone
 	Template string
 	Duration time.Duration // wall time of CREATE DATABASE
 }
@@ -59,43 +62,78 @@ func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name str
 	if err := acquireLease(ctx, admin); err != nil {
 		return Clone{}, err
 	}
-	var bound bool
-	if err := admin.QueryRow(ctx, `SELECT pg_try_advisory_lock($1, hashtext($2))`, cloneClass, name).Scan(&bound); err != nil || !bound {
-		return Clone{}, errors.Join(fmt.Errorf("clone: bind lease to %s: %w", name, orBusy(err)), releaseLease(ctx, admin))
-	}
 	start := time.Now()
 	sql := fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
 		pgx.Identifier{name}.Sanitize(), pgx.Identifier{template}.Sanitize())
 	if _, err := admin.PgConn().Exec(ctx, sql).ReadAll(); err != nil {
-		return Clone{}, errors.Join(fmt.Errorf("clone: create %s: %w", name, err), unbind(ctx, admin, name), releaseLease(ctx, admin))
+		return Clone{}, errors.Join(fmt.Errorf("clone: create %s: %w", name, err), releaseLease(ctx, admin))
 	}
-	return Clone{Name: name, Template: template, Duration: time.Since(start)}, nil
+	d := time.Since(start)
+	var oid uint32
+	err = admin.QueryRow(ctx, `SELECT oid, set_config($2, datname, false), set_config($3, oid::text, false)
+		FROM pg_database WHERE datname = $1`, name, ownerName, ownerOID).Scan(&oid, nil, nil)
+	if err != nil {
+		// The clone exists but ownership could not be recorded: keep the lease
+		// (fail closed) so no other session clones until this one is closed.
+		return Clone{}, fmt.Errorf("clone: record ownership of %s: %w", name, err)
+	}
+	return Clone{Name: name, OID: oid, Template: template, Duration: d}, nil
+}
+
+// owner returns the clone name and OID this session holds the lease for, or "" and 0.
+func owner(ctx context.Context, admin *pgx.Conn) (string, uint32, error) {
+	var name, oid string
+	if err := admin.QueryRow(ctx, `SELECT coalesce(current_setting($1, true), ''), coalesce(current_setting($2, true), '')`,
+		ownerName, ownerOID).Scan(&name, &oid); err != nil {
+		return "", 0, err
+	}
+	var n uint32
+	if _, err := fmt.Sscan(oid, &n); err != nil {
+		return "", 0, nil
+	}
+	return name, n, nil
+}
+
+func clearOwner(ctx context.Context, admin *pgx.Conn) error {
+	_, err := admin.Exec(ctx, `SELECT set_config($1, '', false), set_config($2, '', false)`, ownerName, ownerOID)
+	return err
 }
 
 // Drop removes the clone and releases the lease. Only the session that created
-// the clone may drop it (ErrNotLeaseHolder otherwise; nothing is dropped or
-// released). It never terminates other backends: if the clone is still in use,
-// the DROP fails and the lease is kept.
+// the clone may drop it, and only while a database with exactly that name and
+// the recorded OID exists (ErrNotLeaseHolder otherwise; nothing is dropped or
+// released). If the clone is already gone, the lease is released. Drop never
+// terminates other backends: if the clone is still in use, the DROP fails and
+// the lease is kept.
 func Drop(ctx context.Context, admin *pgx.Conn, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	var holds bool
-	if err := admin.QueryRow(ctx, `SELECT
-		EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-		        AND objsubid = 2 AND classid::bigint = $1 AND objid::bigint = (hashtext($2)::bigint & 4294967295))
-		AND EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-		        AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) = $3)`,
-		int64(cloneClass), name, leaseKey).Scan(&holds); err != nil {
+	held, err := holdsLease(ctx, admin)
+	if err != nil {
 		return err
 	}
-	if !holds {
+	ownName, ownOID, err := owner(ctx, admin)
+	if err != nil {
+		return err
+	}
+	if !held || ownName != name || ownOID == 0 {
 		return fmt.Errorf("%w: this session did not create %q", ErrNotLeaseHolder, name)
+	}
+	var cur uint32
+	switch err := admin.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, name).Scan(&cur); {
+	case errors.Is(err, pgx.ErrNoRows):
+		// Already gone: nothing to drop, the lease can be released.
+		return errors.Join(clearOwner(ctx, admin), releaseLease(ctx, admin))
+	case err != nil:
+		return err
+	case cur != ownOID:
+		return fmt.Errorf("%w: %q now has OID %d, this session created OID %d", ErrNotLeaseHolder, name, cur, ownOID)
 	}
 	if _, err := admin.PgConn().Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()).ReadAll(); err != nil {
 		return fmt.Errorf("clone: drop %s: %w", name, err)
 	}
-	return errors.Join(unbind(ctx, admin, name), releaseLease(ctx, admin))
+	return errors.Join(clearOwner(ctx, admin), releaseLease(ctx, admin))
 }
 
 // CleanupStale takes the lease, drops all non-template databases whose name
@@ -138,19 +176,19 @@ func checkName(name string) error {
 	return nil
 }
 
-func orBusy(err error) error {
-	if err != nil {
-		return err
-	}
-	return ErrLeaseBusy
+// holdsLease reports whether this session holds the lease advisory lock.
+func holdsLease(ctx context.Context, admin *pgx.Conn) (bool, error) {
+	var held bool
+	err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
+		AND pid = pg_backend_pid() AND granted AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) = $1)`, leaseKey).Scan(&held)
+	return held, err
 }
 
 func acquireLease(ctx context.Context, admin *pgx.Conn) error {
 	// Advisory locks are re-entrant within a session, so check first whether
 	// this session already holds the lease (one clone at a time, also per session).
-	var held bool
-	if err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
-		AND pid = pg_backend_pid() AND granted AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) = $1)`, leaseKey).Scan(&held); err != nil {
+	held, err := holdsLease(ctx, admin)
+	if err != nil {
 		return err
 	}
 	if held {
@@ -173,17 +211,6 @@ func releaseLease(ctx context.Context, admin *pgx.Conn) error {
 	}
 	if !ok {
 		return errors.New("clone: release lease: lease was not held by this session")
-	}
-	return nil
-}
-
-func unbind(ctx context.Context, admin *pgx.Conn, name string) error {
-	var ok bool
-	if err := admin.QueryRow(ctx, `SELECT pg_advisory_unlock($1, hashtext($2))`, cloneClass, name).Scan(&ok); err != nil {
-		return fmt.Errorf("clone: unbind lease from %s: %w", name, err)
-	}
-	if !ok {
-		return fmt.Errorf("clone: unbind lease from %s: not held by this session", name)
 	}
 	return nil
 }
