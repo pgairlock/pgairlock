@@ -43,9 +43,22 @@ func medMaxLB(xs []value) (med, mx value) {
 	n := len(s)
 	med = s[n/2]
 	if n%2 == 0 {
-		med = value{(s[n/2-1].v + s[n/2].v) / 2, s[n/2-1].lb || s[n/2].lb}
+		med = value{(s[n/2-1].v + s[n/2].v) / 2, false}
 	}
-	return med, s[n-1]
+	mx = s[n-1]
+	// Censoring is conservative: a lower bound's true value may be anywhere
+	// above it. Any lower bound can raise the max; one at or below the
+	// (upper) median position can raise the median.
+	for i, x := range s {
+		if !x.lb {
+			continue
+		}
+		mx.lb = true
+		if i <= n/2 {
+			med.lb = true
+		}
+	}
+	return med, mx
 }
 
 func (v value) String() string {
