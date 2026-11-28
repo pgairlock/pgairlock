@@ -30,8 +30,17 @@ noscan_path="$tmp/noscan:$(dirname "$(command -v git)"):/usr/bin:/bin"
 (cd "$tmp" && PATH="$noscan_path" PGAIRLOCK_ALLOW_UNSCANNED=1 bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && echo "ok   explicit override allows unscanned commit" || { echo "FAIL override did not allow"; fail=1; }
 printf 'token = "%s"\n' "$tok2" > "$tmp/leak2.txt"; git -C "$tmp" add leak2.txt
 (cd "$tmp" && PGAIRLOCK_ALLOW_UNSCANNED=1 bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL override hid a scanner finding"; fail=1; } || echo "ok   override never hides a finding"
+git -C "$tmp" rm -q -f --cached leak2.txt; rm -f "$tmp/leak2.txt"
 # A docker whose bind mount is empty (sees nothing) must refuse.
 mkdir -p "$tmp/emptymount"; printf '#!/usr/bin/env bash\n[[ "$1" == info ]] && exit 0\n[[ " $* " == *" cat "* || " $* " == *"--entrypoint cat"* ]] && exit 1\nexit 0\n' > "$tmp/emptymount/docker"; chmod +x "$tmp/emptymount/docker"
 echo "y" > "$tmp/ok4.txt"; git -C "$tmp" add ok4.txt
 (cd "$tmp" && PATH="$tmp/emptymount:$(dirname "$(command -v git)"):/usr/bin:/bin" bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL empty bind mount passed"; fail=1; } || echo "ok   empty bind mount refuses commit"
+commit || { echo "FAIL setup: index not clean before sentinel test"; fail=1; }
+# A staged file named like the sentinel must still be scanned.
+tok3="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"; printf 'token = "%s"\n' "$tok3" > "$tmp/sentinel"; git -C "$tmp" add sentinel
+commit && { echo "FAIL secret in a file named sentinel passed"; fail=1; } || echo "ok   file named like the sentinel is scanned"
+git -C "$tmp" rm -q -f --cached sentinel; rm -f "$tmp/sentinel"
+# A clean staged symlink is exported and counted.
+ln -s ok.txt "$tmp/link2"; git -C "$tmp" add link2
+commit && echo "ok   clean staged symlink passes" || { echo "FAIL clean symlink refused"; fail=1; }
 exit $fail
