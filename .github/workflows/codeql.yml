@@ -25,3 +25,13 @@ jobs:
           languages: go
           build-mode: autobuild
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          # Private repositories without code scanning cannot upload; analyze locally and gate on results instead.
+          upload: ${{ github.event.repository.private && 'never' || 'always' }}
+          output: codeql-results
+      - name: fail on findings (private repositories)
+        if: github.event.repository.private
+        run: |
+          n=$(jq '[.runs[].results[]?] | length' codeql-results/*.sarif)
+          echo "CodeQL findings: $n"
+          test "$n" -eq 0
