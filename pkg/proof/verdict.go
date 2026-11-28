@@ -45,9 +45,17 @@ func Evaluate(p Proof) (Verdict, []string) {
 	for _, id := range dups {
 		amber = append(amber, fmt.Sprintf("observation id %s is not unique; its evidence is ambiguous", id))
 	}
+	// Every observation in the proof must be usable, cited or not: a failed
+	// probe, a missing value, or a value that is negative or not a JSON number
+	// is never read as a short stall or a zero count.
 	for _, o := range p.Observations {
-		if o.Error != "" {
+		switch _, ok := measure(o); {
+		case o.Error != "":
 			amber = append(amber, fmt.Sprintf("observation %s has an error: %s", o.ID, o.Error))
+		case o.Value == nil:
+			amber = append(amber, fmt.Sprintf("observation %s has no value and no error", o.ID))
+		case !ok:
+			amber = append(amber, fmt.Sprintf("observation %s has unusable value %s (negative or not a JSON number)", o.ID, o.Value))
 		}
 	}
 

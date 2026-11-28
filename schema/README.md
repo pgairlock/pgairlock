@@ -45,6 +45,7 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - a stall budget (`*_stall_budget`) has no `budget_ms` (the schema also rejects this), a `*_stall_budget` kind other than `read_stall_budget` / `write_stall_budget` has no probe in code, a supported predicate kind has no matching measurement for its subject, or a non-budget kind has no predicate in code (unverified);
 - a trial's `observation_ids` cites a missing or ambiguous observation;
 - any observation carries an `error`. A failed probe, sampler or connection is never read as a short stall;
+- any observation in the proof, cited or not (for example only listed in a trial's `observation_ids`), has no value, or a value that is negative or not a JSON number;
 - two observations share an id (both are then ignored as ambiguous, whatever their order; `proof.ValidateObservations` names them);
 - two invariants share an id: each copy is still evaluated, but neither is used for lookups (statement coverage, an attack's budget), whatever their order;
 - two files share a name (`change.files[].name` must be unique);
