@@ -141,6 +141,34 @@ describe("project page: deletes and edits with confirmation", () => {
     expect(screen.queryByText(/n3w/)).not.toBeInTheDocument();
   });
 
+  it("a DSN edit revokes live approvals on that environment and says how many", async () => {
+    const user = userEvent.setup();
+    const api = createFixtureApi("dba");
+    const cr3 = await api.getChange("CR-3");
+    const res = await api.decide({ action: "approve", change_id: "CR-3", proof_digest: cr3.proof!.proof_digest, manifest_sha: cr3.proof!.manifest_sha,
+      environment_id: "env-lab-target", expected_version: cr3.version });
+    expect(res.ok).toBe(true);
+    renderPage("dba", api);
+    const table = await screen.findByRole("table", { name: "Connections (DSN masked)" });
+    const name = "lab target (127.0.0.1:55432)";
+
+    await user.click(within(table).getByRole("button", { name: `Edit connection ${name}` }));
+    let dialog = screen.getByRole("dialog", { name: `Edit connection ${name}` });
+    await user.clear(within(dialog).getByLabelText("Environment name"));
+    await user.type(within(dialog).getByLabelText("Environment name"), "lab");
+    await user.click(within(dialog).getByRole("button", { name: "Save connection" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/^Connection saved\.$/);
+    expect((await api.getChange("CR-3")).request.status).toBe("approved");
+
+    await user.click(within(table).getByRole("button", { name: "Edit connection lab" }));
+    dialog = screen.getByRole("dialog", { name: "Edit connection lab" });
+    await user.type(within(dialog).getByLabelText("New DSN (leave empty to keep the current one)"), "postgres://lab:rot@127.0.0.1:55432/lab");
+    expect(within(dialog).getByText("A new DSN revokes the live approvals that use this environment.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save connection" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Connection saved. 1 approval revoked.");
+    expect((await api.getChange("CR-3")).request.status).toBe("stale");
+  });
+
   it("a DBA deletes a connection after confirming", async () => {
     const user = userEvent.setup();
     renderPage("dba");

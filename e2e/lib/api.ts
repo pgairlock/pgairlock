@@ -48,6 +48,26 @@ export async function login(email: string): Promise<Session> {
 }
 
 /**
+ * Adds an environment as the DBA and approves a developer's green change on it.
+ * Returns the environment name and the change id.
+ */
+export async function approvedOnNewEnvironment(dbaEmail: string, devEmail: string, project: number, env: string): Promise<{ env: string; change: string }> {
+  const dba = await login(dbaEmail);
+  const conn = (await call<{ id: number }>(dba, 'POST', `/projects/${project}/connections`, {
+    env, kind: 'lab_target', dsn: 'postgres://app:first-secret@target.invalid/app', system_identifier: '7300000000000000099',
+  })).data;
+  const change = await rehearsedChange(devEmail, project, `Approved on ${env}`, 'green');
+  const n = Number(change.slice(3));
+  const c = (await call<{ version: number }>(dba, 'GET', `/changes/${n}`)).data;
+  const p = (await call<{ proof: { proof_digest: string; manifest_sha: string }; source_schema_sha: string }>(dba, 'GET', `/changes/${n}/proof`)).data;
+  await call(dba, 'POST', `/changes/${n}/approve`, {
+    proof_digest: p.proof.proof_digest, manifest_sha: p.proof.manifest_sha, environment_id: conn.id,
+    expected_from_schema_sha: p.source_schema_sha, expected_version: c.version,
+  });
+  return { env, change };
+}
+
+/**
  * Creates a change in a project as the given user, lints and rehearses it,
  * and returns its console id (CR-<n>). The E2E server's fake engine takes the
  * verdict from a "-- e2e:verdict=" comment.

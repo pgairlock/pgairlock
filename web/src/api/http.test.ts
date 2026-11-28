@@ -234,7 +234,7 @@ describe("http api client: project CRUD", () => {
       ...me,
       "PATCH /changes/7": { data: { ...change, status: "draft", version: 2, title: "t2", intent: "why" } },
       "DELETE /changes/7": { data: {} },
-      "PATCH /connections/5": { data: { id: 5, env: "prod", kind: "other", dsn: "postgres://app:***@db/p" } },
+      "PATCH /connections/5": { data: { id: 5, env: "prod", kind: "other", dsn: "postgres://app:***@db/p", revoked_approvals: 2 } },
       "DELETE /connections/5": { data: {} },
       "DELETE /projects/3/budgets/write_stall_budget.public.b": { data: { "read_stall_budget.public.a": 100 } },
     });
@@ -244,7 +244,7 @@ describe("http api client: project CRUD", () => {
     await api.deleteChange("CR-7", 2);
     const del = s.fetch.mock.calls.at(-1)![0];
     expect(String(del)).toBe("/changes/7?expected_version=2");
-    expect((await api.updateConnection("5", { env: "prod", dsn: "postgres://app:pw@db/p" })).dsn_masked).toBe("postgres://app:***@db/p");
+    expect(await api.updateConnection("5", { env: "prod", dsn: "postgres://app:pw@db/p" })).toMatchObject({ dsn_masked: "postgres://app:***@db/p", revoked_approvals: 2 });
     expect(s.calls.at(-1)!.body).toEqual({ env: "prod", dsn: "postgres://app:pw@db/p" });
     await api.deleteConnection("5");
     expect(await api.deleteBudget("3", "write_stall_budget.public.b")).toEqual([{ invariant: "read_stall_budget.public.a", budget_ms: 100 }]);

@@ -263,3 +263,82 @@ func TestBudget_DeleteMakesProofsStale(t *testing.T) {
 		t.Fatalf("delete a missing budget: %d %s", r.Status, r.Raw)
 	}
 }
+
+type connPatchOut struct {
+	connOut
+	RevokedApprovals int `json:"revoked_approvals"`
+}
+
+// A DSN edit revokes the live approvals bound to the environment (one audit
+// row each); a display-name edit does not.
+func TestConnection_DSNEditRevokesLiveApprovals(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	dev, dba := w.login("dev@a.test"), w.login("dba@a.test")
+	approve := func(env store.Connection) changeOut {
+		t.Helper()
+		ch, p := w.greenChange(dev, w.pa.ID)
+		r := dba.do("POST", fmt.Sprintf("/changes/%d/approve", ch.ID), approveBody(ch, p, env))
+		if r.Status != 200 {
+			t.Fatalf("approve: %d %s", r.Status, r.Raw)
+		}
+		return ch
+	}
+	other, err := w.st.CreateConnection(ctx, store.Actor{Kind: store.ActorAdminCLI, Name: "t"}, store.ConnectionInput{ProjectID: w.pa.ID, Env: "qa",
+		Kind: store.KindLabTarget, DSN: "postgres://app:x@qa/db", SystemIdentifier: "7399"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, unrelated := approve(w.envA), approve(other)
+	path := fmt.Sprintf("/connections/%d", w.envA.ID)
+
+	var out connPatchOut
+	r := dba.do("PATCH", path, map[string]any{"env": "staging-eu"})
+	if r.Status != 200 {
+		t.Fatalf("rename: %d %s", r.Status, r.Raw)
+	}
+	r.data(t, &out)
+	if out.RevokedApprovals != 0 || w.status(bound.ID) != "approved" {
+		t.Fatalf("a name-only edit revoked approvals: %d, status %s", out.RevokedApprovals, w.status(bound.ID))
+	}
+
+	r = dba.do("PATCH", path, map[string]any{"dsn": "postgres://app:rotated@staging-2/db"})
+	if r.Status != 200 {
+		t.Fatalf("dsn edit: %d %s", r.Status, r.Raw)
+	}
+	r.data(t, &out)
+	if out.RevokedApprovals != 1 {
+		t.Fatalf("revoked_approvals %d, want 1", out.RevokedApprovals)
+	}
+	if got := w.status(bound.ID); got != "stale" {
+		t.Fatalf("change with a revoked approval: %s, want stale", got)
+	}
+	if got := w.status(unrelated.ID); got != "approved" {
+		t.Fatalf("approval on another environment touched: %s", got)
+	}
+	as, _ := w.st.Approvals(ctx, bound.ID)
+	if len(as) != 1 || as[0].SupersededAt == nil {
+		t.Fatalf("approval not superseded: %+v", as)
+	}
+	es, _ := w.st.Audit(ctx, store.AuditFilter{ChangeID: bound.ID})
+	revoked := 0
+	for _, e := range es {
+		if e.Action == "approval.revoke" {
+			revoked++
+			if e.Reason != "connection_dsn_changed" || e.BeforeStatus != "approved" || e.AfterStatus != "stale" || e.ResourceID != fmt.Sprint(as[0].ID) {
+				t.Fatalf("revocation audit row: %+v", e)
+			}
+		}
+	}
+	if revoked != 1 {
+		t.Fatalf("approval.revoke audit rows: %d, want 1", revoked)
+	}
+	w.noSecretInAudit(t, w.pa.ID, "rotated")
+
+	// Nothing live is left: a second DSN edit revokes nothing.
+	r = dba.do("PATCH", path, map[string]any{"dsn": "postgres://app:again@staging-2/db"})
+	r.data(t, &out)
+	if out.RevokedApprovals != 0 {
+		t.Fatalf("second dsn edit revoked %d", out.RevokedApprovals)
+	}
+}

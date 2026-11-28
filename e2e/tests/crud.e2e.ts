@@ -2,7 +2,7 @@
 // changes a lock budget, which makes an existing proof stale.
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { rehearsedChange, seed } from '../lib/api.ts';
+import { approvedOnNewEnvironment, rehearsedChange, seed } from '../lib/api.ts';
 
 const s = seed();
 const unique = () => `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
@@ -108,4 +108,17 @@ test('a developer cannot edit or delete a connection and sees why', { session: '
   await expect(screen.getByText('Only a DBA of this team can add or change connections.').first()).toBeVisible();
   await expect(screen.getByRole('dialog')).toHaveCount(0);
   await expect(screen.getByRole('cell', { name: 'staging' })).toBeVisible();
+});
+
+test('a DBA changes the DSN of an environment and its live approval is revoked', { session: 'dba' }, async ({ app, screen }) => {
+  const { env, change } = await approvedOnNewEnvironment(s.users.dba, s.users.developer, s.projects.a, `target-${unique()}`);
+  await app.open(`/console/projects/${s.projects.a}`);
+  await screen.getByRole('button', `Edit connection ${env}`).tap();
+  await screen.getByLabel('New DSN (leave empty to keep the current one)').fill('postgres://app:second-secret@target-2.invalid/app');
+  await screen.getByRole('button', 'Save connection').tap();
+  await expect(screen.getByRole('status')).toContainText('Connection saved. 1 approval revoked.');
+  await expect(screen.getByText('second-secret', { exact: false })).toHaveCount(0);
+
+  await app.open(`/console/changes/${change}`);
+  await expect(screen.getByRole('note')).toContainText('This proof is stale');
 });
