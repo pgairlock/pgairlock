@@ -77,3 +77,11 @@ jobs:
             spike-table.txt
             spike-results.json
           if-no-files-found: warn
+
+  action:
+    name: action (shellcheck + fake binary)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck -x action/scripts/*.sh action/test/run-tests.sh action/test/fake-pgairlock action/test/bin/gh
+      - run: bash action/test/run-tests.sh
