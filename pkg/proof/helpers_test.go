@@ -21,7 +21,8 @@ func greenProof() Proof {
 			Files: []ChangeFile{{Name: "V2__idx.sql", Transactional: false, SHA: sha('2')}},
 			Statements: []Statement{{
 				N: 1, SQL: "CREATE INDEX CONCURRENTLY i ON public.t (a)", Lock: "SHARE UPDATE EXCLUSIVE",
-				Operation: "create_index_concurrently", Requires: []string{"write_stall_budget", "ATK-003"},
+				Operation: "create_index_concurrently", Subjects: []string{"public.t"},
+				Requires: []string{"write_stall_budget", "ATK-003"},
 			}},
 		},
 		Trials: []Trial{{
