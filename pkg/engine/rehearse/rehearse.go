@@ -65,6 +65,10 @@ type Options struct {
 	OldQueries  []attack.Query
 	// Budgets overrides BudgetMS per invariant id.
 	Budgets map[string]int64
+	// StatementLog, when set, receives the SQL text of every statement the
+	// engine sends to clones through its own connections (tests use it to
+	// assert that no identifier breaks out of its quotes).
+	StatementLog func(sql string)
 	// Manifest, when set, is the manifest this rehearsal must run under
 	// (from Manifest, possibly with budgets overlaid by the state store). Its
 	// files and golden schema must match; its sha is the proof's manifest_sha.
@@ -486,13 +490,13 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 	now := time.Now()
 	r.b.add(proof.Observation{Type: "clone_created_ms", Subject: name, Value: attack.Num(float64(c.Duration.Microseconds()) / 1000),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{name, c.OID})})
-	if err := prepareClone(ctx, r.o.Admin, name, *r.o.Roles, r.plan.Subjects()); err != nil {
+	if err := prepareClone(ctx, r.o.Admin, name, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog); err != nil {
 		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
 	}
 	cfg := r.o.Admin.Config().Copy()
 	cfg.Database = name
 	cfg.User, cfg.Password = r.o.Roles.Rehearse.User, r.o.Roles.Rehearse.Password
-	return cfg, drop, name, nil
+	return r.traced(cfg), drop, name, nil
 }
 
 // twin creates a pristine reference clone and a work copy of it (CREATE
@@ -513,7 +517,7 @@ func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.C
 		return err
 	}
 	drop := func() error { return errors.Join(dropWork(), dropRef()) }
-	if err := prepareClone(ctx, r.o.Admin, workName, *r.o.Roles, r.plan.Subjects()); err != nil {
+	if err := prepareClone(ctx, r.o.Admin, workName, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog); err != nil {
 		return nil, nil, nil, errors.Join(err, drop())
 	}
 	work := ref.Copy()
@@ -568,7 +572,7 @@ func (r *run) compareData(ctx context.Context, refCfg, workCfg *pgx.ConnConfig, 
 
 // physicalOrder returns the live columns of table in attnum order.
 func physicalOrder(ctx context.Context, c *pgx.Conn, table string) ([]string, error) {
-	rows, err := c.Query(ctx, `SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, table)
+	rows, err := c.Query(ctx, `SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, ident(table))
 	if err != nil {
 		return nil, err
 	}
@@ -949,6 +953,4 @@ func statementAt(p plan.Plan, off int) int {
 	return 0
 }
 
-func ident(table string) string {
-	return pgx.Identifier(strings.SplitN(table, ".", 2)).Sanitize()
-}
+func ident(table string) string { return attack.QuoteTable(table) }

@@ -114,7 +114,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		}
 	}()
 
-	if _, err := reader.PgConn().Exec(ctx, "BEGIN; SELECT 1 FROM "+pgx.Identifier(split(table)).Sanitize()+" LIMIT 1").ReadAll(); err != nil {
+	if _, err := reader.PgConn().Exec(ctx, "BEGIN; SELECT 1 FROM "+attack.QuoteTable(table)+" LIMIT 1").ReadAll(); err != nil {
 		return fail("reader: " + err.Error())
 	}
 	holdStart := time.Now()
@@ -178,15 +178,6 @@ func b2f(b bool) float64 {
 		return 1
 	}
 	return 0
-}
-
-func split(t string) []string {
-	for i := 0; i < len(t); i++ {
-		if t[i] == '.' {
-			return []string{t[:i], t[i+1:]}
-		}
-	}
-	return []string{t}
 }
 
 // recordWindow records the read series of the attack; each must cover the

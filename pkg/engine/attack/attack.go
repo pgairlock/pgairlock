@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -212,6 +213,13 @@ func RecordProbe(add func(proof.Observation) string, s probe.Series, interval ti
 			Error: "sampling gaps: the probe did not cover every slot"}))
 	}
 	return out
+}
+
+// QuoteTable quotes a plan subject ("<schema>.<name>", as the parser
+// qualified it) as a SQL identifier. Every migration-controlled table name in
+// engine SQL goes through it, also where it is passed as a regclass parameter.
+func QuoteTable(table string) string {
+	return pgx.Identifier(strings.SplitN(table, ".", 2)).Sanitize()
 }
 
 // Targets returns a read and a write probe on the sentinel row of each table.

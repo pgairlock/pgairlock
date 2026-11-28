@@ -18,7 +18,7 @@ import (
 //
 // Objects other than schemas and relations (functions, types) keep their
 // template owner; the lab template has none.
-func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles, hot []string) error {
+func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles, hot []string, statementLog func(string)) error {
 	db := pgx.Identifier{name}.Sanitize()
 	reh := pgx.Identifier{roles.Rehearse.User}.Sanitize()
 	prb := pgx.Identifier{roles.Probe.User}.Sanitize()
@@ -33,6 +33,9 @@ func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles
 	}
 	cfg := admin.Config().Copy()
 	cfg.Database = name
+	if statementLog != nil {
+		cfg.Tracer = logTracer{statementLog}
+	}
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return err

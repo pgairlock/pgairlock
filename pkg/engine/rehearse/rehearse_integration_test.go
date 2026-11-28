@@ -14,6 +14,7 @@ import (
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/lab/labtest"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 	"github.com/pgairlock/pgairlock/schema"
@@ -417,5 +418,81 @@ func TestCorrectness_DropRecreateColumnNeverHeld(t *testing.T) {
 	}
 	if !found || restored.Verdict == proof.VerdictGreen {
 		t.Fatalf("want an unverified_column_change observation and a non-green proof (verdict %s)", restored.Verdict)
+	}
+}
+
+// R-AC20 (security): identifiers that contain ", ;, -- and a newline are
+// quoted in every engine statement. The engine's statement log contains only
+// single, parseable statements (no injected statement), and table x survives
+// the engine's work before and during the migration.
+func TestEngineSQL_IdentifierInjection(t *testing.T) {
+	a := admin(t, golden.TestOptions)
+	ctx := context.Background()
+	const tmpl = "pgairlock_golden_it_weird"
+	weirdTable := "we\"ird; DROP TABLE x --\n"
+	weirdCol := "co\"l; DROP TABLE x --"
+	qt := pgx.Identifier{"public", weirdTable}.Sanitize()
+	qc := pgx.Identifier{weirdCol}.Sanitize()
+	_, _ = a.Exec(ctx, "ALTER DATABASE "+tmpl+" IS_TEMPLATE false")
+	_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+tmpl)
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+tmpl); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = a.Exec(ctx, "ALTER DATABASE "+tmpl+" IS_TEMPLATE false")
+		_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+tmpl)
+	})
+	cfg := a.Config().Copy()
+	cfg.Database = tmpl
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PgConn().Exec(ctx, "CREATE TABLE public.x (id int); CREATE TABLE "+qt+" (id bigint PRIMARY KEY, "+qc+" text);"+
+		"INSERT INTO "+qt+" SELECT g, 'v' || g FROM generate_series(0, 2000) g;").ReadAll(); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close(ctx)
+	if _, err := a.Exec(ctx, "ALTER DATABASE "+tmpl+" IS_TEMPLATE true ALLOW_CONNECTIONS false"); err != nil {
+		t.Fatal(err)
+	}
+
+	var log []string
+	check := "DO $$ BEGIN IF to_regclass('public.x') IS NULL THEN RAISE EXCEPTION 'table x was dropped'; END IF; END $$"
+	newCol := pgx.Identifier{"n\"ew; DROP TABLE x --"}.Sanitize()
+	migration := "-- pgairlock:no-transaction\n" + lt + check + ";\nALTER TABLE " + qt + " ADD COLUMN " + newCol + " text;\n" + check + ";\n"
+	res, err := rehearse.Run(ctx, rehearse.Options{Admin: a, Roles: roles(t, a), Template: tmpl, ChangeID: "CR-1",
+		Forward: rehearse.File{Name: "V20__weird.sql", SQL: migration}, HoldMS: 1000,
+		StatementLog: func(sql string) { log = append(log, sql) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Proof
+	for _, tr := range p.Trials {
+		if !tr.MigrationCompleted {
+			t.Fatalf("%s trial: %s (an engine statement broke out of its quotes?)", tr.Kind, tr.MigrationError)
+		}
+	}
+	for _, id := range []string{"rows_preserved.public." + weirdTable, "data_preserved.public." + weirdTable} {
+		if inv := invariant(p, id); inv.Status != proof.StatusHeld {
+			t.Fatalf("%q = %+v: counts and checksums must work on quoted names", id, inv)
+		}
+	}
+	if len(log) < 10 {
+		t.Fatalf("statement log has %d entries; tracing is not wired", len(log))
+	}
+	sawWeird := false
+	for _, sql := range log {
+		f := parse.ParseFile("log.sql", sql)
+		if len(f.Statements) != 1 || f.Statements[0].Err != "" {
+			t.Fatalf("engine statement is not exactly one parseable statement (%d): %q", len(f.Statements), sql)
+		}
+		if k := f.Statements[0].Kind; k == parse.KindDrop {
+			t.Fatalf("engine sent a DROP: %q", sql)
+		}
+		sawWeird = sawWeird || strings.Contains(sql, `we""ird`)
+	}
+	if !sawWeird {
+		t.Fatal("no engine statement referenced the weird table: the test did not exercise quoting")
 	}
 }

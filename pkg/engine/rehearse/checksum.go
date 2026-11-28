@@ -13,7 +13,7 @@ import (
 // columns returns the live columns of table ordered by name, and its primary-key columns.
 func columns(ctx context.Context, c *pgx.Conn, table string) (cols, pk []string, err error) {
 	rows, err := c.Query(ctx, `SELECT a.attname FROM pg_attribute a WHERE a.attrelid = $1::regclass
-		AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attname`, table)
+		AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attname`, ident(table))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -21,7 +21,7 @@ func columns(ctx context.Context, c *pgx.Conn, table string) (cols, pk []string,
 		return nil, nil, err
 	}
 	rows, err = c.Query(ctx, `SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-		WHERE i.indrelid = $1::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)`, table)
+		WHERE i.indrelid = $1::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)`, ident(table))
 	if err != nil {
 		return nil, nil, err
 	}

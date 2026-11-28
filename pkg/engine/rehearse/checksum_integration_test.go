@@ -72,7 +72,7 @@ func sumOf(t *testing.T, c *pgx.Conn, table string) string {
 	return sha
 }
 
-// R-AC16c: physical column order does not matter; NULL and '' differ; a dropped column never contributes.
+// R-AC16c: physical column order does not matter; NULL and ” differ; a dropped column never contributes.
 func TestChecksum_PhysicalReorderNullEmptyDropped(t *testing.T) {
 	c := scratchDB(t)
 	ctx := context.Background()

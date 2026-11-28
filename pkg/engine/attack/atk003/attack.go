@@ -64,7 +64,7 @@ func (atk) Params(_ attack.Env, table string) proof.AttackParams {
 func invalidIndexes(ctx context.Context, c *pgx.Conn, table string) ([]string, error) {
 	rows, err := c.Query(ctx, `SELECT quote_ident(n.nspname) || '.' || quote_ident(ci.relname)
 		FROM pg_index i JOIN pg_class ci ON ci.oid = i.indexrelid JOIN pg_namespace n ON n.oid = ci.relnamespace
-		WHERE i.indrelid = $1::regclass AND NOT i.indisvalid ORDER BY 1`, table)
+		WHERE i.indrelid = $1::regclass AND NOT i.indisvalid ORDER BY 1`, attack.QuoteTable(table))
 	if err != nil {
 		return nil, err
 	}
