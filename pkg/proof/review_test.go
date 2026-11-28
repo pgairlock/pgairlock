@@ -23,7 +23,7 @@ func TestVerdictRequiredInvariantKinds(t *testing.T) {
 		{"covering invariant wrongly marked optional", func(p *Proof) {
 			p.Invariants[0].Required = false
 			// another required invariant exists, so only the coverage rule can catch it
-			p.Invariants = append(p.Invariants, Invariant{ID: "index_valid.public.i", Required: true,
+			p.Invariants = append(p.Invariants, Invariant{ID: "no_invalid_index.public.t", Required: true,
 				Status: StatusHeld, Evidence: []string{"O-2"}})
 		}, VerdictAmber},
 		{"kind required but statement names no subject", func(p *Proof) {
