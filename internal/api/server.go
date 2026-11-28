@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/envelope"
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
 // Options configure the server.
@@ -76,6 +78,9 @@ func New(a *app.App, o Options) *Server {
 		"session": {Type: "apiKey", In: "cookie", Name: auth.SessionCookieName},
 	}
 	cfg.Security = []map[string][]string{{"bearer": {}}, {"session": {}}}
+	// proof.Number is stored as its JSON literal (a Go string) and sent as an
+	// unquoted JSON number: describe it as a number.
+	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[proof.Number](), reflect.TypeFor[float64]())
 	s.api = humachi.New(s.router, cfg)
 	s.routes()
 	if o.Web != nil {

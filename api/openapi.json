@@ -1486,10 +1486,8 @@
             "type": "string"
           },
           "value": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "format": "double",
+            "type": "number"
           }
         },
         "required": [
@@ -1667,7 +1665,8 @@
             "type": "string"
           },
           "cost_usd": {
-            "type": "string"
+            "format": "double",
+            "type": "number"
           },
           "kind": {
             "type": "string"
@@ -1789,7 +1788,8 @@
             "type": "string"
           },
           "completed_qps": {
-            "type": "string"
+            "format": "double",
+            "type": "number"
           },
           "fixture_seed": {
             "format": "int64",
@@ -1814,7 +1814,8 @@
             ]
           },
           "offered_qps": {
-            "type": "string"
+            "format": "double",
+            "type": "number"
           },
           "workload_sha": {
             "type": "string"
