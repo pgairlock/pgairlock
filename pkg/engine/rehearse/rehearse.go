@@ -25,6 +25,10 @@ const EngineVersion = "0.1.0-dev"
 // DefaultBudgetMS is the default read and write stall budget per table (spike: 200 ms).
 const DefaultBudgetMS = 200
 
+// ErrLeftovers: databases with this change's clone prefix exist before the
+// run. Nothing records them as ours, so the run stops instead of dropping them.
+var ErrLeftovers = errors.New("rehearse: leftover clone databases")
+
 // File is a migration file.
 type File struct {
 	Name string
@@ -97,8 +101,13 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
 	r := &run{o: o, plan: pl, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
-	if _, err := clone.CleanupStale(ctx, o.Admin, prefix); err != nil {
-		return Result{}, fmt.Errorf("rehearse: cleanup: %w", err)
+	// Leftover clones of this change (e.g. from a killed run) are not recorded
+	// as ours, so they are never dropped here: report them and stop. Recorded
+	// cleanup arrives with the clone lease.
+	if left, err := clone.Leftovers(ctx, o.Admin, prefix); err != nil {
+		return Result{}, fmt.Errorf("rehearse: leftovers: %w", err)
+	} else if len(left) > 0 {
+		return Result{}, fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, prefix, left)
 	}
 	r.prefix = prefix
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
