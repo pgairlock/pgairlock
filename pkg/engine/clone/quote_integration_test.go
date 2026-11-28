@@ -4,6 +4,8 @@ package clone
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"strings"
 	"sync"
@@ -33,13 +35,23 @@ func (s *statementLog) all() []string {
 	return append([]string(nil), s.sqls...)
 }
 
-// Names with a quote, a semicolon, a comment marker and newlines: if any of
-// them were spliced into SQL as text, the statement would change meaning.
-const (
-	hostileTemplate = "pgairlock_tpl_q\"; DROP DATABASE canary_q; --\nx"
-	hostileClone    = Prefix + "q\"; SELECT 1;\n-- y"
-	canaryDB        = "canary_q"
-)
+// hostileNames are names with a quote, a semicolon, a comment marker and
+// newlines: if any of them were spliced into SQL as text, the statement would
+// change meaning. Every name carries a per-run suffix, so the test never
+// touches a database it did not create (review #82).
+type hostileNames struct {
+	template, clone, canary string
+}
+
+func newHostileNames() hostileNames {
+	run := fmt.Sprintf("%08x", rand.Uint32())
+	canary := "canary_q" + run
+	return hostileNames{
+		template: "pgairlock_tpl_q" + run + "\"; DROP DATABASE " + canary + "; --\nx",
+		clone:    Prefix + "q" + run + "\"; SELECT 1;\n-- y",
+		canary:   canary,
+	}
+}
 
 var (
 	quotedIdent = `"(?:[^"]|"")+"`
@@ -50,28 +62,35 @@ var (
 	}
 )
 
-func hostileSetup(t *testing.T, a *pgx.Conn) {
+// hostileSetup creates the hostile template and the canary under fresh
+// per-run names. It never drops a database that exists before it runs; the
+// cleanup drops only the databases this run created (and the clone, whose
+// name is unique to this run too).
+func hostileSetup(t *testing.T, a *pgx.Conn) hostileNames {
 	t.Helper()
 	ctx := context.Background()
-	for _, db := range []string{hostileTemplate, canaryDB} {
-		_, _ = a.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{db}.Sanitize()+" IS_TEMPLATE false")
-		_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)")
-	}
-	_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{hostileClone}.Sanitize()+" WITH (FORCE)")
-	for _, db := range []string{hostileTemplate, canaryDB} {
-		if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{db}.Sanitize()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := a.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{hostileTemplate}.Sanitize()+" IS_TEMPLATE true ALLOW_CONNECTIONS false"); err != nil {
-		t.Fatal(err)
-	}
+	n := newHostileNames()
+	var created []string
 	t.Cleanup(func() {
-		for _, db := range []string{hostileClone, hostileTemplate, canaryDB} {
-			_, _ = a.Exec(context.Background(), "ALTER DATABASE "+pgx.Identifier{db}.Sanitize()+" IS_TEMPLATE false")
-			_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)")
+		for _, db := range append([]string{n.clone}, created...) {
+			if db != n.clone || dbExists(t, a, db) {
+				_, _ = a.Exec(context.Background(), "ALTER DATABASE "+pgx.Identifier{db}.Sanitize()+" IS_TEMPLATE false")
+				if _, err := a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)"); err != nil {
+					t.Errorf("cleanup %q: %v", db, err)
+				}
+			}
 		}
 	})
+	for _, db := range []string{n.template, n.canary} {
+		if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{db}.Sanitize()); err != nil {
+			t.Fatal(err) // a name taken by someone else: fail, never drop it
+		}
+		created = append(created, db)
+	}
+	if _, err := a.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{n.template}.Sanitize()+" IS_TEMPLATE true ALLOW_CONNECTIONS false"); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func checkStatements(t *testing.T, log []string, ddlPrefixes ...string) {
@@ -84,7 +103,7 @@ func checkStatements(t *testing.T, log []string, ddlPrefixes ...string) {
 			}
 		}
 		if !isDDL {
-			if strings.Contains(s, "canary_q") || strings.Contains(s, "SELECT 1;") {
+			if strings.Contains(s, "canary_q") || strings.Contains(s, "SELECT 1;") { // every run's canary starts with canary_q
 				t.Errorf("hostile text reached a non-DDL statement: %q", s)
 			}
 			continue // parameterized catalog and lease statements
@@ -105,7 +124,8 @@ func checkStatements(t *testing.T, log []string, ddlPrefixes ...string) {
 func TestCloneQuotesHostileIdentifiers(t *testing.T) {
 	a := adminConn(t)
 	ctx := context.Background()
-	hostileSetup(t, a)
+	n := hostileSetup(t, a)
+	hostileTemplate, hostileClone, canaryDB := n.template, n.clone, n.canary
 
 	t.Run("lease", func(t *testing.T) {
 		log := &statementLog{}
@@ -159,5 +179,26 @@ func TestCloneQuotesHostileIdentifiers(t *testing.T) {
 	})
 	if !dbExists(t, a, canaryDB) || !dbExists(t, a, hostileTemplate) {
 		t.Fatal("hostile names changed the meaning of clone SQL")
+	}
+}
+
+// Review #82: the hostile setup must not drop a database it did not create,
+// such as one that happens to carry the canary's old fixed name.
+func TestHostileSetupKeepsForeignDatabases(t *testing.T) {
+	a := adminConn(t)
+	ctx := context.Background()
+	const foreign = "canary_q"
+	if dbExists(t, a, foreign) {
+		t.Skipf("%s exists already; not touching it", foreign)
+	}
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{foreign}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{foreign}.Sanitize()+" WITH (FORCE)")
+	}()
+	t.Run("setup", func(t *testing.T) { hostileSetup(t, a) })
+	if !dbExists(t, a, foreign) {
+		t.Fatal("hostileSetup dropped a database it did not create")
 	}
 }

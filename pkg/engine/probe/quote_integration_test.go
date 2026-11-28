@@ -4,8 +4,11 @@ package probe_test
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +30,18 @@ func (s *statementLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.T
 }
 func (s *statementLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// sawRead reports whether a read probe statement was sent.
+func (s *statementLog) sawRead() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, q := range s.sqls {
+		if strings.HasPrefix(q, "SELECT 1 FROM ") {
+			return true
+		}
+	}
+	return false
+}
+
 // Identifier quoting regression (#66): a migration-controlled table and column
 // name with a quote, a semicolon, a comment marker and a newline cannot change
 // the meaning of probe SQL. The statement log contains only the two fixed
@@ -41,14 +56,16 @@ func TestProbeQuotesHostileIdentifiers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close(ctx)
-	const db = "pgairlock_probe_quote_it"
-	_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)")
+	t.Cleanup(func() { _ = admin.Close(context.Background()) }) // runs after the drop below (cleanups are LIFO)
+	// A per-run name: the test only ever drops the database it created (review #82).
+	db := fmt.Sprintf("pgairlock_probe_quote_it_%08x", rand.Uint32())
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{db}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)")
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{db}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Errorf("cleanup %s: %v", db, err)
+		}
 	})
 
 	table := "t\"; DROP TABLE canary; --\nx"
@@ -66,6 +83,8 @@ func TestProbeQuotesHostileIdentifiers(t *testing.T) {
 	}
 
 	log := &statementLog{}
+	var base int64
+	_ = admin.QueryRow(ctx, "SELECT xact_rollback FROM pg_stat_database WHERE datname = $1", db).Scan(&base)
 	pcfg := cfg.Copy()
 	pcfg.Tracer = log
 	qualified := "public." + pgx.Identifier{table}.Sanitize()
@@ -76,7 +95,23 @@ func TestProbeQuotesHostileIdentifiers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	// Wait until both probes were observed to run, with a deadline, instead of
+	// a fixed sleep: the statement log shows a read, and the database's
+	// rollback counter shows a write probe (BEGIN; UPDATE ...; ROLLBACK goes
+	// through the simple protocol, outside the tracer).
+	rollbacks := func() int64 {
+		var n int64
+		_ = admin.QueryRow(ctx, "SELECT xact_rollback FROM pg_stat_database WHERE datname = $1", db).Scan(&n)
+		return n
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !log.sawRead() || rollbacks() <= base {
+		if time.Now().After(deadline) {
+			r.Stop()
+			t.Fatal("probes did not run within 10 s")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	series := r.Stop()
 	for _, s := range series {
 		for _, smp := range s.Samples {
