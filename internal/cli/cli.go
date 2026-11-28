@@ -32,6 +32,7 @@ type Deps struct {
 	Now            func() time.Time
 	Getenv         func(string) string
 	Version        string
+	OnListen       func(addr string) // serve: called with the bound address (tests)
 }
 
 func (d *Deps) defaults() {
@@ -81,7 +82,7 @@ func Run(ctx context.Context, args []string, d Deps) int {
 			_, err := fmt.Fprintln(c.OutOrStdout(), "pgairlock", d.Version)
 			return err
 		}})
-	root.AddCommand(adminCommand(&d))
+	root.AddCommand(adminCommand(&d), serveCommand(&d))
 
 	err := root.ExecuteContext(ctx)
 	if err == nil {
