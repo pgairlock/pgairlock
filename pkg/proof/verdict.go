@@ -140,7 +140,7 @@ func Evaluate(p Proof) (Verdict, []string) {
 		case AttackInconclusive:
 			amber = append(amber, fmt.Sprintf("attack %s is inconclusive", atk.ID))
 		case AttackHeld:
-			r, a := heldAttackGaps(atk, byID, obs, requiredAttacks[atk.ID])
+			r, a := heldAttackGaps(atk, byID, obs, p.Observations, requiredAttacks[atk.ID])
 			red = append(red, r...)
 			amber = append(amber, a...)
 		default:
@@ -215,12 +215,13 @@ func indexObservations(list []Observation) (map[string]Observation, []string) {
 	return obs, dups
 }
 
-// heldAttackGaps: a held attack must cite evidence, and that evidence must
-// satisfy the invariant the attack names, checked by kind with the declared
+// heldAttackGaps: a held attack must cite evidence, and that evidence, plus
+// every applicable observation it does not cite, must satisfy the invariant
+// the attack names, checked by kind with the declared
 // invariant's budget when it is declared. A contradiction is red, unusable or
 // unrelated evidence is amber. For an invariant declared optional, a
 // contradiction is only amber, unless a statement requires the attack.
-func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation, requiredAttack bool) (red, amber []string) {
+func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation, all []Observation, requiredAttack bool) (red, amber []string) {
 	if len(atk.Evidence) == 0 {
 		return nil, []string{fmt.Sprintf("attack %s is held but cites no evidence", atk.ID)}
 	}
@@ -231,8 +232,12 @@ func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observ
 		check.BudgetMS = declared.BudgetMS
 	}
 	ev, amber := collect(label, atk.Evidence, obs)
-	r, a := verify(label, check, ev)
+	// Like an invariant, a held attack is checked against every applicable
+	// measurement, cited or not.
+	r, a := verifyWithUncited(label, check, ev, uncitedPredicateObs(check, obs, all))
 	amber = append(amber, a...)
+	r2, a2 := uncitedBudgetGaps(label, check, obs, all)
+	r, amber = append(r, r2...), append(amber, a2...)
 	if ok && !declared.Required && !requiredAttack {
 		return nil, append(amber, r...)
 	}

@@ -51,6 +51,10 @@ func TestVerdictUncitedPredicateObservations(t *testing.T) {
 			both(requireInvariant("rows_preserved.public.t", "O-4", "O-5"), rows, addObs(obsAt("O-6", "row_count_after", "public.t", 99))), VerdictRed},
 		{"agreeing row counts, cited",
 			both(requireInvariant("rows_preserved.public.t", "O-4", "O-5"), rows), VerdictGreen},
+		// The held attack names no_invalid_index.public.t (not declared) and cites O-2 = 0.
+		{"held attack contradicted by an uncited count", addObs(obsAt("O-3", "invalid_indexes_after_repair", "public.t", 1)), VerdictRed},
+		{"invariant citing unrelated evidence stays amber when a measurement exists elsewhere",
+			requireInvariant("no_invalid_index.public.t", "O-1"), VerdictAmber},
 	})
 }
 

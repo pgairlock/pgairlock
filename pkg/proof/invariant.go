@@ -23,6 +23,15 @@ var predicates = map[string]predicate{
 	"rows_preserved":     rowsPreserved,
 }
 
+// predicateTypes lists the observation types each predicate reads: every
+// observation of these types for the invariant's subject is applicable,
+// whether or not the invariant cites it.
+var predicateTypes = map[string][]string{
+	"no_invalid_index":   {"invalid_indexes_after_repair"},
+	"old_app_queries_ok": {"old_app_query_errors"},
+	"rows_preserved":     {"row_count_before", "row_count_after"},
+}
+
 func ofType(ev []Observation, typ string) []Observation {
 	var out []Observation
 	for _, o := range ev {
@@ -135,10 +144,10 @@ func verify(label string, inv Invariant, ev []Observation) (red, amber []string)
 }
 
 // evaluateInvariant checks a required invariant. all is every observation of
-// the proof, in order and including ambiguous duplicates: a stall budget is
-// also compared against applicable measurements the invariant does not cite,
-// so leaving an unfavourable measurement out of the evidence cannot make it
-// hold.
+// the proof, in order and including ambiguous duplicates: the invariant is
+// also checked against every applicable measurement it does not cite (stall
+// budgets and predicates alike), so leaving an unfavourable measurement out
+// of the evidence, or citing none, cannot make it hold.
 func evaluateInvariant(inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
 	label := "required invariant " + inv.ID
 	switch inv.Status {
@@ -150,18 +159,79 @@ func evaluateInvariant(inv Invariant, obs map[string]Observation, all []Observat
 	default:
 		amber = append(amber, fmt.Sprintf("%s has unknown status %q", label, inv.Status))
 	}
+	var ev []Observation
 	if len(inv.Evidence) == 0 {
-		return red, append(amber, label+" has no evidence")
+		amber = append(amber, label+" has no evidence")
+	} else {
+		var a []string
+		ev, a = collect(label, inv.Evidence, obs)
+		amber = append(amber, a...)
 	}
-	ev, a := collect(label, inv.Evidence, obs)
-	r2, a2 := verify(label, inv, ev)
+	r2, a2 := verifyWithUncited(label, inv, ev, uncitedPredicateObs(inv, obs, all))
 	r3, a3 := uncitedBudgetGaps(label, inv, obs, all)
-	return append(append(red, r2...), r3...), append(append(append(amber, a...), a2...), a3...)
+	return append(append(red, r2...), r3...), append(append(amber, a2...), a3...)
 }
 
-// uncitedBudgetGaps compares every usable applicable measurement that inv
-// does not cite, or cites by an ambiguous (duplicated) id, (probe_stall_ms of the kind's probe and inv's subject) with
-// its budget: over budget is red, a lower bound within budget is amber.
+// verifyWithUncited runs verify on the cited evidence (which must measure the
+// invariant: wrong or missing evidence stays amber), then again with the
+// uncited applicable observations added. Uncited observations can only add
+// findings (a contradiction, a lower bound); they never stand in for evidence
+// the invariant failed to cite.
+func verifyWithUncited(label string, inv Invariant, ev, uncited []Observation) (red, amber []string) {
+	red, amber = verify(label, inv, ev)
+	if len(uncited) == 0 {
+		return red, amber
+	}
+	r, a := verify(label, inv, append(slices.Clone(ev), uncited...))
+	return union(red, r), union(amber, a)
+}
+
+// union appends the strings of b that a does not hold, keeping order.
+func union(a, b []string) []string {
+	for _, s := range b {
+		if !slices.Contains(a, s) {
+			a = append(a, s)
+		}
+	}
+	return a
+}
+
+// citedAndResolved reports whether o is evidence inv cites and that resolved
+// uniquely (verify already has it). An observation cited by an ambiguous,
+// duplicated id is not resolved, so every copy of it is still checked.
+func citedAndResolved(evidence []string, o Observation, obs map[string]Observation) bool {
+	_, unique := obs[o.ID]
+	return unique && slices.Contains(evidence, o.ID)
+}
+
+// uncitedPredicateObs returns the usable observations a predicate kind reads
+// (its types, the invariant's subject) that the evidence does not cite or
+// cites only by an ambiguous id.
+func uncitedPredicateObs(inv Invariant, obs map[string]Observation, all []Observation) []Observation {
+	kind, subject := SplitInvariantID(inv.ID)
+	types, ok := predicateTypes[kind]
+	if !ok {
+		return nil
+	}
+	var out []Observation
+	for _, o := range all {
+		if citedAndResolved(inv.Evidence, o, obs) || !slices.Contains(types, o.Type) || (subject != "" && o.Subject != subject) {
+			continue
+		}
+		if o.Error != "" || o.Value == nil {
+			continue // reported for the whole proof
+		}
+		if _, usable := measure(o); usable {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// uncitedBudgetGaps compares every usable applicable measurement
+// (probe_stall_ms of the kind's probe and inv's subject) that inv does not
+// cite, or cites only by an ambiguous id, with its budget: over budget is red,
+// a lower bound within budget is amber.
 func uncitedBudgetGaps(label string, inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
 	kind, subject := SplitInvariantID(inv.ID)
 	bk, ok := budgetKinds[kind]
@@ -170,8 +240,8 @@ func uncitedBudgetGaps(label string, inv Invariant, obs map[string]Observation, 
 	}
 	budget := decimalOf(*inv.BudgetMS)
 	for _, o := range all {
-		if _, unique := obs[o.ID]; unique && slices.Contains(inv.Evidence, o.ID) {
-			continue // cited and resolved to this observation: verify checked it
+		if citedAndResolved(inv.Evidence, o, obs) {
+			continue // verify checked it
 		}
 		if o.Type != bk.obsType || o.Probe != bk.probe || (subject != "" && o.Subject != subject) || o.Error != "" || o.Value == nil {
 			continue
