@@ -115,3 +115,15 @@ func TestStallBudgetDescriptions(t *testing.T) {
 		}
 	}
 }
+
+// change.files[].name must be documented as unique (JSON Schema cannot
+// enforce uniqueness of one property across array items).
+func TestFileNameUniquenessDescribed(t *testing.T) {
+	b, err := os.ReadFile("proof.v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "File names must be unique") {
+		t.Error("proof.v1.json does not say that change.files[].name must be unique")
+	}
+}
