@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
 // audited reports whether the project's audit log holds an allowed entry for action (and change, if set).
@@ -341,4 +342,60 @@ func TestConnection_DSNEditRevokesLiveApprovals(t *testing.T) {
 	if out.RevokedApprovals != 0 {
 		t.Fatalf("second dsn edit revoked %d", out.RevokedApprovals)
 	}
+}
+
+// A change that was ever rehearsed has a proof even when it is back in linted
+// (rehearsed -> stale -> linted) or draft (rehearsed -> rejected -> edit):
+// its title, intent and existence are part of that history (approval spec R08, R09).
+func TestDraft_HadProofCannotBeEditedOrDeleted(t *testing.T) {
+	w := newWorld(t)
+	dev, dba := w.login("dev@a.test"), w.login("dba@a.test")
+	refused := func(name string, ch changeOut) {
+		t.Helper()
+		if r := dev.do("PATCH", fmt.Sprintf("/changes/%d", ch.ID), map[string]any{"expected_version": ch.Version, "title": "x"}); r.Status != 409 || r.code() != "invalid_transition" {
+			t.Fatalf("%s: title edit %d %s", name, r.Status, r.Raw)
+		}
+		if r := dba.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", ch.ID, ch.Version), nil); r.Status != 409 || r.code() != "invalid_transition" {
+			t.Fatalf("%s: delete %d %s", name, r.Status, r.Raw)
+		}
+		if r := dev.do("GET", fmt.Sprintf("/changes/%d", ch.ID), nil); r.Status != 200 {
+			t.Fatalf("%s: change gone after a refused delete: %d", name, r.Status)
+		}
+	}
+
+	// rehearsed -> stale (budget change) -> linted
+	green, _ := w.greenChange(dev, w.pa.ID)
+	if r := dba.do("PUT", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey), map[string]any{"budget_ms": 321}); r.Status != 200 {
+		t.Fatalf("budget: %d %s", r.Status, r.Raw)
+	}
+	var stale changeOut
+	dev.do("GET", fmt.Sprintf("/changes/%d", green.ID), nil).data(t, &stale)
+	if stale.Status != "stale" {
+		t.Fatalf("status %s, want stale", stale.Status)
+	}
+	linted := dev.step("lint", stale)
+	if linted.Status != "linted" {
+		t.Fatalf("status %s, want linted", linted.Status)
+	}
+	refused("stale then linted", linted)
+
+	// rehearsed -> rejected -> edit files -> draft
+	w.engine.Queue(proof.VerdictRed)
+	red := dev.step("rehearse", dev.step("lint", dev.createChange(w.pa.ID)))
+	r := dba.do("POST", fmt.Sprintf("/changes/%d/reject", red.ID), map[string]any{"expected_version": red.Version, "reason": "locks the table"})
+	if r.Status != 200 {
+		t.Fatalf("reject: %d %s", r.Status, r.Raw)
+	}
+	var rejected changeOut
+	dev.do("GET", fmt.Sprintf("/changes/%d", red.ID), nil).data(t, &rejected)
+	r = dev.do("PUT", fmt.Sprintf("/changes/%d/files", red.ID), map[string]any{"expected_version": rejected.Version, "files": []any{vFile}})
+	if r.Status != 200 {
+		t.Fatalf("edit files: %d %s", r.Status, r.Raw)
+	}
+	var draft changeOut
+	r.data(t, &draft)
+	if draft.Status != "draft" {
+		t.Fatalf("status %s, want draft", draft.Status)
+	}
+	refused("rejected then edited", draft)
 }

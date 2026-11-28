@@ -1,5 +1,5 @@
 import type { Viewer } from "@/api/types";
-import { budgetWrite, connectionWrite, deleteChange, editChange, lintAction, rehearseAction, roleIn } from "./permissions";
+import { budgetWrite, connectionWrite, deleteChange, editChange, lintAction, metadataEdit, rehearseAction, roleIn } from "./permissions";
 
 describe("deleting a draft change request", () => {
   const dbaV: Viewer = { user_id: "1", name: "dba", role: "dba", kind: "session", roles: { "10": "dba" } };
@@ -19,6 +19,16 @@ describe("deleting a draft change request", () => {
       enabled: false,
       reason: "Only draft change requests can be deleted. This one is rehearsed green.",
     });
+  });
+  it("refuses a draft that was rehearsed before: it has a proof (negative)", () => {
+    const reason = "This change was rehearsed before and has a proof, so it cannot be deleted.";
+    expect(deleteChange(dbaV, "10", { status: "linted", author_owner: "2", had_proof: true })).toEqual({ enabled: false, reason });
+    expect(deleteChange(devV, "10", { status: "draft", author_owner: "2", had_proof: true })).toEqual({ enabled: false, reason });
+    expect(metadataEdit({ status: "draft", had_proof: true })).toEqual({
+      enabled: false,
+      reason: "This change was rehearsed before and has a proof, so its title and intent cannot change.",
+    });
+    expect(metadataEdit({ status: "draft", had_proof: false })).toEqual({ enabled: true });
   });
 });
 

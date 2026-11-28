@@ -261,15 +261,17 @@ func TestErrorHTTPStatus(t *testing.T) {
 // Delete and title/intent edits apply only to drafts (no proof yet): draft and linted.
 func TestDraftOnlyActions(t *testing.T) {
 	for _, s := range AllStatuses {
-		want := ""
-		if s != Draft && s != Linted {
-			want = CodeInvalidTransition
-		}
-		if got := code(CanDeleteDraft(s)); got != want {
-			t.Errorf("delete from %s: %q, want %q", s, got, want)
-		}
-		if got := code(CanEditMetadata(s)); got != want {
-			t.Errorf("edit title/intent from %s: %q, want %q", s, got, want)
+		for _, hadProof := range []bool{false, true} {
+			want := ""
+			if (s != Draft && s != Linted) || hadProof {
+				want = CodeInvalidTransition
+			}
+			if got := code(CanDeleteDraft(s, hadProof)); got != want {
+				t.Errorf("delete from %s (had proof %v): %q, want %q", s, hadProof, got, want)
+			}
+			if got := code(CanEditMetadata(s, hadProof)); got != want {
+				t.Errorf("edit title/intent from %s (had proof %v): %q, want %q", s, hadProof, got, want)
+			}
 		}
 	}
 }
