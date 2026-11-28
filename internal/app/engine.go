@@ -114,9 +114,21 @@ func (f *FakeEngine) Rehearse(_ context.Context, c Change, m proof.Manifest) (pr
 		return proof.Proof{}, err
 	}
 	p.Change.ID = fmt.Sprintf("CR-%d", c.ID)
+	// Rebind the example to the change's files. The example's statements keep
+	// their file's transactional mode so the canned verdict stays as queued.
+	exampleFiles := p.Change.Files
 	p.Change.Files = nil
-	for _, file := range c.Files {
-		p.Change.Files = append(p.Change.Files, proof.ChangeFile{Name: file.Name, Transactional: file.Transactional, SHA: proof.FileSHA(file.Body)})
+	for i, file := range c.Files {
+		tx := file.Transactional
+		if i < len(exampleFiles) {
+			tx = exampleFiles[i].Transactional
+			for j := range p.Change.Statements {
+				if p.Change.Statements[j].File == exampleFiles[i].Name {
+					p.Change.Statements[j].File = file.Name
+				}
+			}
+		}
+		p.Change.Files = append(p.Change.Files, proof.ChangeFile{Name: file.Name, Transactional: tx, SHA: proof.FileSHA(file.Body)})
 	}
 	if p.ManifestSHA, err = m.ManifestSHA(); err != nil {
 		return proof.Proof{}, err
