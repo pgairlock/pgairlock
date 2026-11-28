@@ -2,6 +2,7 @@ package proof
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -67,10 +68,23 @@ func Evaluate(p Proof) (Verdict, []string) {
 		}
 	}
 
+	// Repeated invariant ids are ambiguous: each copy is still evaluated on
+	// its own, but none of them is used for lookups (coverage, attacks).
+	invCount := map[string]int{}
+	for _, inv := range p.Invariants {
+		invCount[inv.ID]++
+	}
 	byID := map[string]Invariant{}
 	required := map[string]bool{}
 	for _, inv := range p.Invariants {
-		byID[inv.ID] = inv
+		switch invCount[inv.ID] {
+		case 1:
+			byID[inv.ID] = inv
+		case -1: // already reported
+		default:
+			amber = append(amber, fmt.Sprintf("invariant id %s is not unique; it is ambiguous", inv.ID))
+			invCount[inv.ID] = -1
+		}
 		if !inv.Required {
 			continue
 		}
@@ -102,18 +116,26 @@ func Evaluate(p Proof) (Verdict, []string) {
 		}
 	}
 
-	files := map[string]ChangeFile{}
+	// files collects every file of a name: a repeated name is ambiguous, and
+	// is red when any same-named file is transactional for a concurrent build.
+	files := map[string][]ChangeFile{}
 	for _, f := range p.Change.Files {
-		files[f.Name] = f
+		files[f.Name] = append(files[f.Name], f)
+	}
+	for name, fs := range files {
+		if len(fs) > 1 {
+			amber = append(amber, fmt.Sprintf("file name %s is not unique; statements naming it are ambiguous", name))
+		}
 	}
 	for _, st := range p.Change.Statements {
-		f, ok := files[st.File]
+		fs := files[st.File]
+		tx := slices.ContainsFunc(fs, func(f ChangeFile) bool { return f.Transactional })
 		switch {
 		case st.File == "":
 			amber = append(amber, fmt.Sprintf("statement %d names no file", st.N))
-		case !ok:
+		case len(fs) == 0:
 			amber = append(amber, fmt.Sprintf("statement %d names unknown file %s", st.N, st.File))
-		case f.Transactional && st.Operation == "create_index_concurrently":
+		case tx && st.Operation == "create_index_concurrently":
 			red = append(red, fmt.Sprintf("statement %d: CREATE INDEX CONCURRENTLY cannot run inside transactional file %s", st.N, st.File))
 		}
 		for _, req := range st.Requires {

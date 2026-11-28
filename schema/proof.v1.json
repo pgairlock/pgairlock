@@ -94,6 +94,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^CR-[1-9][0-9]*$" },
         "files": {
+          "description": "Migration files in execution order. File names must be unique: statements refer to a file by name. JSON Schema cannot enforce this, so code treats a repeated name as ambiguous (amber), and as red when any file of that name is transactional and a create_index_concurrently statement names it.",
           "type": "array",
           "minItems": 1,
           "items": {
