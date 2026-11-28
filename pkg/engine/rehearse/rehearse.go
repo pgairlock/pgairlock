@@ -65,6 +65,8 @@ type Options struct {
 	// (from Manifest, possibly with budgets overlaid by the state store). Its
 	// files and golden schema must match; its sha is the proof's manifest_sha.
 	Manifest *proof.Manifest
+	// Adversary, when set, lets a model add attack runs after the catalog attacks (off by default).
+	Adversary *AdversaryOptions
 }
 
 // ErrNoRoles is returned when the least-privilege lab roles are not configured.
@@ -183,6 +185,11 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	for _, pa := range planned.runs {
 		p.Attacks = append(p.Attacks, pa.attack.Run(ctx, env, pa.subject))
 	}
+	if o.Adversary != nil {
+		if err := r.runAdversary(ctx, &p, env); err != nil {
+			return Result{}, fmt.Errorf("rehearse: adversary: %w", err)
+		}
+	}
 	for _, id := range planned.missing {
 		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: id, Why: "required by the plan but not implemented in this engine version; the proof cannot be green"})
 	}
@@ -195,7 +202,10 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		proof.NotChecked{What: "renamed and recreated columns", Why: "data comparison covers columns present before and after under the same name"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
-	p.Warnings, p.AINotes, p.Runs = []proof.Warning{}, []proof.AINote{}, []proof.Run{}
+	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
+	if p.Runs == nil {
+		p.Runs = []proof.Run{}
+	}
 
 	m := buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planned)
 	if o.Manifest != nil {
@@ -316,6 +326,11 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 	for _, id := range budgetInvariants(pl) {
 		m.Budgets[id] = r.budget(id)
 	}
+	// The adversary decides which extra attacks run, so its configuration is an input:
+	// turning it on or switching models changes the manifest (and makes older proofs stale).
+	if o.Adversary != nil {
+		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: "adversary", Version: o.Adversary.Label})
+	}
 	return m
 }
 
@@ -391,6 +406,8 @@ type run struct {
 	sums          map[string][2]string       // table → checksum before/after ids
 	countOK       map[string]bool
 	sumOK         map[string]bool
+	ddl           string          // touched tables, for the adversary's input
+	warnings      []proof.Warning // from adversary events
 }
 
 // newClone creates the next clone of the rehearsal, records clone_created_ms,
@@ -504,6 +521,9 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 	}
 	bs := map[string]*before{}
 	subjects := r.plan.Subjects()
+	if r.o.Adversary != nil {
+		r.captureDDL(ctx, snap) // before the migration: the schema the change starts from
+	}
 	for i, tbl := range subjects {
 		b := &before{snapTable: fmt.Sprintf("pgairlock_snap_%d", i)}
 		bs[tbl] = b

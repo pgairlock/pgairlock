@@ -56,6 +56,11 @@ type Completer interface {
 type Config struct {
 	AuthorFamily string // model family that authored the change; "" = unknown
 	MaxRounds    int    // default 3
+	// CatalogResults, when non-nil, are the required catalog runs the engine
+	// already executed (per subject). Run then does not execute them again,
+	// feeds them to the model as previous runs, and returns only the
+	// adversary's attacks.
+	CatalogResults []proof.Attack
 }
 
 // Event becomes an observation (and a warning) in the proof. It never changes a status.
@@ -124,8 +129,11 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 		}
 	}
 	var previous []llm.PreviousRun
+	for _, a := range cfg.CatalogResults {
+		previous = append(previous, llm.PreviousRun{Template: a.ID, Status: string(a.Status), Evidence: a.Evidence})
+	}
 	for _, t := range catalog {
-		if !t.Required {
+		if !t.Required || cfg.CatalogResults != nil {
 			continue
 		}
 		a, err := exec.Execute(ctx, Planned{AttackID: t.ID, Template: t.ID, Origin: proof.OriginCatalog, Params: clone(t.Defaults)})
