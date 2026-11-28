@@ -9,7 +9,7 @@ set -euo pipefail
 pr="$1"
 # GitHub computes mergeability lazily (UNKNOWN right after the base branch moves): poll briefly, never treat UNKNOWN as mergeable.
 for ((attempt = 0; ; attempt++)); do
-  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
+  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName)"
   [[ "$(jq -r .mergeable <<<"$j")" != "UNKNOWN" || attempt -ge ${PGAIRLOCK_MERGEABLE_POLLS:-12} ]] && break
   sleep "${PGAIRLOCK_MERGEABLE_WAIT:-5}"
 done
@@ -50,4 +50,11 @@ ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$
 [[ "$ct" == "change:new" ]] && need=2
 (( n >= need )) || { echo "refuse: needs $need approval(s) from distinct trusted reviewers for head $head_sha (have $n)"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
+# Stacked PRs: retarget children to this PR's base BEFORE the head branch is deleted, otherwise GitHub closes them
+# (and a closed PR whose head was later force-pushed cannot be reopened).
+head_ref="$(jq -r '.headRefName // empty' <<<"$j")"; base_ref="$(jq -r '.baseRefName // empty' <<<"$j")"
+if [[ -n "$head_ref" && -n "$base_ref" ]]; then
+  children="$(gh pr list --base "$head_ref" --state open --limit 1000 --json number --jq '.[].number')" || { echo "refuse: cannot list stacked PRs on $head_ref"; exit 1; }
+  for c in $children; do gh pr edit "$c" --base "$base_ref" >/dev/null || { echo "refuse: cannot retarget #$c to $base_ref"; exit 1; }; echo "retargeted #$c -> $base_ref"; done
+fi
 gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"
