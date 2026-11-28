@@ -4,16 +4,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 )
 
 var consoleFS = fstest.MapFS{
-	"index.html":       {Data: []byte(`<!doctype html><title>pgairlock console</title><script type="module" src="/assets/app.js"></script>`)},
-	"assets/app.js":    {Data: []byte(`console.log("app")`)},
-	"assets/app.css":   {Data: []byte(`body{}`)},
-	"theme.js":         {Data: []byte(`// theme`)},
+	"index.html":     {Data: []byte(`<!doctype html><title>pgairlock console</title><script type="module" src="/assets/app.js"></script>`)},
+	"assets/app.js":  {Data: []byte(`console.log("app")`)},
+	"assets/app.css": {Data: []byte(`body{}`)},
+	"theme.js":       {Data: []byte(`// theme`)},
 }
 
 func get(t *testing.T, h http.Handler, path string) *http.Response {
@@ -77,6 +78,17 @@ func TestWeb_SecurityHeaders(t *testing.T) {
 	hsts := New(nil, Options{Web: consoleFS, HSTS: true}).Handler()
 	if v := get(t, hsts, "/console/").Header.Get("Strict-Transport-Security"); !strings.HasPrefix(v, "max-age=") {
 		t.Fatalf("HSTS with the TLS flag: %q", v)
+	}
+}
+
+// Request ids are random and reveal nothing about the host (chi's default prefixes the hostname).
+func TestRequestID_RandomNoHostname(t *testing.T) {
+	h := New(nil, Options{}).Handler()
+	host, _ := os.Hostname()
+	a := get(t, h, "/openapi.json").Header.Get("X-Request-Id")
+	b := get(t, h, "/openapi.json").Header.Get("X-Request-Id")
+	if len(a) != 32 || a == b || (host != "" && strings.Contains(a, host)) {
+		t.Fatalf("request ids %q %q", a, b)
 	}
 }
 

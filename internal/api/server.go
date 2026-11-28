@@ -6,9 +6,11 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -69,7 +71,7 @@ func New(a *app.App, o Options) *Server {
 		o.Logger = slog.Default()
 	}
 	s := &Server{app: a, opts: o, router: chi.NewMux()}
-	s.router.Use(s.securityHeaders, middleware.RequestID, s.timing, s.authenticate)
+	s.router.Use(s.securityHeaders, requestID, s.timing, s.authenticate)
 	s.router.NotFound(s.notFound)
 	s.router.MethodNotAllowed(s.notFound)
 
@@ -107,6 +109,18 @@ const (
 func principal(ctx context.Context) auth.Principal {
 	p, _ := ctx.Value(keyPrincipal).(auth.Principal)
 	return p
+}
+
+// requestID assigns a random id (128 bits, hex) to every request and echoes
+// it in X-Request-Id. Unlike chi's default it carries no hostname or counter.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		id := hex.EncodeToString(b)
+		w.Header().Set("X-Request-Id", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.RequestIDKey, id)))
+	})
 }
 
 func (s *Server) timing(next http.Handler) http.Handler {
