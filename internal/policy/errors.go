@@ -17,6 +17,8 @@ const (
 	CodeProofStale                = "proof_stale"
 	CodeProofChanged              = "proof_changed"
 	CodeIdempotencyKeyReused      = "idempotency_key_reused"
+	CodeAuthorOrDBARequired       = "author_or_dba_required"
+	CodeConnectionInUse           = "connection_in_use"
 )
 
 var httpStatus = map[string]int{
@@ -35,6 +37,8 @@ var httpStatus = map[string]int{
 	CodeProofStale:                409,
 	CodeProofChanged:              409,
 	CodeIdempotencyKeyReused:      422,
+	CodeAuthorOrDBARequired:       403,
+	CodeConnectionInUse:           409,
 }
 
 // Codes lists every policy error code.

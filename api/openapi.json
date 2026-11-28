@@ -196,6 +196,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "intent": {
+            "description": "why, in the author's words; not a manifest input",
+            "type": "string"
+          },
           "manifest_sha": {
             "type": "string"
           },
@@ -274,6 +278,10 @@
               "array",
               "null"
             ]
+          },
+          "intent": {
+            "maxLength": 2000,
+            "type": "string"
           },
           "title": {
             "type": "string"
@@ -1551,6 +1559,48 @@
         ],
         "type": "object"
       },
+      "PatchChangeInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "intent": {
+            "description": "unchanged when absent",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "title": {
+            "description": "unchanged when absent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "PatchConnInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "dsn": {
+            "description": "encrypted at rest; never returned",
+            "minLength": 1,
+            "type": "string"
+          },
+          "env": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "system_identifier": {
+            "description": "empty clears it",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ProjectView": {
         "additionalProperties": false,
         "properties": {
@@ -1935,6 +1985,54 @@
   "openapi": "3.1.0",
   "paths": {
     "/changes/{id}": {
+      "delete": {
+        "operationId": "delete-change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "expected_version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvStruct {}"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a draft (author or DBA; draft or linted only)"
+      },
       "get": {
         "operationId": "get-change",
         "parameters": [
@@ -1971,6 +2069,53 @@
           }
         },
         "summary": "Read a change request"
+      },
+      "patch": {
+        "operationId": "update-change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchChangeInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvChangeView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Edit the title or intent of a draft (author or DBA)"
       }
     },
     "/changes/{id}/approve": {
@@ -2367,6 +2512,92 @@
         "summary": "Reject a rehearsed change (DBA)"
       }
     },
+    "/connections/{id}": {
+      "delete": {
+        "operationId": "delete-connection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvStruct {}"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove an environment no approval points at (DBA)"
+      },
+      "patch": {
+        "operationId": "update-connection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchConnInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvConnectionView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change an environment (DBA)"
+      }
+    },
     "/me": {
       "get": {
         "operationId": "me",
@@ -2577,6 +2808,51 @@
       }
     },
     "/projects/{id}/budgets/{invariant}": {
+      "delete": {
+        "operationId": "delete-budget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invariant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvMapStringInt64"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove a lock budget (DBA); makes proofs of the project stale"
+      },
       "put": {
         "operationId": "set-budget",
         "parameters": [

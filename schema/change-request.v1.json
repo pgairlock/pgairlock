@@ -11,6 +11,11 @@
     "id": { "type": "string", "pattern": "^CR-[1-9][0-9]*$" },
     "project": { "type": "string", "minLength": 1 },
     "title": { "type": "string" },
+    "intent": {
+      "description": "Why the change is proposed, in the author's words. Metadata only: not a manifest input, so editing it never makes a proof stale.",
+      "type": "string",
+      "maxLength": 2000
+    },
     "author": {
       "description": "A human user or an API token (agents always act through tokens).",
       "type": "object",

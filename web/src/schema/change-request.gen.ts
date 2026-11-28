@@ -12,6 +12,10 @@ export interface ChangeRequest {
   project: string;
   title?: string;
   /**
+   * Why the change is proposed, in the author's words. Metadata only: not a manifest input, so editing it never makes a proof stale.
+   */
+  intent?: string;
+  /**
    * A human user or an API token (agents always act through tokens).
    */
   author: {

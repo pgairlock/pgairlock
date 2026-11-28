@@ -40,6 +40,7 @@ type ChangeView struct {
 	ID          int64         `json:"id"`
 	ProjectID   int64         `json:"project_id"`
 	Title       string        `json:"title"`
+	Intent      string        `json:"intent,omitempty" doc:"why, in the author's words; not a manifest input"`
 	Status      string        `json:"status"`
 	Version     int64         `json:"version"`
 	ManifestSHA string        `json:"manifest_sha,omitempty"`
@@ -52,7 +53,7 @@ type ChangeView struct {
 }
 
 func changeView(c store.Change) ChangeView {
-	return ChangeView{ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Status: string(c.Status), Version: c.Version,
+	return ChangeView{ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Intent: c.Intent, Status: string(c.Status), Version: c.Version,
 		ManifestSHA: c.ManifestSHA, ProofDigest: c.ProofDigest, AuthorUser: c.AuthorUser, AuthorToken: c.AuthorToken, AuthorOwner: c.AuthorOwner, UpdatedAt: c.UpdatedAt}
 }
 
@@ -301,12 +302,13 @@ func (s *Server) routes() {
 	type createChangeIn struct {
 		ID   int64 `path:"id"`
 		Body struct {
-			Title string     `json:"title,omitempty"`
-			Files []FileBody `json:"files" minItems:"1" maxItems:"2"`
+			Title  string     `json:"title,omitempty"`
+			Intent string     `json:"intent,omitempty" maxLength:"2000"`
+			Files  []FileBody `json:"files" minItems:"1" maxItems:"2"`
 		}
 	}
 	reg(s, http.MethodPost, "/projects/{id}/changes", "create-change", "Propose a change (V and optional U file)", 201, func(ctx context.Context, in *createChangeIn) (*Resp[ChangeView], error) {
-		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, toFiles(in.Body.Files))
+		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files))
 		return ok(ctx, changeView(c), fmt.Sprintf("pgairlock lint CR-%d", c.ID)), err
 	})
 	reg(s, http.MethodGet, "/changes/{id}", "get-change", "Read a change request", 200, func(ctx context.Context, in *idPath) (*Resp[ChangeView], error) {
@@ -359,6 +361,63 @@ func (s *Server) routes() {
 	reg(s, http.MethodPost, "/changes/{id}/approve-with-exception", "approve-change-with-exception",
 		"Approve an amber proof with a reason (DBA, not the author); the proof stays amber", 200, decide(policy.ApproveWithException))
 	reg(s, http.MethodPost, "/changes/{id}/reject", "reject-change", "Reject a rehearsed change (DBA)", 200, decide(policy.Reject))
+
+	// drafts: title, intent and delete (author or DBA, draft or linted only)
+	type patchChangeIn struct {
+		ID   int64 `path:"id"`
+		Body struct {
+			ExpectedVersion int64   `json:"expected_version" minimum:"1"`
+			Title           *string `json:"title,omitempty" doc:"unchanged when absent"`
+			Intent          *string `json:"intent,omitempty" maxLength:"2000" doc:"unchanged when absent"`
+		}
+	}
+	reg(s, http.MethodPatch, "/changes/{id}", "update-change", "Edit the title or intent of a draft (author or DBA)", 200,
+		func(ctx context.Context, in *patchChangeIn) (*Resp[ChangeView], error) {
+			c, err := s.app.UpdateChangeMeta(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion, store.ChangeMeta{Title: in.Body.Title, Intent: in.Body.Intent})
+			return ok(ctx, changeView(c), ""), err
+		})
+	type deleteChangeIn struct {
+		ID              int64 `path:"id"`
+		ExpectedVersion int64 `query:"expected_version" minimum:"1" required:"true"`
+	}
+	reg(s, http.MethodDelete, "/changes/{id}", "delete-change", "Delete a draft (author or DBA; draft or linted only)", 200,
+		func(ctx context.Context, in *deleteChangeIn) (*Resp[struct{}], error) {
+			return ok(ctx, struct{}{}, ""), s.app.DeleteChange(ctx, principal(ctx), in.ID, in.ExpectedVersion)
+		})
+
+	// connection update and delete (DBA); the DSN is never returned
+	type patchConnIn struct {
+		ID   int64 `path:"id"`
+		Body struct {
+			Env              *string `json:"env,omitempty" minLength:"1"`
+			DSN              *string `json:"dsn,omitempty" minLength:"1" doc:"encrypted at rest; never returned"`
+			SystemIdentifier *string `json:"system_identifier,omitempty" doc:"empty clears it"`
+		}
+	}
+	reg(s, http.MethodPatch, "/connections/{id}", "update-connection", "Change an environment (DBA)", 200,
+		func(ctx context.Context, in *patchConnIn) (*Resp[ConnectionView], error) {
+			c, err := s.app.UpdateConnection(ctx, principal(ctx), in.ID, store.ConnectionPatch{Env: in.Body.Env, DSN: in.Body.DSN,
+				SystemIdentifier: in.Body.SystemIdentifier})
+			return ok(ctx, ConnectionView{ID: c.ID, Env: c.Env, Kind: c.Kind, DSN: c.DSNMasked, SystemIdentifier: c.SystemIdentifier}, ""), err
+		})
+	reg(s, http.MethodDelete, "/connections/{id}", "delete-connection", "Remove an environment no approval points at (DBA)", 200,
+		func(ctx context.Context, in *idPath) (*Resp[struct{}], error) {
+			return ok(ctx, struct{}{}, ""), s.app.DeleteConnection(ctx, principal(ctx), in.ID)
+		})
+
+	type budgetPath struct {
+		ID        int64  `path:"id"`
+		Invariant string `path:"invariant"`
+	}
+	reg(s, http.MethodDelete, "/projects/{id}/budgets/{invariant}", "delete-budget", "Remove a lock budget (DBA); makes proofs of the project stale", 200,
+		func(ctx context.Context, in *budgetPath) (*Resp[map[string]int64], error) {
+			p := principal(ctx)
+			if err := s.app.DeleteBudget(ctx, p, in.ID, in.Invariant); err != nil {
+				return nil, err
+			}
+			b, err := s.app.Budgets(ctx, p, in.ID)
+			return ok(ctx, b, ""), err
+		})
 
 	// tokens and audit
 	type createTokenIn struct {

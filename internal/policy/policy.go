@@ -120,6 +120,36 @@ func Next(from Status, a Action, verdict proof.Verdict) (Status, error) {
 	return from, Refuse(CodeInvalidTransition)
 }
 
+// isDraft reports whether a change in status s has no proof yet (draft or linted).
+func isDraft(s Status) bool { return s == Draft || s == Linted }
+
+// CanDeleteDraft allows deleting a change request only while it is a draft
+// (draft or linted: no proof, no approval). Everything else is invalid_transition.
+func CanDeleteDraft(s Status) error {
+	if isDraft(s) {
+		return nil
+	}
+	return Refuse(CodeInvalidTransition)
+}
+
+// CanEditMetadata allows changing the title and intent only while the change is
+// a draft. Title and intent are not manifest inputs, so the status is unchanged.
+func CanEditMetadata(s Status) error {
+	if isDraft(s) {
+		return nil
+	}
+	return Refuse(CodeInvalidTransition)
+}
+
+// AuthorOrDBA is the rule for deleting a draft and editing its title or intent:
+// the author (or the owner of the token that authored it) or a DBA of the team.
+func AuthorOrDBA(isAuthor, isDBA bool) error {
+	if isAuthor || isDBA {
+		return nil
+	}
+	return Refuse(CodeAuthorOrDBARequired)
+}
+
 // IsDecision reports whether a is approve, approve with exception or reject.
 func IsDecision(a Action) bool { return a == Approve || a == ApproveWithException || a == Reject }
 

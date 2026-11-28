@@ -15,10 +15,12 @@ export interface paths {
         get: operations["get-change"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete a draft (author or DBA; draft or linted only) */
+        delete: operations["delete-change"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Edit the title or intent of a draft (author or DBA) */
+        patch: operations["update-change"];
         trace?: never;
     };
     "/changes/{id}/approve": {
@@ -141,6 +143,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/connections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an environment no approval points at (DBA) */
+        delete: operations["delete-connection"];
+        options?: never;
+        head?: never;
+        /** Change an environment (DBA) */
+        patch: operations["update-connection"];
+        trace?: never;
+    };
     "/me": {
         parameters: {
             query?: never;
@@ -238,7 +258,8 @@ export interface paths {
         /** Set a lock budget (DBA); makes proofs of the project stale */
         put: operations["set-budget"];
         post?: never;
-        delete?: never;
+        /** Remove a lock budget (DBA); makes proofs of the project stale */
+        delete: operations["delete-budget"];
         options?: never;
         head?: never;
         patch?: never;
@@ -407,6 +428,8 @@ export interface components {
             findings?: components["schemas"]["Finding"][] | null;
             /** Format: int64 */
             id: number;
+            /** @description why, in the author's words; not a manifest input */
+            intent?: string;
             manifest_sha?: string;
             /** Format: int64 */
             project_id: number;
@@ -429,6 +452,7 @@ export interface components {
         };
         CreateChangeInBody: {
             files: components["schemas"]["FileBody"][] | null;
+            intent?: string;
             title?: string;
         };
         CreateConnInBody: {
@@ -736,6 +760,21 @@ export interface components {
             /** Format: double */
             value: number | null;
         };
+        PatchChangeInBody: {
+            /** Format: int64 */
+            expected_version: number;
+            /** @description unchanged when absent */
+            intent?: string;
+            /** @description unchanged when absent */
+            title?: string;
+        };
+        PatchConnInBody: {
+            /** @description encrypted at rest; never returned */
+            dsn?: string;
+            env?: string;
+            /** @description empty clears it */
+            system_identifier?: string;
+        };
         ProjectView: {
             /** Format: int64 */
             id: number;
@@ -840,6 +879,74 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvChangeView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-change": {
+        parameters: {
+            query: {
+                expected_version: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvStruct {}"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchChangeInBody"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -1139,6 +1246,72 @@ export interface operations {
             };
         };
     };
+    "delete-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvStruct {}"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchConnInBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvConnectionView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     me: {
         parameters: {
             query?: never;
@@ -1338,6 +1511,38 @@ export interface operations {
                 "application/json": components["schemas"]["SetBudgetInBody"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnvMapStringInt64"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                invariant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
