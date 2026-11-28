@@ -24,7 +24,7 @@ done
 # Approvals are comment markers posted by the trusted maintainer identity and bound to the reviewed head commit:
 #   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
 # A push after review invalidates them. risk:high (and change type `new`) needs two distinct reviewers.
-trusted="${PGAIRLOCK_REVIEW_AUTHOR:-$(gh api user --jq .login)}"
+trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
 n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
       | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha) | .r] | unique | length' <<<"$j")"
 need=1; [[ ",$labels," == *",risk:high,"* ]] && need=2

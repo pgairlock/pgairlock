@@ -13,7 +13,7 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$tmp/gh"
-export PATH="$tmp:$PATH" FAKE_PR_JSON="$tmp/pr.json" FAKE_MERGE_LOG="$tmp/merge.log"
+export PATH="$tmp:$PATH" FAKE_PR_JSON="$tmp/pr.json" FAKE_MERGE_LOG="$tmp/merge.log" PGAIRLOCK_REVIEW_AUTHOR=maintainer
 
 checks_ok='[{"name":"build + unit","conclusion":"SUCCESS"},{"name":"integration (postgres 17)","conclusion":"SUCCESS"},{"name":"private-check","conclusion":"SUCCESS"},{"name":"gitleaks","conclusion":"SUCCESS"},{"name":"govulncheck","conclusion":"SUCCESS"},{"name":"harness (hooks + agents)","conclusion":"SUCCESS"},{"name":"conventional PR title","conclusion":"SUCCESS"},{"name":"codeql (go)","conclusion":"SUCCESS"}]'
 pr() { # labels(json array) checks(json) comments(json) [body]
@@ -42,4 +42,5 @@ pr '["risk:high"]' "$checks_ok" "[$(approve maintainer codex),{\"author\":{\"log
 pr '["risk:high"]' "$checks_ok" "[$(approve maintainer codex),{\"author\":{\"login\":\"maintainer\"},\"body\":\"x<!-- ai-review:second approve sha=abc123 -->\"}]"; expect refuse "risk:high marker with prefix"
 pr '[]' "$checks_ok" "$one" "- [x] new";                                                            expect refuse "change type new with one reviewer"
 pr '[]' "$checks_ok" "$two" "- [x] new";                                                            expect merge  "change type new with two distinct reviewers"
+(unset PGAIRLOCK_REVIEW_AUTHOR; pr '[]' "$checks_ok" "$one"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; rc=$?; [[ $rc != 0 && ! -s "$FAKE_MERGE_LOG" ]]) && echo "ok   no trusted identity configured refuses" || { echo "FAIL missing trusted identity did not refuse"; fail=1; }
 exit $fail
