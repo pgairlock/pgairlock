@@ -4,5 +4,8 @@ set -e
 root="$(git rev-parse --show-toplevel)"
 "$root/scripts/check-private.sh"
 if command -v gitleaks >/dev/null; then gitleaks protect --staged --redact --no-banner;
-elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then docker run --rm -v "$root:/repo" -w /repo zricethezav/gitleaks:latest protect --staged --redact --no-banner -s /repo;
+elif command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+  # Mount the work tree and the common git dir at their real paths so linked worktrees resolve.
+  common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
+  docker run --rm -v "$root:$root" -v "$common:$common" -w "$root" zricethezav/gitleaks:latest protect --staged --redact --no-banner -s "$root";
 else echo "pre-commit: gitleaks not available (install gitleaks or run Docker); CI will still scan" >&2; fi
