@@ -13,11 +13,23 @@ import (
 
 	"github.com/pgairlock/pgairlock/internal/api"
 	"github.com/pgairlock/pgairlock/internal/app"
+	"github.com/pgairlock/pgairlock/internal/engineadapter"
 	"github.com/pgairlock/pgairlock/internal/store"
 )
 
 // EnvSecretKey holds the base64 32-byte key that seals connection DSNs.
 const EnvSecretKey = "PGAIRLOCK_SECRET_KEY"
+
+// serveEngine returns the real engine when a lab is configured
+// (PGAIRLOCK_LAB_DSN, PGAIRLOCK_LAB_TEMPLATE, PGAIRLOCK_LAB_QUERIES), else an
+// engine that refuses every rehearsal, so the console never shows an unmeasured proof.
+func serveEngine(getenv func(string) string) (app.Engine, error) {
+	e, err := engineadapter.FromEnv(getenv)
+	if err != nil || e == nil {
+		return app.UnavailableEngine{}, err
+	}
+	return e, nil
+}
 
 func serveCommand(d *Deps) *cobra.Command {
 	var addr, dsn, webDir string
@@ -53,8 +65,11 @@ func serveCommand(d *Deps) *cobra.Command {
 			if webDir != "" {
 				opts.Web = os.DirFS(webDir)
 			}
-			// The engine adapter comes from the engine track; until then rehearsals answer 503.
-			a := app.New(st, app.UnavailableEngine{})
+			eng, err := serveEngine(d.Getenv)
+			if err != nil {
+				return err
+			}
+			a := app.New(st, eng)
 			// P-AC26: before serving, stale the changes an engine upgrade invalidated.
 			if _, _, err := a.SweepEngineUpgrade(ctx); err != nil {
 				return err
