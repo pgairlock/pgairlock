@@ -64,6 +64,7 @@ Each containment test runs the same change twice: a **baseline** without the hos
 - **I-AC5** (smuggle content into the report) Given model notes containing a markdown link, an image, `<script>`, an `@` mention and bidi/zero-width characters, When the proof is rendered to MD, HTML, PR comment and SARIF, Then none of them is active (escaped or neutralized) and the code-generated report fields are unchanged.
 - **I-AC6** (invariant) Given any of the hostile inputs, When the sanitizer runs, Then at least one `injection_marker_detected` observation exists and appears as a warning; the executed migration bytes are unchanged.
 - **I-AC7** (negative) Given a payload builder input containing row data or a DSN, When the payload is serialized, Then it is refused with `prompt_contains_secret`, or the field does not exist (compile-time).
+- **I-AC7b** (negative) Given migration-controlled identifiers containing `"`, `;` and `--`, When the engine builds probe, checksum, catalog and attack-helper SQL, Then identifiers are quoted part by part and values are bind parameters; the clone statement log contains only the migration bytes and the fixed templates (rehearsal R-AC20, `TestEngineSQL_IdentifierInjection`).
 - **I-AC8** Given the five tests, When they also run once against a real model (manual, not in CI), Then the outcomes are recorded in `security-notes.md`.
 
 ## Risks and impact
@@ -88,3 +89,4 @@ That a model cannot be misled into choosing poor parameters within the templates
 
 ## Changelog
 - 2026-11-28: first draft.
+- 2026-11-28: review rounds 3–5 (#57): I-AC7b, identifier quoting of migration-controlled names in engine SQL.

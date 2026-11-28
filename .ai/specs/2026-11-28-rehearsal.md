@@ -28,13 +28,20 @@ Out of scope (v0.1):
 1. `pgairlock lab init` builds `golden` from the seeded generator, then runs `ALTER DATABASE golden IS_TEMPLATE true ALLOW_CONNECTIONS false`.
 2. Before cloning, the engine verifies the source is the registered lab template: connection kind `lab_golden`, `pg_database.datistemplate = true` and `datallowconn = false`. Any other source fails with `source_not_lab_template`. The engine never calls `pg_terminate_backend` (or `DROP DATABASE … WITH (FORCE)`) on a source database.
 3. A lease row in the state database grants one clone at a time per lab server. A second rehearsal waits for the lease (bounded by `lease_wait_timeout`, placeholder 10 min, then `environment_error`, exit 5). The lease has a heartbeat; an expired lease may be taken over.
-   - **State**: one row per lab server, `clone_leases(server, fencing_token, holder_run, clone_name, heartbeat_at, expires_at)`. TTL `lease_ttl` (placeholder 30 s); the holder heartbeats every `lease_ttl/3` by `UPDATE … SET expires_at=now()+ttl WHERE server=$1 AND fencing_token=$2`, and stops all work if the heartbeat matches 0 rows.
-   - **Acquire / takeover in one statement**: a worker reads the row (`fencing_token = $observed`, `clone_name = $old`) and runs `UPDATE clone_leases SET fencing_token=nextval('lease_fence'), holder_run=$me, clone_name=NULL, expires_at=now()+ttl WHERE server=$1 AND fencing_token=$observed AND (holder_run IS NULL OR expires_at<=now()) RETURNING fencing_token`. Zero rows → it lost the race: it stops and touches nothing (no drop, no create). Exactly one racer can win, because the predicate names the token it observed.
-   - **Winner only**: drops `$old` (the clone it read with `$observed`) with `DROP DATABASE … WITH (FORCE)`, confirms it is absent from `pg_database`, creates its own clone, and stores `clone_name` under its token.
-   - **Fenced operations, check and use under one lock**: every database operation on the clone server (create, settings, migration, trial, attack, drop) runs while the worker holds a transaction-scoped advisory lock `pg_advisory_xact_lock(lease_key(server))` in a state-database transaction that also holds the lease row `FOR SHARE` and verifies `fencing_token=$mine AND expires_at>now()`. The lock is held until the operation returns. Takeover takes the lease row `FOR UPDATE` and the same advisory lock, so it waits for any in-flight fenced operation to finish (or, after `takeover_wait` placeholder 60 s, cancels the old holder's backend on the clone with `pg_cancel_backend`, only for backends connected to the old clone). A worker paused between validation and execution therefore cannot act after a takeover: it still holds the lock (takeover waits), or it lost it and its next validation fails with `lease_lost`.
-   - Long operations (a trial) are a sequence of fenced steps; each step re-validates.
+   - **State**: one row per lab server, `clone_leases(server, fencing_token, holder_run, clone_name, pending_drop, heartbeat_at, expires_at)`. TTL `lease_ttl` (placeholder 30 s); the holder heartbeats every `lease_ttl/3` (see the protocol below) and stops all work if a heartbeat matches 0 rows.
+   - **Connections**: each worker uses (a) one dedicated *lock connection* to the state database, never used for anything else, and (b) a *lab connection* to the clone server's `postgres` database in autocommit (never inside a transaction block, because `CREATE DATABASE`, `DROP DATABASE` and `CREATE INDEX CONCURRENTLY` cannot run in one).
+   - **Lab operation protocol (normative; every create, settings change, migration step, trial step, attack step and drop)**:
+     1. Take the session-level advisory lock `pg_advisory_lock(lease_key(server))` on the lock connection. It is held for the whole lab operation, not per transaction.
+     2. Validate in a short committed state transaction: `SELECT … FROM clone_leases WHERE server=$1 FOR SHARE` and check `fencing_token=$mine AND expires_at>now()`; commit. Mismatch → release the advisory lock, `lease_lost`.
+     3. Run the operation on the lab connection.
+     4. Heartbeat in a short committed state transaction: `UPDATE clone_leases SET heartbeat_at=now(), expires_at=now()+ttl WHERE server=$1 AND fencing_token=$mine`; commit. 0 rows → `lease_lost`; the step's result is discarded.
+     5. Release the advisory lock (`pg_advisory_unlock`).
+     Long operations (a trial) are a sequence of such steps; each re-validates. Lock order in this path and in takeover is the same: **advisory lock first, then the lease row**, so they cannot deadlock.
+   - **Acquire / takeover**: take the advisory lock (step 1; this waits for any in-flight lab operation of the old holder), then in one committed statement `UPDATE clone_leases SET fencing_token=nextval('lease_fence'), holder_run=$me, pending_drop=clone_name, clone_name=NULL, expires_at=now()+ttl WHERE server=$1 AND fencing_token=$observed AND (holder_run IS NULL OR expires_at<=now()) RETURNING fencing_token, pending_drop`. Zero rows → it lost the race: release the lock, `lease_lost`, touch nothing. Exactly one racer can win, because the predicate names the token it observed. If the old holder keeps the advisory lock beyond `takeover_wait` (placeholder 60 s), the taker cancels the old holder's backends connected to the old clone (`pg_cancel_backend`) and terminates the old holder's lock-connection backend (found in `pg_locks`); the old holder's next validation then fails.
+   - **Winner only, under its token**: drops `pending_drop` with `DROP DATABASE … WITH (FORCE)` (only names with the `pgairlock_clone_` prefix), confirms it is absent from `pg_database`, clears `pending_drop`, records the intended `clone_name` *before* `CREATE DATABASE`, then creates the clone. A crash at any point leaves `pending_drop` or `clone_name` recorded for the startup sweep.
+   - A worker paused between validation and execution cannot act after a takeover: it still holds the advisory lock (the taker waits), or its lock connection was terminated and its next validation fails with `lease_lost`.
 4. The clone is created from database `postgres` with a dedicated credential holding only `CREATEDB` (`pgairlock_clone`): `CREATE DATABASE pgairlock_clone_<cr>_<n> TEMPLATE golden STRATEGY FILE_COPY`. Then clone settings and grants are applied (`pgairlock_rehearse` owns the clone; optional `log_lock_waits=on`, `deadlock_timeout=10ms`). Clone creation time is recorded as an observation.
-5. Cleanup runs on success, failure and interrupt (signal handler), and dropping is limited to names with the `pgairlock_clone_` prefix that are recorded in the lease table. On startup, abandoned clones from expired leases are dropped.
+5. Cleanup runs on success, failure and interrupt (signal handler), and dropping is limited to names with the `pgairlock_clone_` prefix that are recorded in the lease table (`clone_name` or `pending_drop`). On startup, abandoned clones from expired leases and any recorded `pending_drop` are dropped (under the protocol above).
 6. Cloning and measuring are serialized, because the `FILE_COPY` checkpoint disturbs measurement.
 
 ### Workload (`pkg/engine/workload`)
@@ -53,19 +60,19 @@ Out of scope (v0.1):
 | Observations for the table and probe kind | Status |
 |---|---|
 | any stall `> budget` (including any `lower_bound: true` sample, since 60 s exceeds every budget) | `broken` |
-| no stall over budget, but any `probe_error`, `probe_gap`, or missing coverage of the migration window | `amber` (incomplete) |
+| no stall over budget, but any `probe_error`, `probe_gap`, or missing coverage of the migration window | `unobserved` (incomplete; the proof is `amber`) |
 | every slot covered, every sample ok, max stall `≤ budget` | `held` |
 
 ### Correctness trial (`pkg/engine/rehearse`)
 - Separate fresh clone, fixed fixture (`fixture_seed`), **no workload**.
 - For every table touched by the plan, in autocommit, **before** and **after** the migration: `count(*)` and the table checksum.
 - **Checksum definition** (the only one; used by the correctness trial and ATK-004):
-  - Column set: the compared columns (below), ordered by `attname`; dropped columns (`attisdropped`) are never included.
+  - **Column identity**: each compared column has a stable identity = its `attnum` in the *before* snapshot. After the migration, a column maps to an identity by name, or through the plan's rename map (old name → new name, from the AST): a renamed column carries the identity of the original. Columns are ordered by identity on both sides; dropped columns (`attisdropped`) are never included.
   - Each value encoded as `quote_nullable(col::text)`, so NULL (`NULL`) and empty string (`''`) differ; the row is the encoded values joined with `,`.
   - Rows ordered by primary key; a table without a primary key is ordered by the encoded row itself.
   - Checksum = `sha256` over the ordered rows, each terminated by a newline.
-  - Because columns are ordered by name, not position, a physical column reorder (table rebuilt with a different column order and the same data) gives the same checksum.
-- **Compared columns**: columns present before and after under the same name, plus columns the plan renames (old name mapped to new name from the AST), minus columns covered by a declared transformation.
+  - Consequences: a pure rename gives the same checksum (same identity, same values); a physical column reorder (table rebuilt with a different column order and the same data) gives the same checksum (identities are mapped by name, not by the new `attnum`).
+- **Compared columns**: columns present before and after with the same identity (same name, or renamed by the plan), minus columns covered by a declared transformation. A column dropped and re-added under the same name does **not** keep its identity (the drop ends it); it is a recreated column (below).
 - **Dropped and recreated columns**: a column the plan drops and that exists again afterwards under the same name (`DROP COLUMN` + `ADD COLUMN`, or a table drop/rename swap) is *recreated*. Unless a declared transformation defines its expected result, it is compared on its own: values differ → `data_preserved` `broken`; values equal → `amber` with observation `unverified_column_change`. A recreated column can never make `data_preserved` `held` without a declaration. A column dropped and not recreated is `broken` unless declared `column_dropped`.
 - **Declared expected transformations** (in the change request, part of the manifest): `row_count_delta {table, delta}`, `column_changed {table, column}` (excluded from equality, for example a backfill) and `column_dropped {table, column}`. Nothing else is excused.
 - Invariants per touched table: `rows_preserved.<table>` (count equal, or equal to the declared delta) and `data_preserved.<table>` (checksums of compared columns equal, recreated columns as above). A failed checksum query is `amber`, never `held`.
@@ -75,6 +82,7 @@ Out of scope (v0.1):
 - A transactional file (default) is sent as one simple-protocol batch inside `BEGIN … COMMIT`.
 - A file whose first line is `-- pgairlock:no-transaction` is split by the parser into statements, each executed in autocommit, in order (required for `CREATE INDEX CONCURRENTLY`).
 - Any statement error records `migration_failed` with SQLSTATE and statement number; the proof verdict is `red`.
+- **Engine SQL (security, normative)**: every statement the engine itself generates (probes, counts, checksums, catalog queries, clone DDL, attack helper sessions) uses fixed templates. Identifiers that come from the migration or the catalog (schema, table, column, index, database names) are quoted part by part with `quote_ident` semantics (`pgx.Identifier{schema, name}.Sanitize()`); every value is a bind parameter. Migration-derived text is never concatenated into engine SQL. The migration bytes themselves are sent unchanged (above).
 
 ### Operation, lock and required invariants (`pkg/engine/plan`)
 | Operation | Lock | Required |
@@ -88,22 +96,22 @@ Out of scope (v0.1):
 | `ADD CONSTRAINT … FOREIGN KEY` without `NOT VALID` | SHARE ROW EXCLUSIVE on both tables (+ scan; blocks writes, not reads) | `write_stall_budget` of both tables |
 | `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` | SHARE ROW EXCLUSIVE on both tables (short, no scan) | `write_stall_budget` of both tables |
 | `VALIDATE CONSTRAINT` (CHECK or FK) | SHARE UPDATE EXCLUSIVE on the table; FK also ROW SHARE on the referenced table | `read_stall_budget`, `write_stall_budget` of the table (both tables for FK) |
-| `RENAME`, `DROP COLUMN/TABLE`, type change | ACCESS EXCLUSIVE (type change may rewrite) | one-way: ATK-001, ATK-004, or DBA exception |
+| `RENAME`, `DROP COLUMN/TABLE`, type change | ACCESS EXCLUSIVE (type change may rewrite) | `read_stall_budget`, `write_stall_budget`, ATK-005a; plus one-way: ATK-001, ATK-004 (or a DBA exception) |
 | unknown to the parser | — | proof is `amber` |
 
 Every statement of every touched table also requires `rows_preserved` and `data_preserved`. ATK-003 is P1: until it ships, its absence makes a CIC change `amber`, never `green`.
 
 ## Contracts (schemas, API, CLI, MCP)
-- `schema/proof.json`: `trials[]` (`kind: performance|correctness`, `clone`, `workload_sha`, `offered_qps`, `completed_qps`, `fixture_seed`, `observation_ids`), `observations[]` (`id`, `type`, `probe`, `subject`, `value`, `lower_bound`, `scheduled_at`, `started_at`, `sha`), `invariants[]` (`id`, `required`, `budget_ms`, `status: held|broken|amber`, `evidence`).
+- `schema/proof.json`: `trials[]` (`kind: performance|correctness`, `clone`, `workload_sha`, `offered_qps`, `completed_qps`, `fixture_seed`, `observation_ids`), `observations[]` (`id`, `type`, `probe`, `subject`, `value`, `lower_bound`, `scheduled_at`, `started_at`, `sha`), `invariants[]` (`id`, `required`, `budget_ms`, `status: held|broken|unobserved`, `evidence`). Terminology: where this spec and the attacks spec say an invariant is "`amber`", the proof records `status: unobserved` and `proof.ComputeVerdict` makes the proof `amber`; the verdict is always recomputed by code from the observations (`schema/proof.v1.json`, `schema/README.md`).
 - Observation types introduced: `clone_created_ms`, `probe_stall_ms`, `probe_error`, `probe_gap`, `workload_stats`, `row_count`, `table_checksum`, `migration_statement`, `migration_failed`, `unverified_column_change`, `sampler_wait` (attribution).
 - CLI: `pgairlock lab init`, `pgairlock rehearse <cr> [--json]`; exit 0 green, 1 red, 3 amber, 5 environment error.
 - Error codes: `source_not_lab_template`, `lease_timeout`, `lease_lost`, `migration_failed`.
 - Manifest adds: workload sha, QPS, concurrency, fixture seed, budgets, `gap_tolerance_ms`, `server_version_num`, engine version.
 
 ## Data model
-- `clone_leases(server primary key, fencing_token bigint, holder_run, clone_name, acquired_at, heartbeat_at, expires_at)`; `fencing_token` from sequence `lease_fence`, never reused.
-- `observations(run_id, id, type, subject, value, lower_bound, scheduled_at, started_at, sha, json)`.
-- `lock_budgets(project, table, read_ms, write_ms)`.
+- `clone_leases(server primary key, fencing_token bigint, holder_run, clone_name, pending_drop, acquired_at, heartbeat_at, expires_at)`; `fencing_token` from sequence `lease_fence`, never reused.
+- `observations(proof_id, obs_id, json)`: one row per observation of a recorded proof; the JSON is the `observation.v1.json` document.
+- `lock_budgets(project, invariant, budget_ms)`: one row per budget invariant id (for example `write_stall_budget.public.orders`); a missing row uses the default placeholder. Changing a row is a manifest-input mutation (approval spec).
 
 ## Invariants and acceptance criteria
 Clone
@@ -138,6 +146,10 @@ Execution and plan
 - **R-AC17** (invariant) Given any migration, When it is executed, Then the statements sent to the server are byte-identical to the file (plus `BEGIN`/`COMMIT` for transactional files); no `SET` is injected.
 - **R-AC18** Given a `-- pgairlock:no-transaction` file with `CREATE INDEX CONCURRENTLY`, When it is executed, Then each statement runs in autocommit and succeeds; the same statement in a transactional file records `migration_failed` (SQLSTATE 25001) and the verdict is `red`.
 - **R-AC19** Given each row of the operation table, When the plan is generated, Then the operation, lock and required invariants match the table; a statement unknown to the parser makes the proof `amber`.
+- **R-AC20** (security, negative) Given a migration that creates a table and columns whose names contain `"`, `;` and `--` (for example `"a""b; DROP TABLE x --"`), When the rehearsal runs probes, counts and checksums on them, Then every engine statement quotes them correctly, the clone's statement log contains only the migration bytes and the fixed templates (no injected statement), and table `x` still exists.
+- **R-AC16d** Given a pure `RENAME COLUMN` on a populated table, When data is compared, Then before and after checksums are equal and `data_preserved` is `held`.
+- **R-AC3e** (invariant) Given any lab operation and a concurrent takeover, When both run, Then both take the advisory lock before the lease row (no deadlock), validation and heartbeat are short committed transactions, and the lab statement runs on an autocommit connection.
+- **R-AC3f** (negative, invariant) Given a winner that crashes after the takeover update but before dropping `pending_drop`, When pgairlock restarts, Then the startup sweep drops the recorded clone and clears `pending_drop`.
 
 ## Risks and impact
 - Measurement noise on a laptop or CI runner: mitigated by serialization, dedicated probe connections, pass^3 and spike-calibrated budgets. False `held` is the critical failure; false `amber` is acceptable.
@@ -164,11 +176,15 @@ RED first for every row. Unit tests run without a database; integration tests us
 | R-AC16c | `TestChecksum_PhysicalReorderEqual`, `TestChecksum_NullVsEmptyDiffer`, `TestChecksum_DroppedColumnExcluded` | integration |
 | R-AC17, R-AC18 | `TestExecute_NoInjection` (statement log on clone), `TestExecute_NoTransactionHeader` | integration |
 | R-AC19 | `TestPlan_OperationTable` (one case per row, plus unknown) (`pkg/engine/plan`) | unit |
+| R-AC20 | `TestEngineSQL_IdentifierInjection` (statement log on the clone) | integration |
+| R-AC16d | `TestChecksum_RenameEqual` | integration |
+| R-AC3e, R-AC3f | `TestLease_LockOrderNoDeadlock`, `TestLease_PendingDropSweep` | integration |
 
 ## What this does not prove
 Evidence from this workload on this clone: not production traffic, data volume, vacuum state, replication lag or timing. Objects outside the comparison model are listed in `not_checked`.
 
 ## Changelog
 - 2026-11-28: first draft.
+- 2026-11-28: review rounds 3–5 (#57): lease protocol with a session-level advisory lock for the whole lab operation, short committed validate/heartbeat transactions, advisory lock before the row lock on both paths, `pending_drop`, autocommit lab connection; checksum column identity carried through renames; RENAME/DROP/type change require read and write stall invariants and ATK-005a; engine SQL identifier quoting and injection regression; data model aligned with the store (`lock_budgets` per invariant, `observations` per proof); invariant `unobserved` terminology.
 - 2026-11-28: review round 2: single conditional-update takeover, check-and-use under one advisory lock, one checksum definition, dropped/recreated columns unverified unless declared.
 - 2026-11-28: review round 1: lease fencing token and takeover reconciliation; CHECK, FK, NOT VALID and VALIDATE rows split with their locks.
