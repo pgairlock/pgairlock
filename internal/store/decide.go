@@ -56,6 +56,17 @@ func (s *Store) Decide(ctx context.Context, a Actor, req DecisionRequest) (Decis
 	return res, err
 }
 
+// DecisionRoute is the concrete route an idempotency key is scoped to, the
+// same for every adapter: e.g. "POST /changes/42/approve".
+func DecisionRoute(act policy.Action, changeID int64) string {
+	path := map[policy.Action]string{policy.Approve: "approve", policy.ApproveWithException: "approve-with-exception",
+		policy.Reject: "reject"}[act]
+	if path == "" {
+		path = string(act)
+	}
+	return fmt.Sprintf("POST /changes/%d/%s", changeID, path)
+}
+
 // idemOutcome is what an idempotency key stores: a result or a refusal code.
 type idemOutcome struct {
 	Pending bool            `json:"pending,omitempty"`
@@ -74,17 +85,17 @@ func (s *Store) DecideTx(ctx context.Context, tx pgx.Tx, a Actor, req DecisionRe
 	}
 	sum := sha256.Sum256(body)
 	bodySHA := hex.EncodeToString(sum[:])
-	route := string(req.Action)
+	route := DecisionRoute(req.Action, req.ChangeID)
 	pending, _ := json.Marshal(idemOutcome{Pending: true})
-	tag, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (principal, key, route, body_sha, response)
-		VALUES ($1,$2,$3,$4,$5) ON CONFLICT (principal, key) DO NOTHING`, a.principal(), req.IdempotencyKey, route, bodySHA, pending)
+	tag, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (actor, key, route, body_sha, response)
+		VALUES ($1,$2,$3,$4,$5) ON CONFLICT (actor, route, key) DO NOTHING`, a.principal(), req.IdempotencyKey, route, bodySHA, pending)
 	if err != nil {
 		return DecisionResult{}, err
 	}
 	if tag.RowsAffected() == 0 { // key seen before (a concurrent first use waits on the insert above)
 		var rec policy.IdempotencyRecord
-		if err := tx.QueryRow(ctx, `SELECT body_sha, response FROM idempotency_keys WHERE principal = $1 AND key = $2`,
-			a.principal(), req.IdempotencyKey).Scan(&rec.BodySHA, &rec.Response); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT body_sha, response FROM idempotency_keys WHERE actor = $1 AND route = $3 AND key = $2`,
+			a.principal(), req.IdempotencyKey, route).Scan(&rec.BodySHA, &rec.Response); err != nil {
 			return DecisionResult{}, err
 		}
 		if _, err := policy.Idempotency(&rec, bodySHA); err != nil {
@@ -109,8 +120,8 @@ func (s *Store) DecideTx(ctx context.Context, tx pgx.Tx, a Actor, req DecisionRe
 		return res, derr // rolled back; the key is not kept
 	}
 	stored, _ := json.Marshal(out)
-	if _, err := tx.Exec(ctx, `UPDATE idempotency_keys SET response = $3 WHERE principal = $1 AND key = $2`,
-		a.principal(), req.IdempotencyKey, stored); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE idempotency_keys SET response = $3 WHERE actor = $1 AND key = $2 AND route = $4`,
+		a.principal(), req.IdempotencyKey, stored, route); err != nil {
 		return res, err
 	}
 	return res, derr
@@ -200,15 +211,12 @@ func (s *Store) decide(ctx context.Context, tx pgx.Tx, a Actor, req DecisionRequ
 			return DecisionResult{}, err
 		}
 		if perr := policy.CheckFresh(pr.inputsRev, projectRev, curSHA, pr.manifestSHA); perr != nil {
-			tag, err := tx.Exec(ctx, `UPDATE change_requests SET status = 'stale', version = version + 1, updated_at = now()
-				WHERE id = $1 AND status = $2`, c.ID, string(c.Status))
+			won, err := markStale(ctx, tx, c)
 			if err != nil {
 				return DecisionResult{}, err
 			}
-			if tag.RowsAffected() > 0 {
-				if err := invalidate(ctx, tx, c.ID); err != nil {
-					return DecisionResult{}, err
-				}
+			if !won { // another write committed since the read (P-AC23)
+				return deny(policy.Refuse(policy.CodeProofChanged))
 			}
 			return deny(perr.(*policy.Error))
 		}

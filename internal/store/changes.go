@@ -190,13 +190,22 @@ func (s *Store) transition(ctx context.Context, a Actor, crID, expectedVersion i
 			}
 		}
 		if to == policy.Stale && c.Status != policy.Stale {
-			if err := invalidate(ctx, tx, crID); err != nil {
+			won, err := markStale(ctx, tx, c)
+			if err != nil {
 				return err
 			}
-		}
-		if _, err := tx.Exec(ctx, `UPDATE change_requests SET status = $2, version = version + 1, updated_at = now()
-			WHERE id = $1`, crID, string(to)); err != nil {
-			return err
+			if !won {
+				return policy.Refuse(policy.CodeProofChanged)
+			}
+		} else {
+			tag, err := tx.Exec(ctx, `UPDATE change_requests SET status = $2, version = version + 1, updated_at = now()
+				WHERE id = $1 AND status = $3 AND version = $4`, crID, string(to), string(c.Status), c.Version)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return policy.Refuse(policy.CodeProofChanged)
+			}
 		}
 		from := c.Status
 		c.Status, c.Version = to, c.Version+1
@@ -227,6 +236,19 @@ func (s *Store) LintChange(ctx context.Context, a Actor, crID, expectedVersion i
 	return s.transition(ctx, a, crID, expectedVersion, policy.Lint, "", nil, nil)
 }
 
+// markStale is the stale write (approval spec): a compare-and-swap on the
+// loaded status, version and proof identity that, when it wins, supersedes the
+// change's live approvals and marks its proofs stale. It reports whether it won.
+func markStale(ctx context.Context, tx pgx.Tx, loaded Change) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE change_requests SET status = 'stale', version = version + 1, updated_at = now()
+		WHERE id = $1 AND status = $2 AND version = $3 AND proof_digest IS NOT DISTINCT FROM $4`,
+		loaded.ID, string(loaded.Status), loaded.Version, emptyNil(loaded.ProofDigest))
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
+	}
+	return true, invalidate(ctx, tx, loaded.ID)
+}
+
 // invalidate marks the change's proofs stale and supersedes its approvals.
 func invalidate(ctx context.Context, tx pgx.Tx, crID int64) error {
 	if _, err := tx.Exec(ctx, `UPDATE proofs SET stale_at = now() WHERE cr_id = $1 AND stale_at IS NULL`, crID); err != nil {
@@ -253,23 +275,20 @@ func (s *Store) mutateInputs(ctx context.Context, tx pgx.Tx, a Actor, projectID 
 	if _, err := tx.Exec(ctx, `UPDATE projects SET inputs_rev = inputs_rev + 1 WHERE id = $1`, projectID); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, status FROM change_requests WHERE project_id = $1 FOR UPDATE`, projectID)
+	rows, err := tx.Query(ctx, `SELECT id, status, version, coalesce(proof_digest, '') FROM change_requests
+		WHERE project_id = $1 FOR UPDATE`, projectID)
 	if err != nil {
 		return err
 	}
-	type cs struct {
-		id int64
-		st policy.Status
-	}
-	var list []cs
+	var list []Change
 	for rows.Next() {
-		var c cs
+		var c Change
 		var st string
-		if err := rows.Scan(&c.id, &st); err != nil {
+		if err := rows.Scan(&c.ID, &st, &c.Version, &c.ProofDigest); err != nil {
 			rows.Close()
 			return err
 		}
-		c.st = policy.Status(st)
+		c.Status = policy.Status(st)
 		list = append(list, c)
 	}
 	rows.Close()
@@ -277,21 +296,21 @@ func (s *Store) mutateInputs(ctx context.Context, tx pgx.Tx, a Actor, projectID 
 		return err
 	}
 	for _, c := range list {
-		to, err := policy.Next(c.st, policy.InputsChanged, "")
-		if err != nil || to == c.st {
+		to, err := policy.Next(c.Status, policy.InputsChanged, "")
+		if err != nil || to == c.Status {
 			continue
 		}
-		if err := invalidate(ctx, tx, c.id); err != nil {
+		won, err := markStale(ctx, tx, c)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE change_requests SET status = $2, version = version + 1, updated_at = now()
-			WHERE id = $1`, c.id, string(to)); err != nil {
-			return err
+		if !won { // cannot happen while the rows are locked; refuse rather than skip silently
+			return policy.Refuse(policy.CodeProofChanged)
 		}
-		crID := c.id
+		crID := c.ID
 		if err := audit(ctx, tx, Actor{Kind: ActorSystem, Name: "system", RequestID: a.RequestID}, AuditEntry{
 			Action: "change.inputs_changed", ResourceKind: "change", ResourceID: id(crID), ProjectID: &projectID,
-			TeamID: &teamID, ChangeID: &crID, BeforeStatus: string(c.st), AfterStatus: string(to)}); err != nil {
+			TeamID: &teamID, ChangeID: &crID, BeforeStatus: string(c.Status), AfterStatus: string(to)}); err != nil {
 			return err
 		}
 	}
