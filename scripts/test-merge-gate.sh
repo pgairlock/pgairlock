@@ -67,4 +67,6 @@ collide="$(jq '. + [{"__typename":"CheckRun","name":"ext/ci","conclusion":"FAILU
 pr '[]' "$collide" "$one";                                                                         expect refuse "check run and status context with the same name never merge identities"
 tied2="$(jq 'map(if .name=="gitleaks" then .startedAt="2026-01-02T00:00:00Z" else . end) | [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-02T00:00:00Z"}] + .' <<<"$checks_ok")"
 pr '[]' "$tied2" "$one";                                                                           expect refuse "tie with the failure listed first still refuses"
+pr '[]' "$checks_ok" "$one"; jq '.mergeable="UNKNOWN"' "$FAKE_PR_JSON" > "$tmp/d.json" && mv "$tmp/d.json" "$FAKE_PR_JSON"
+PGAIRLOCK_MERGEABLE_POLLS=2 PGAIRLOCK_MERGEABLE_WAIT=0 expect refuse "mergeability still unknown after polling refuses"
 exit $fail
