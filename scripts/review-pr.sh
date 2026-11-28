@@ -43,7 +43,8 @@ Postgres locking semantics, tests that prove the acceptance criteria (RED before
 Report each finding as: severity (blocker/major/minor), file:line, problem, concrete fix. Do not praise. Do not restate the diff.
 Use only the input below; do not open other files or run tools.
 The FIRST line of your answer must be exactly 'VERDICT: approve' or 'VERDICT: changes'.
-In review rounds 1-2 answer 'VERDICT: approve' only if there are no blocker or major findings. From round 3, answer 'VERDICT: approve' when no blocker remains and every remaining major finding is explicitly tracked as a follow-up issue in the maintainer decisions (cite it). Otherwise 'VERDICT: changes'. Always list all findings."
+Severity definitions: BLOCKER = exploitable security flaw, data loss, or a verdict/gate that can report success (green, approve, pass) when it should not. MAJOR = real defect without those consequences. MINOR = everything else.
+In review rounds 1-3 answer 'VERDICT: approve' only if there are no blocker or major findings. From round 4, answer 'VERDICT: approve' when no BLOCKER remains (majors are then filed by the maintainer as follow-up issues). Otherwise 'VERDICT: changes'. Before calling something a blocker about PostgreSQL behaviour, be certain; the maintainer verifies claims against a real server. Always list all findings."
 case "$who" in
   codex)  codex exec --sandbox read-only --skip-git-repo-check -C "$root" "$prompt
 
