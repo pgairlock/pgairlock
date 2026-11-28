@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "data": { "change_id": "CR-3", "verdict": "green" },
+  "error": null,
+  "next_action": "pgairlock approve CR-3",
+  "recovery": [],
+  "hints": ["A DBA must approve on the proof; agents cannot approve."],
+  "diagnostics": { "request_id": "req_02", "duration_ms": 18250 }
+}

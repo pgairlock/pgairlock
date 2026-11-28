@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/attack-params.v1.json",
+  "title": "pgairlock Attack parameters v1",
+  "description": "Parameters of one attack run. A flat object of snake_case keys whose values are scalars or arrays of scalars, so that the canonical form (and therefore the manifest sha) is unambiguous.",
+  "type": "object",
+  "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+  "additionalProperties": {
+    "oneOf": [
+      { "$ref": "#/$defs/scalar" },
+      { "type": "array", "items": { "$ref": "#/$defs/scalar" } }
+    ]
+  },
+  "$defs": {
+    "scalar": { "type": ["string", "number", "boolean"] }
+  }
+}

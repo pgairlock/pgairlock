@@ -1,0 +1,22 @@
+{
+  "schema": "pgairlock.change-request/v1",
+  "id": "CR-3",
+  "project": "demo",
+  "title": "Index customer_interactions.customer_id",
+  "author": {
+    "kind": "token",
+    "id": "tok_agent_1"
+  },
+  "status": "merged",
+  "files": [
+    {
+      "name": "V2__idx.sql",
+      "role": "forward",
+      "transactional": false,
+      "sha": "sha256:2c7524a13d35b23e15f9521076319131dc951b4418e0a341ec59e75904825b11",
+      "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_id_idx ON public.customer_interactions (customer_id);\n"
+    }
+  ],
+  "manifest_sha": "sha256:303bed8b0a7f88a6a059a20726e73f5fb9f0ea55744ddfcfcfc0f4e6a63017e0",
+  "proof_digest": "sha256:9f3972d43e832805c88511ae500b2324acef03c99c44f57951f1192f648cb634"
+}

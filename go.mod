@@ -2,7 +2,10 @@ module github.com/pgairlock/pgairlock
 
 go 1.27
 
-require github.com/jackc/pgx/v5 v5.13.0
+require (
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+)
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

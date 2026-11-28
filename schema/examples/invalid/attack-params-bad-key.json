@@ -1,0 +1,10 @@
+{
+  "writers": 16,
+  "duration_ms": 5000,
+  "statements": [
+    "INSERT",
+    "UPDATE"
+  ],
+  "repair": true,
+  "Bad-Key": 1
+}

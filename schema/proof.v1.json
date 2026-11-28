@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/proof.v1.json",
+  "title": "pgairlock Change Proof v1",
+  "description": "Evidence from this workload on this clone. Not a guarantee for production. The verdict is computed by code from numbered observations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "proof_digest", "manifest_sha", "label", "change", "trials", "observations",
+    "invariants", "attacks", "verdict", "warnings", "not_checked", "ai_notes", "runs"
+  ],
+  "properties": {
+    "schema": { "const": "pgairlock.proof/v1" },
+    "proof_digest": {
+      "description": "sha256 of the canonical JSON of this proof without the proof_digest field.",
+      "$ref": "#/$defs/sha256"
+    },
+    "manifest_sha": {
+      "description": "sha256 of the canonical manifest (manifest.v1.json) the rehearsal ran under.",
+      "$ref": "#/$defs/sha256"
+    },
+    "label": { "const": "evidence from this workload on this clone" },
+    "change": { "$ref": "#/$defs/change" },
+    "trials": { "type": "array", "items": { "$ref": "#/$defs/trial" } },
+    "observations": { "type": "array", "items": { "$ref": "observation.v1.json" } },
+    "invariants": { "type": "array", "items": { "$ref": "#/$defs/invariant" } },
+    "attacks": { "type": "array", "items": { "$ref": "#/$defs/attack" } },
+    "verdict": { "$ref": "#/$defs/verdict" },
+    "warnings": {
+      "description": "Informational. Never changes the verdict.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "evidence"],
+        "properties": {
+          "what": { "type": "string", "minLength": 1 },
+          "evidence": { "$ref": "#/$defs/observationIds" }
+        }
+      }
+    },
+    "not_checked": {
+      "description": "Informational. Never changes the verdict.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "why"],
+        "properties": {
+          "what": { "type": "string", "minLength": 1 },
+          "why": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "ai_notes": {
+      "description": "Model-written commentary. Every note must cite at least one existing observation id. Notes never decide the verdict.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "cites"],
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "cites": { "allOf": [{ "$ref": "#/$defs/observationIds" }, { "minItems": 1 }] }
+        }
+      }
+    },
+    "runs": {
+      "description": "Model runs that contributed to this proof (adversary, notes), for cost and reproducibility.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "provider", "model", "config_sha"],
+        "properties": {
+          "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "provider": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "minLength": 1 },
+          "config_sha": { "$ref": "#/$defs/sha256" },
+          "cost_usd": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "observationId": { "type": "string", "pattern": "^O-[1-9][0-9]*$" },
+    "observationIds": { "type": "array", "items": { "$ref": "#/$defs/observationId" } },
+    "verdict": { "enum": ["red", "amber", "green"] },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "files", "statements"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^CR-[1-9][0-9]*$" },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "transactional", "sha"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "transactional": { "type": "boolean" },
+              "sha": { "$ref": "#/$defs/sha256" }
+            }
+          }
+        },
+        "statements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "n", "sql", "lock", "operation", "subjects", "requires"],
+            "properties": {
+              "file": {
+                "description": "Name of the change file (files[].name) the statement runs in. A create_index_concurrently statement in a transactional file makes the proof red (checked by code: JSON Schema cannot cross-reference files).",
+                "type": "string",
+                "minLength": 1
+              },
+              "n": { "type": "integer", "minimum": 1 },
+              "sql": { "type": "string", "minLength": 1 },
+              "lock": {
+                "description": "Strongest table lock the statement takes, or NONE / UNKNOWN.",
+                "enum": [
+                  "NONE", "ACCESS SHARE", "ROW SHARE", "ROW EXCLUSIVE", "SHARE UPDATE EXCLUSIVE",
+                  "SHARE", "SHARE ROW EXCLUSIVE", "EXCLUSIVE", "ACCESS EXCLUSIVE", "UNKNOWN"
+                ]
+              },
+              "operation": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "subjects": {
+                "description": "Schema-qualified objects the statement touches (both tables for a foreign key). Each invariant kind in requires must be checked as a required invariant <kind>.<subject> for every subject.",
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "requires": {
+                "description": "Invariant kinds and attack ids this operation requires (contract §3.3).",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "trial": {
+      "type": "object",
+      "required": ["kind", "clone", "migration_completed", "observation_ids"],
+      "properties": {
+        "kind": { "enum": ["performance", "correctness"] },
+        "clone": { "type": "string", "minLength": 1 },
+        "migration_completed": {
+          "description": "False when the migration failed or was aborted during this trial. Any false makes the proof red.",
+          "type": "boolean"
+        },
+        "migration_error": { "type": "string", "minLength": 1 },
+        "workload_sha": { "$ref": "#/$defs/sha256" },
+        "offered_qps": { "type": "number", "minimum": 0 },
+        "completed_qps": { "type": "number", "minimum": 0 },
+        "fixture_seed": { "type": "integer" },
+        "observation_ids": { "$ref": "#/$defs/observationIds" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "kind": { "const": "performance" },
+            "clone": true, "migration_completed": true, "migration_error": true,
+            "workload_sha": true, "offered_qps": true, "completed_qps": true, "observation_ids": true
+          },
+          "required": ["workload_sha", "offered_qps", "completed_qps"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "kind": { "const": "correctness" },
+            "clone": true, "migration_completed": true, "migration_error": true,
+            "fixture_seed": true, "observation_ids": true
+          },
+          "required": ["fixture_seed"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "invariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "required", "status", "evidence"],
+      "properties": {
+        "id": { "type": "string", "description": "<kind>[.<subject>], e.g. write_stall_budget.public.orders.", "pattern": "^[a-z][a-z0-9_]*(\\..+)?$" },
+        "required": { "type": "boolean" },
+        "budget_ms": {
+          "description": "Duration budget, allowed only on *_stall_budget invariants. Stall budgets compare only to probe_stall_ms of the matching probe and subject (read_stall_budget: read probe, write_stall_budget: write probe); other evidence is supplementary and never compared. A *_stall_budget kind without a probe in code is unverified (amber).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "status": { "enum": ["held", "broken", "unobserved"] },
+        "evidence": { "$ref": "#/$defs/observationIds" }
+      },
+      "if": { "properties": { "id": { "pattern": "^[a-z0-9_]*_stall_budget(\\.|$)" } } },
+      "then": { "required": ["budget_ms"] },
+      "else": { "not": { "required": ["budget_ms"] } }
+    },
+    "attack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "origin", "params", "status", "invariant", "evidence", "report"],
+      "properties": {
+        "id": {
+          "description": "Catalog attacks are ATK-<nnn>[a-z]; adversary-proposed attacks are ADV-<n>.",
+          "type": "string",
+          "pattern": "^(ATK-[0-9]{3}[a-z]?|ADV-[1-9][0-9]*)$"
+        },
+        "origin": { "enum": ["catalog", "adversary"] },
+        "params": { "$ref": "attack-params.v1.json" },
+        "status": { "enum": ["held", "broke", "inconclusive"] },
+        "invariant": { "type": "string", "minLength": 1 },
+        "evidence": { "$ref": "#/$defs/observationIds" },
+        "report": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
