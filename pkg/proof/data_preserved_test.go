@@ -1,0 +1,32 @@
+package proof
+
+import "testing"
+
+// data_preserved compares table_checksum_before / table_checksum_after of its
+// subject: equal sha → held, different sha → red, missing side → amber.
+func TestDataPreservedPredicate(t *testing.T) {
+	mk := func(beforeSHA, afterSHA string, withAfter bool) Proof {
+		p := greenProof()
+		p.Observations = append(p.Observations,
+			Observation{ID: "O-3", Type: "table_checksum_before", Subject: "public.t", Value: num(100),
+				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: beforeSHA})
+		ev := []string{"O-3"}
+		if withAfter {
+			p.Observations = append(p.Observations,
+				Observation{ID: "O-4", Type: "table_checksum_after", Subject: "public.t", Value: num(100),
+					ScheduledAt: "2026-11-28T10:00:01Z", StartedAt: "2026-11-28T10:00:01Z", SHA: afterSHA})
+			ev = append(ev, "O-4")
+		}
+		p.Invariants = append(p.Invariants, Invariant{ID: "data_preserved.public.t", Required: true, Status: StatusHeld, Evidence: ev})
+		return p
+	}
+	if v, why := Evaluate(mk(sha('a'), sha('a'), true)); v != VerdictGreen {
+		t.Errorf("equal checksums: %s %v", v, why)
+	}
+	if v := ComputeVerdict(mk(sha('a'), sha('b'), true)); v != VerdictRed {
+		t.Errorf("different checksums: %s", v)
+	}
+	if v := ComputeVerdict(mk(sha('a'), "", false)); v != VerdictAmber {
+		t.Errorf("missing after checksum: %s", v)
+	}
+}
