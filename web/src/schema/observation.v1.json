@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/observation.v1.json",
+  "title": "pgairlock Observation v1",
+  "description": "One numbered measurement taken during a rehearsal. Verdicts and AI notes may only refer to observations by their id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type", "subject", "value", "lower_bound", "scheduled_at", "started_at", "sha"],
+  "properties": {
+    "id": {
+      "description": "Stable id inside one proof: O-<n>, n starting at 1.",
+      "type": "string",
+      "pattern": "^O-[1-9][0-9]*$"
+    },
+    "type": {
+      "description": "What was measured, snake_case. Types ending in _ms are durations in milliseconds and are compared against invariant budgets.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "probe": {
+      "description": "Which probe produced the observation, when it came from a probe.",
+      "enum": ["read", "write"]
+    },
+    "subject": {
+      "description": "The object observed, e.g. a schema-qualified table name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "value": {
+      "description": "The measured value. Null only when error is set.",
+      "type": ["number", "null"]
+    },
+    "lower_bound": {
+      "description": "True when the measurement was cut off (e.g. the probe was still blocked when the trial ended), so the real value is at least value.",
+      "type": "boolean"
+    },
+    "scheduled_at": { "type": "string", "format": "date-time" },
+    "started_at": { "type": "string", "format": "date-time" },
+    "sha": {
+      "description": "sha256 of the raw samples behind this observation.",
+      "$ref": "#/$defs/sha256"
+    },
+    "error": {
+      "description": "Set when the probe, sampler or connection failed. An observation with an error is never a short stall: it makes the proof amber.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "if": { "not": { "required": ["error"] } },
+  "then": { "properties": { "value": { "type": "number" } } },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  }
+}
