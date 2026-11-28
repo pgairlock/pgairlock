@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 )
 
 // CanonicalJSON encodes v with object keys sorted, no insignificant
@@ -30,8 +31,9 @@ func CanonicalJSON(v any) ([]byte, error) {
 	if err := dec.Decode(&generic); err != nil {
 		return nil, fmt.Errorf("canonical json: %w", err)
 	}
-	if dec.More() {
-		return nil, fmt.Errorf("canonical json: trailing data")
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("canonical json: trailing data after the first value")
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
