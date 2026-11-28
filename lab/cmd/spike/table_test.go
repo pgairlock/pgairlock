@@ -59,10 +59,8 @@ func TestMarkdownMissingProbeIsNA(t *testing.T) {
 	if c[2] != "0/1" {
 		t.Errorf("complete = %q, want 0/1", c[2])
 	}
-	if c[6] != "900 / 900" {
-		t.Errorf("write CI = %q", c[6])
-	}
-	for _, i := range []int{5, 7, 8} {
+	// The only run is incomplete, so no number is aggregated (review round 3).
+	for _, i := range []int{5, 6, 7, 8} {
 		if c[i] != "n/a" {
 			t.Errorf("missing probe column %d = %q, want n/a", i, c[i])
 		}
@@ -83,15 +81,17 @@ func TestMarkdownEmptySeriesIsNA(t *testing.T) {
 	}
 }
 
-func TestMarkdownTimeoutIsLowerBound(t *testing.T) {
+// A timed-out run is incomplete and excluded from the aggregates; lower-bound
+// rendering itself is covered by TestProbeCellCensoredBelowIsLowerBound.
+func TestMarkdownTimedOutRunIsExcluded(t *testing.T) {
 	ok := RunResult{Scenario: "S3", Run: 1, Probes: fullProbes(4000)}
 	to := RunResult{Scenario: "S3", Run: 2, Probes: fullProbes(4000)}
 	to.Probes[0].MaxStallMs, to.Probes[0].LowerBound, to.Probes[0].Errors = 60000, true, 1
 	validate(&ok, nil, expectedProbes(), 10)
 	validate(&to, nil, expectedProbes(), 10)
 	c := cells(row(t, markdown(Report{Runs: []RunResult{ok, to}}), "S3"))
-	if c[5] != "≥ 32000 / ≥ 60000" {
-		t.Errorf("timed-out read CI = %q, want lower bounds", c[5])
+	if c[5] != "4000 / 4000 (1/2 runs)" {
+		t.Errorf("read CI = %q, want only the complete run", c[5])
 	}
 	if c[2] != "1/2" {
 		t.Errorf("complete = %q, want 1/2", c[2])
@@ -132,9 +132,9 @@ func TestValidate(t *testing.T) {
 
 func TestMarkdownCountsFailedDDLAndSkipsPreamble(t *testing.T) {
 	rep := Report{Runs: []RunResult{
-		{Scenario: "S4", Run: 1, Steps: []Step{{SQL: "SET lock_timeout = '100ms'", DurationMs: 1}, {SQL: "ALTER TABLE x", DurationMs: 100, SQLState: "55P03", Error: "lock timeout"}},
+		{Scenario: "S4", Run: 1, Complete: true, Steps: []Step{{SQL: "SET lock_timeout = '100ms'", DurationMs: 1}, {SQL: "ALTER TABLE x", DurationMs: 100, SQLState: "55P03", Error: "lock timeout"}},
 			Probes: []ProbeResult{{Probe: "read:customer_interactions", Samples: 100, MaxStallMs: 98}}},
-		{Scenario: "S4", Run: 2, Steps: []Step{{SQL: "SET lock_timeout = '100ms'", DurationMs: 1}, {SQL: "ALTER TABLE x", DurationMs: 102, SQLState: "55P03", Error: "lock timeout"}},
+		{Scenario: "S4", Run: 2, Complete: true, Steps: []Step{{SQL: "SET lock_timeout = '100ms'", DurationMs: 1}, {SQL: "ALTER TABLE x", DurationMs: 102, SQLState: "55P03", Error: "lock timeout"}},
 			Probes: []ProbeResult{{Probe: "read:customer_interactions", Samples: 100, MaxStallMs: 101, Gaps: 1, Errors: 2}}},
 	}}
 	md := markdown(rep)

@@ -127,6 +127,13 @@ func markdown(rep Report) string {
 				}
 			}
 			results[res]++
+			for _, p := range r.Probes {
+				gaps += p.Gaps
+				errs += p.Errors
+			}
+			if !r.Complete {
+				continue // numbers come from complete runs only; incomplete runs are listed below the table
+			}
 			if len(r.Steps) > 0 {
 				ddl = append(ddl, total)
 			}
@@ -137,8 +144,6 @@ func markdown(rep Report) string {
 				wall = append(wall, r.WallMs)
 			}
 			for _, p := range r.Probes {
-				gaps += p.Gaps
-				errs += p.Errors
 				if p.Samples == 0 {
 					continue // no measurement: rendered as n/a, never as 0 ms
 				}
