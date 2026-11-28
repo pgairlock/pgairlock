@@ -43,6 +43,10 @@ type RunResult struct {
 	Sync     *Sync         `json:"sync,omitempty"`
 	Probes   []ProbeResult `json:"probes"`
 	Error    string        `json:"error,omitempty"`
+	// Complete is false when any expected probe is missing, has too few
+	// samples, errors, timed out, has sampling gaps, or the run failed.
+	Complete bool     `json:"complete"`
+	Issues   []string `json:"issues,omitempty"`
 }
 
 // Report is the JSON output.
@@ -55,6 +59,7 @@ type Report struct {
 	BaselineMs    float64     `json:"baseline_ms"`
 	TailMs        float64     `json:"tail_ms"`
 	HoldMs        float64     `json:"hold_ms"`
+	MinSamples    int         `json:"min_samples_per_probe"`
 	Runs          []RunResult `json:"runs"`
 }
 
@@ -65,41 +70,63 @@ var targets = []probe.Target{
 	{Kind: probe.Write, Table: "customers", Key: golden.SentinelID, Column: "name"},
 }
 
-func main() {
-	dsn := flag.String("dsn", golden.DefaultDSN, "admin DSN (maintenance database postgres, loopback only)")
-	template := flag.String("template", "pgairlock_golden", "lab template database")
-	runs := flag.Int("runs", 3, "runs per scenario, each on a fresh clone")
-	only := flag.String("scenarios", "", "comma-separated scenario IDs (default: all)")
-	hold := flag.Duration("hold", 5*time.Second, "convoy hold time of session H")
-	baseline := flag.Duration("baseline", 500*time.Millisecond, "probe time before the migration")
-	tail := flag.Duration("tail", 500*time.Millisecond, "probe time after the migration")
-	out := flag.String("out", "spike-results.json", "JSON results file")
-	raw := flag.String("raw", "", "optional directory for raw per-sample JSON")
-	flag.Parse()
+// expectedProbes lists the probe names every run must report.
+func expectedProbes() []string {
+	out := make([]string, 0, len(targets))
+	for _, t := range targets {
+		out = append(out, t.String())
+	}
+	return out
+}
 
-	if err := run(*dsn, *template, *runs, *only, *hold, *baseline, *tail, *out, *raw); err != nil {
+// options of one spike invocation.
+type options struct {
+	template       string
+	runs           int
+	only           []string
+	hold           time.Duration
+	baseline, tail time.Duration
+	out, raw       string
+}
+
+func main() {
+	dsn := flag.String("dsn", golden.DefaultDSN, "admin DSN (maintenance database postgres on 127.0.0.1/localhost, lab port only)")
+	labPort := flag.Int("lab-port", 0, "allowed lab port (default $PGAIRLOCK_LAB_PORT or 55432)")
+	var o options
+	flag.StringVar(&o.template, "template", "pgairlock_golden", "lab template database")
+	flag.IntVar(&o.runs, "runs", 3, "runs per scenario, each on a fresh clone")
+	only := flag.String("scenarios", "", "comma-separated scenario IDs (default: all)")
+	flag.DurationVar(&o.hold, "hold", 5*time.Second, "convoy hold time of session H")
+	flag.DurationVar(&o.baseline, "baseline", 500*time.Millisecond, "probe time before the migration")
+	flag.DurationVar(&o.tail, "tail", 500*time.Millisecond, "probe time after the migration")
+	flag.StringVar(&o.out, "out", "spike-results.json", "JSON results file")
+	flag.StringVar(&o.raw, "raw", "", "optional directory for raw per-sample JSON")
+	flag.Parse()
+	if *only != "" {
+		o.only = strings.Split(*only, ",")
+	}
+
+	ctx := context.Background()
+	admin, err := golden.ConnectLab(ctx, *dsn, *labPort)
+	if err == nil {
+		defer admin.Close(ctx)
+		err = run(ctx, admin, o)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "spike:", err)
 		os.Exit(1)
 	}
 }
 
-func run(dsn, template string, runs int, only string, hold, baseline, tail time.Duration, out, raw string) error {
-	ctx := context.Background()
-	cfg, err := pgx.ParseConfig(dsn)
-	if err != nil {
-		return err
-	}
-	if err := golden.CheckLabHost(cfg.Host); err != nil {
-		return err
-	}
-	admin, err := pgx.ConnectConfig(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	defer admin.Close(ctx)
+// minSamples is the fewest samples a probe must take in a run: a quarter of
+// what the baseline and tail windows alone would give at the probe interval.
+func minSamples(baseline, tail time.Duration) int {
+	return max(1, int((baseline+tail)/probe.DefaultInterval)/4)
+}
 
-	rep := Report{StartedAt: time.Now().UTC(), Template: template, IntervalMs: ms(probe.DefaultInterval),
-		BaselineMs: ms(baseline), TailMs: ms(tail), HoldMs: ms(hold)}
+func run(ctx context.Context, admin *pgx.Conn, o options) error {
+	rep := Report{StartedAt: time.Now().UTC(), Template: o.template, IntervalMs: ms(probe.DefaultInterval),
+		BaselineMs: ms(o.baseline), TailMs: ms(o.tail), HoldMs: ms(o.hold), MinSamples: minSamples(o.baseline, o.tail)}
 	if err := admin.QueryRow(ctx, "SHOW server_version").Scan(&rep.ServerVersion); err != nil {
 		return err
 	}
@@ -109,27 +136,22 @@ func run(dsn, template string, runs int, only string, hold, baseline, tail time.
 	} else if len(dropped) > 0 {
 		fmt.Fprintf(os.Stderr, "spike: dropped stale clones %v\n", dropped)
 	}
-
-	var want []string
-	if only != "" {
-		want = strings.Split(only, ",")
-	}
 	for _, sc := range scenarios {
-		if want != nil && !slices.Contains(want, sc.ID) {
+		if o.only != nil && !slices.Contains(o.only, sc.ID) {
 			continue
 		}
-		for i := 1; i <= runs; i++ {
-			rr, series := runOne(ctx, admin, template, prefix, sc, i, env{hold: hold}, baseline, tail, &rep)
+		for i := 1; i <= o.runs; i++ {
+			rr, series := runOne(ctx, admin, o.template, prefix, sc, i, env{hold: o.hold}, o.baseline, o.tail, &rep)
 			rep.Runs = append(rep.Runs, rr)
 			fmt.Fprintf(os.Stderr, "spike: %s run %d: %s\n", sc.ID, i, oneLine(rr))
-			if raw != "" && series != nil {
-				if err := writeJSON(filepath.Join(raw, fmt.Sprintf("%s-run%d.json", sc.ID, i)), series); err != nil {
+			if o.raw != "" && series != nil {
+				if err := writeJSON(filepath.Join(o.raw, fmt.Sprintf("%s-run%d.json", sc.ID, i)), series); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	if err := writeJSON(out, rep); err != nil {
+	if err := writeJSON(o.out, rep); err != nil {
 		return err
 	}
 	fmt.Print(markdown(rep))
@@ -140,6 +162,7 @@ func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc sc
 	wall := time.Now()
 	name := fmt.Sprintf("%s%s_%d", prefix, strings.ToLower(sc.ID), i)
 	rr := RunResult{Scenario: sc.ID, Run: i, Clone: name}
+	defer func() { validate(&rr, expectedProbes(), minSamples(baseline, tail)) }()
 	c, err := clone.CreateFromTemplate(ctx, admin, template, name)
 	if err != nil {
 		rr.Error = err.Error()
@@ -191,6 +214,40 @@ func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc sc
 	return rr, series
 }
 
+// validate sets Complete and Issues: a run is complete only if it has no run
+// error and every expected probe is present with enough samples, no errors,
+// no timeout and no sampling gaps.
+func validate(rr *RunResult, expected []string, min int) {
+	rr.Issues = nil
+	if rr.Error != "" {
+		rr.Issues = append(rr.Issues, "run error: "+rr.Error)
+	}
+	got := map[string]ProbeResult{}
+	for _, p := range rr.Probes {
+		got[p.Probe] = p
+	}
+	for _, name := range expected {
+		p, ok := got[name]
+		switch {
+		case !ok:
+			rr.Issues = append(rr.Issues, name+": missing")
+			continue
+		case p.Samples < min:
+			rr.Issues = append(rr.Issues, fmt.Sprintf("%s: %d samples, want >= %d", name, p.Samples, min))
+		}
+		if p.Errors > 0 {
+			rr.Issues = append(rr.Issues, fmt.Sprintf("%s: %d errors", name, p.Errors))
+		}
+		if p.LowerBound {
+			rr.Issues = append(rr.Issues, name+": statement_timeout hit, stall is a lower bound")
+		}
+		if p.Gaps > 0 {
+			rr.Issues = append(rr.Issues, fmt.Sprintf("%s: %d sampling gaps", name, p.Gaps))
+		}
+	}
+	rr.Complete = len(rr.Issues) == 0
+}
+
 func oneLine(rr RunResult) string {
 	var b strings.Builder
 	if rr.Error != "" {
@@ -206,6 +263,9 @@ func oneLine(rr RunResult) string {
 	}
 	for _, p := range rr.Probes {
 		fmt.Fprintf(&b, "; %s max %.1f", p.Probe, p.MaxStallMs)
+	}
+	if !rr.Complete {
+		fmt.Fprintf(&b, "; INCOMPLETE %v", rr.Issues)
 	}
 	return b.String()
 }
