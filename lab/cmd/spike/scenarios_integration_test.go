@@ -175,6 +175,47 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 	}
 }
 
+// Review round 3, finding 2: on an early return (here: the observer fails),
+// convoy must stop the DDL goroutine and wait for it before closing the
+// migration session, so the session is never used concurrently (run with -race)
+// and no DDL is left running.
+func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
+	a := adminConn(t)
+	ctx := context.Background()
+	name := clone.Prefix + "it_spike_convoy_early"
+	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := clone.Drop(ctx, a, name); err != nil {
+			t.Errorf("drop: %v", err)
+		}
+	})
+	cfg := a.Config().Copy()
+	cfg.Database = name
+	broken, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = broken.Close(ctx) // every observer query fails at once
+
+	start := time.Now()
+	_, _, err = convoy(ctx, env{cfg: cfg, observer: broken, hold: 3 * time.Second}, "")
+	if err == nil || !strings.Contains(err.Error(), "observe") {
+		t.Fatalf("err = %v, want the observer error", err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("early return took %v: it waited for the hold instead of cancelling the DDL", took)
+	}
+	var running int
+	if err := a.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND state <> 'idle'`, name).Scan(&running); err != nil {
+		t.Fatal(err)
+	}
+	if running != 0 {
+		t.Fatalf("%d backends still active on the clone after convoy returned", running)
+	}
+}
+
 // S3: a queued ACCESS EXCLUSIVE stalls reads and writes for the hold. S4: the
 // same DDL with lock_timeout fails with 55P03 within the timeout and stalls are bounded by it.
 func TestScenarioS3VsS4Convoy(t *testing.T) {
