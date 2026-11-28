@@ -30,7 +30,46 @@ Issue: n.a. (spike)   Spec: technical contract sections 3, 4.3, 4.5, 4.6   Branc
 - clone package: FILE_COPY clone, advisory-lock lease, stale cleanup, refusal of non-templates (4919f3c)
 - probe package: stats unit tests first (RED: build failed), then runner + integration tests (5d7105b)
 - spike command S1-S5 (0c10fa3)
-- spike run at 2M and 5M rows, 3 runs each; REPORT.md
+- spike run at 2M and 5M rows, 3 runs each; REPORT.md (4ca9071)
+
+### Review fixes (independent review of PR #55, six findings accepted)
+- F5 probe rollback/reconnect (dfe1804). RED: `TestBrokenConnectionIsReplacedBeforeNextSample` did not build (`undefined: newRunning`); `TestStatementTimeoutIsLowerBoundAndError` extended to require a successful sample after the lock is released.
+- F1+F2 clone lease (debb0ea). RED on the old lease code (with only `ErrNotLeaseHolder` declared):
+  ```
+  clone_integration_test.go:163: cleanup from a second session while the lease is held: err = <nil>, want clone_lease_busy
+  --- FAIL: TestCleanupStaleDoesNotDropActiveClone
+  clone_integration_test.go:189: drop of a name this session did not create: err = <nil>, want clone_not_lease_holder
+  --- FAIL: TestDropOfOtherNameCannotReleaseLease
+  ```
+- F3 connection guard (01e3325). RED: `TestCheckLabConfigAccepts/Rejects`, `TestLabPort` did not build (`undefined: LabPort`, `CheckLabConfig`).
+- F4 missing measurements (a8dea72). RED on the old table code:
+  ```
+  table_test.go:67: missing probe column 7 = "0 / 0", want n/a
+  table_test.go:79: empty series rendered as "3 / 3", want n/a (never as a 0 ms stall)
+  table_test.go:94: timed-out read CI = "4000 / 4000", want lower bounds
+  table_test.go:108: partial = "100 / 100"
+  ```
+- F6 scenario integration tests (9c3a991). The first run of the new tests found a real bug: the deferred run validation in `runOne` changed a copy of the returned result, so every run was reported `INCOMPLETE []`. Fixed with named results. RED by breaking the scenarios on purpose (reverted afterwards):
+  - S2 wrapped as `BEGIN; CREATE INDEX CONCURRENTLY …; COMMIT`:
+    ```
+    S2: ERROR CONCURRENTLY must be a single statement outside any transaction: "BEGIN; CREATE INDEX CONCURRENTLY ON customer_interactions(kind); COMMIT"
+    --- FAIL: TestScenarioS1VsS2WriteStall
+    scenarios_test.go:38: CONCURRENTLY must be a single statement outside any transaction: …
+    --- FAIL: TestScenarioCatalogRunsConcurrentlyOutsideTransactions
+    ```
+  - The same with the guard disabled as well, so Postgres itself rejects it:
+    ```
+    S2: clone 36ms; step 1ms 25001; …
+    scenarios_integration_test.go:96: S2 must run CREATE INDEX CONCURRENTLY outside a transaction, got 25001 ERROR: CREATE INDEX CONCURRENTLY cannot run inside a transaction block (SQLSTATE 25001)
+    --- FAIL: TestScenarioS1VsS2WriteStall
+    ```
+  - S4 without `lock_timeout`:
+    ```
+    S4: clone 37ms; step 1004ms ok; read:customer_interactions max 1000.0; write:customer_interactions max 1000.1; …
+    scenarios_integration_test.go:139: S4 DDL: sqlstate "" (), want 55P03 lock_not_available
+    --- FAIL: TestScenarioS3VsS4Convoy
+    ```
+  GREEN (100k-row fixture): S1 write stall 48.6 ms vs S2 1.6 ms; S3 read/write 1001.7 ms for a 1 s hold; S4 55P03 after 105 ms, stalls 102.7 ms.
 
 ## Decisions / open questions
 - The lab Postgres for this spike is the Docker container on 127.0.0.1:55432 (as instructed for this task), not native Homebrew PG as the contract prefers. Docker VM noise is recorded in the report.
@@ -39,4 +78,5 @@ Issue: n.a. (spike)   Spec: technical contract sections 3, 4.3, 4.5, 4.6   Branc
 ## Friction log
 - The pre-commit gitleaks Docker fallback scans 0 commits in a worktree (the container cannot resolve the worktree's .git file) and does not fail. Local secret scanning is silently skipped in worktrees.
 - `go mod tidy` resolved pgx v5.13.0; the contract lists v5.11.
+- The scenario integration tests run on a 100k-row fixture, where the S1 stall is only about 50 ms; a server pause like the one in REPORT.md (about 100 ms) could make the S1/S2 ratio assertion flaky. Watch CI and raise the fixture size if it flakes.
 - Integration tests share the cluster-wide clone lease and the `pgairlock_golden_it` template, so they need `-p 1`.
