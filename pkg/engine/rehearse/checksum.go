@@ -83,6 +83,77 @@ func checksum(ctx context.Context, c *pgx.Conn, rel string, cols, pk []string) (
 	return n, "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// droppedMarker encodes a lost column on the after side. quote_nullable never
+// returns it (its output is NULL or a quoted literal), so a lost populated
+// column always changes the checksum.
+const droppedMarker = "'<dropped>'"
+
+func quoted(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = pgx.Identifier{n}.Sanitize()
+	}
+	return out
+}
+
+func enc(name string) string { return "quote_nullable(" + pgx.Identifier{name}.Sanitize() + "::text)" }
+
+// identityExprs builds the before and after value expressions in identity
+// order, and the after-side row order (primary key through the identity map;
+// by the encoded row when a key column did not survive).
+func identityExprs(maps []colMap, pk []string) (before, after, afterOrder []string) {
+	byBefore := map[string]colMap{}
+	for _, m := range maps {
+		before = append(before, enc(m.Before))
+		if m.State == colLost {
+			after = append(after, droppedMarker)
+		} else {
+			after = append(after, enc(m.After))
+		}
+		byBefore[m.Before] = m
+	}
+	for _, k := range pk {
+		m, ok := byBefore[k]
+		if !ok || m.State != colKept {
+			return before, after, nil
+		}
+		afterOrder = append(afterOrder, pgx.Identifier{m.After}.Sanitize())
+	}
+	return before, after, afterOrder
+}
+
+// checksumExprs is checksum over prepared value expressions and order (empty order: the encoded row).
+func checksumExprs(ctx context.Context, c *pgx.Conn, rel string, exprs, order []string) (int64, string, error) {
+	row := "''"
+	if len(exprs) > 0 {
+		row = "concat_ws(','," + strings.Join(exprs, ",") + ")"
+	}
+	by := "1"
+	if len(order) > 0 {
+		by = strings.Join(order, ",")
+	}
+	rows, err := c.Query(ctx, "SELECT "+row+" FROM "+rel+" ORDER BY "+by, pgx.QueryExecModeSimpleProtocol)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	var n int64
+	var line string
+	for rows.Next() {
+		if err := rows.Scan(&line); err != nil {
+			return 0, "", err
+		}
+		h.Write([]byte(line))
+		h.Write([]byte{'\n'})
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", err
+	}
+	return n, "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // schemaSHA fingerprints the user schema of the clone (tables, columns, types).
 func schemaSHA(ctx context.Context, c *pgx.Conn) string {
 	var s string

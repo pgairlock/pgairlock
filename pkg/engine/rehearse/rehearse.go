@@ -461,6 +461,7 @@ type run struct {
 	goldenSHA     string
 	perfProbes    map[string]attack.ProbeIDs // kind:table
 	warnings      []proof.Warning
+	unverified    map[string]string // table → unverified_column_change observation
 	notChecked    []proof.NotChecked
 	counts        map[string][2]string // table → row_count before/after ids
 	sums          map[string][2]string // table → checksum before/after ids
@@ -682,7 +683,10 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 	for i, tbl := range subjects {
 		b := &before{snapTable: fmt.Sprintf("pgairlock_snap_%d", i)}
 		bs[tbl] = b
-		if b.cols, b.pk, b.err = columns(ctx, snap, tbl); b.err == nil {
+		if _, b.pk, b.err = columns(ctx, snap, tbl); b.err == nil {
+			b.cols, b.err = physicalOrder(ctx, snap, tbl) // identity = attnum order before the migration
+		}
+		if b.err == nil {
 			_, b.err = snap.Exec(ctx, "CREATE TEMP TABLE "+b.snapTable+" AS SELECT * FROM "+ident(tbl))
 		}
 		if b.err == nil {
@@ -695,7 +699,7 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 		b := bs[tbl]
 		now := attack.Ts(time.Now())
 		var afterCount int64
-		afterCols, _, aerr := columns(ctx, mc, tbl)
+		afterCols, aerr := physicalOrder(ctx, mc, tbl)
 		if aerr == nil {
 			aerr = mc.QueryRow(ctx, "SELECT count(*) FROM "+ident(tbl)).Scan(&afterCount)
 		}
@@ -708,16 +712,36 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 		var shaB, shaA string
 		var nB, nA int64
 		var errB, errA error = b.err, aerr
+		var maps []colMap
 		if errB == nil && errA == nil {
-			cmp := intersect(b.cols, afterCols)
-			nB, shaB, errB = checksum(ctx, snap, b.snapTable, cmp, b.pk)
-			nA, shaA, errA = checksum(ctx, mc, ident(tbl), cmp, b.pk)
+			maps = mapColumns(r.plan, tbl, b.cols, afterCols)
+			beforeExprs, afterExprs, afterOrder := identityExprs(maps, b.pk)
+			nB, shaB, errB = checksumExprs(ctx, snap, b.snapTable, beforeExprs, quoted(b.pk))
+			nA, shaA, errA = checksumExprs(ctx, mc, ident(tbl), afterExprs, afterOrder)
 		}
 		sum := [2]string{}
 		sum[0] = r.b.add(obsOrErr("table_checksum_before", tbl, float64(nB), shaB, now, errB))
 		sum[1] = r.b.add(obsOrErr("table_checksum_after", tbl, float64(nA), shaA, now, errA))
-		r.sums[tbl], r.sumOK[tbl] = sum, errB == nil && errA == nil && shaB == shaA
+		equal := errB == nil && errA == nil && shaB == shaA
+		r.sums[tbl], r.sumOK[tbl] = sum, equal
 		r.sumMeasured[tbl] = errB == nil && errA == nil
+		if r.unverified == nil {
+			r.unverified = map[string]string{}
+		}
+		// A recreated column with restored values is never held without a
+		// declaration: unverified_column_change makes data_preserved amber.
+		if equal {
+			var rec []string
+			for _, c := range maps {
+				if c.State == colRecreated {
+					rec = append(rec, c.Before)
+				}
+			}
+			if len(rec) > 0 {
+				r.unverified[tbl] = r.b.add(proof.Observation{Type: "unverified_column_change", Subject: tbl, ScheduledAt: now, StartedAt: now,
+					SHA: attack.SHA(rec), Error: "column(s) " + strings.Join(rec, ", ") + " dropped and recreated with the same values; not verified without a declared transformation"})
+			}
+		}
 	}
 	t.ObservationIDs = r.b.since(start)
 	return t, nil
@@ -774,7 +798,11 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 					add(status(id, c[:], r.countMeasured[tbl], r.countOK[tbl]))
 				case plan.DataPreserved:
 					c := r.sums[tbl]
-					add(status(id, c[:], r.sumMeasured[tbl], r.sumOK[tbl]))
+					inv := status(id, c[:], r.sumMeasured[tbl], r.sumOK[tbl])
+					if u, ok := r.unverified[tbl]; ok {
+						inv.Status, inv.Evidence = proof.StatusUnobserved, append(inv.Evidence, u)
+					}
+					add(inv)
 				}
 			}
 		}

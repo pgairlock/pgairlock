@@ -387,3 +387,35 @@ func TestATK004_BrokenOrMissingDown(t *testing.T) {
 		t.Fatalf("no U: ATK-004 = %s (%s), want inconclusive no_down_migration", s, attackReport(p, "ATK-004"))
 	}
 }
+
+// R-AC16d: a pure RENAME COLUMN keeps the column identity: checksums equal, data_preserved held.
+func TestChecksum_RenameEqual(t *testing.T) {
+	p := rehearseFile(t, golden.TestOptions, "V10__rename.sql", lt+"ALTER TABLE customers RENAME COLUMN name TO full_name;\n")
+	if inv := invariant(p, "data_preserved.public.customers"); inv.Status != proof.StatusHeld {
+		t.Fatalf("data_preserved = %+v, want held after a pure rename", inv)
+	}
+}
+
+// R-AC16b: a populated column dropped and re-added is never held: broken when
+// values are lost, unobserved (amber, unverified_column_change) when restored.
+func TestCorrectness_DropRecreateColumnNeverHeld(t *testing.T) {
+	lost := rehearseFile(t, golden.TestOptions, "V11__drop.sql",
+		"-- pgairlock:no-transaction\n"+lt+"ALTER TABLE customers DROP COLUMN name;\nALTER TABLE customers ADD COLUMN name text;\n")
+	if inv := invariant(lost, "data_preserved.public.customers"); inv.Status != proof.StatusBroken {
+		t.Fatalf("values lost: data_preserved = %+v, want broken", inv)
+	}
+	restored := rehearseFile(t, golden.TestOptions, "V12__roundtrip.sql", "-- pgairlock:no-transaction\n"+lt+
+		"ALTER TABLE customers ADD COLUMN keep text;\nUPDATE customers SET keep = name;\nALTER TABLE customers DROP COLUMN name;\n"+
+		"ALTER TABLE customers ADD COLUMN name text;\nUPDATE customers SET name = keep;\nALTER TABLE customers DROP COLUMN keep;\n")
+	inv := invariant(restored, "data_preserved.public.customers")
+	if inv.Status == proof.StatusHeld {
+		t.Fatal("values restored into a recreated column must not be held")
+	}
+	found := false
+	for _, o := range restored.Observations {
+		found = found || (o.Type == "unverified_column_change" && o.Error != "")
+	}
+	if !found || restored.Verdict == proof.VerdictGreen {
+		t.Fatalf("want an unverified_column_change observation and a non-green proof (verdict %s)", restored.Verdict)
+	}
+}
