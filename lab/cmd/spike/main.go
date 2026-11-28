@@ -155,6 +155,15 @@ func run(ctx context.Context, admin *pgx.Conn, o options) error {
 		return err
 	}
 	fmt.Print(markdown(rep))
+	var bad []string
+	for _, r := range rep.Runs {
+		if !r.Complete {
+			bad = append(bad, fmt.Sprintf("%s run %d", r.Scenario, r.Run))
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%d incomplete runs (%s); results written to %s", len(bad), strings.Join(bad, ", "), o.out)
+	}
 	return nil
 }
 
@@ -163,15 +172,16 @@ func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc sc
 	name := fmt.Sprintf("%s%s_%d", prefix, strings.ToLower(sc.ID), i)
 	rr = RunResult{Scenario: sc.ID, Run: i, Clone: name}
 	// Named results: the deferred validation must see the final rr that is returned.
-	defer func() { validate(&rr, expectedProbes(), minSamples(baseline, tail)) }()
+	defer func() { validate(&rr, &sc.Expect, expectedProbes(), minSamples(baseline, tail)) }()
 	c, err := clone.CreateFromTemplate(ctx, admin, template, name)
 	if err != nil {
 		rr.Error = err.Error()
 		return rr, nil
 	}
+	// Runs before the validation above: a failed drop is a run error.
 	defer func() {
 		if err := clone.Drop(ctx, admin, name); err != nil {
-			fmt.Fprintf(os.Stderr, "spike: drop %s: %v\n", name, err)
+			rr.Error = joinErr(rr.Error, "drop clone: "+err.Error())
 		}
 	}()
 	rr.CloneMs = ms(c.Duration)
@@ -215,13 +225,24 @@ func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc sc
 	return rr, series
 }
 
+func joinErr(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
+}
+
 // validate sets Complete and Issues: a run is complete only if it has no run
-// error and every expected probe is present with enough samples, no errors,
-// no timeout and no sampling gaps.
-func validate(rr *RunResult, expected []string, min int) {
+// error, its steps, outcome and synchronization match the scenario's
+// expectation (when exp is non-nil), and every expected probe is present with
+// enough samples, no errors, no timeout and no sampling gaps.
+func validate(rr *RunResult, exp *Expect, expected []string, min int) {
 	rr.Issues = nil
 	if rr.Error != "" {
 		rr.Issues = append(rr.Issues, "run error: "+rr.Error)
+	}
+	if exp != nil {
+		rr.Issues = append(rr.Issues, checkExpect(*rr, *exp)...)
 	}
 	got := map[string]ProbeResult{}
 	for _, p := range rr.Probes {
@@ -247,6 +268,29 @@ func validate(rr *RunResult, expected []string, min int) {
 		}
 	}
 	rr.Complete = len(rr.Issues) == 0
+}
+
+// checkExpect compares the executed steps and synchronization with the scenario's expectation.
+func checkExpect(rr RunResult, exp Expect) []string {
+	var issues []string
+	if len(rr.Steps) != exp.Steps {
+		issues = append(issues, fmt.Sprintf("%d steps executed, want %d", len(rr.Steps), exp.Steps))
+	}
+	for i, s := range rr.Steps {
+		last := i == len(rr.Steps)-1 && len(rr.Steps) == exp.Steps
+		switch {
+		case last && exp.FinalSQLState != "" && s.SQLState != exp.FinalSQLState:
+			issues = append(issues, fmt.Sprintf("final step: want SQLSTATE %s, got %q %s", exp.FinalSQLState, s.SQLState, s.Error))
+		case last && exp.FinalSQLState != "":
+			// expected failure
+		case s.Error != "":
+			issues = append(issues, fmt.Sprintf("step %d: unexpected error SQLSTATE %s: %s", i+1, s.SQLState, s.Error))
+		}
+	}
+	if exp.LockWait && (rr.Sync == nil || !rr.Sync.LockWaitObserved) {
+		issues = append(issues, "no lock wait observed: the conflict did not materialize")
+	}
+	return issues
 }
 
 func oneLine(rr RunResult) string {

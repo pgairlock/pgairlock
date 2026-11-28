@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,6 +111,67 @@ func TestScenarioS1VsS2WriteStall(t *testing.T) {
 	// SHARE does not block reads.
 	if r1 := probeMax(t, s1, "read:customer_interactions"); r1 > st1.DurationMs*0.5 {
 		t.Errorf("S1 read stall %.1f ms: reads must not wait for a SHARE lock", r1)
+	}
+}
+
+// runSteps surfaces a failing statement as an error (and stops), and the run is incomplete.
+func TestRunStepsSurfacesSQLError(t *testing.T) {
+	a := adminConn(t)
+	bad := scenario{ID: "TBAD", Title: "duplicate column", Expect: Expect{Steps: 2},
+		Run: func(ctx context.Context, e env) ([]Step, *Sync, error) {
+			return runSteps(ctx, e, "ALTER TABLE customers ADD COLUMN name text", "SELECT 1")
+		}}
+	rep := Report{}
+	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+"it_spike_", bad, 1, env{}, itBaseline, itTail, &rep)
+	if !strings.Contains(rr.Error, "42701") {
+		t.Fatalf("run error %q, want the SQL error (42701 duplicate_column) surfaced", rr.Error)
+	}
+	if len(rr.Steps) != 1 || rr.Complete {
+		t.Fatalf("steps=%d complete=%v: must stop at the failing step and be incomplete", len(rr.Steps), rr.Complete)
+	}
+}
+
+// A clone that cannot be dropped (another session still connected) is a run
+// error, makes the run incomplete and makes run() return an error (exit code 1).
+func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
+	a := adminConn(t)
+	ctx := context.Background()
+	var blocker *pgx.Conn
+	var cloneName string
+	blocking := scenario{ID: "TBLOCK", Title: "keeps a connection to the clone", Expect: Expect{Steps: 0},
+		Run: func(ctx context.Context, e env) ([]Step, *Sync, error) {
+			c, err := pgx.ConnectConfig(ctx, e.cfg)
+			blocker, cloneName = c, e.cfg.Database
+			return nil, nil, err
+		}}
+	scenarios = append(scenarios, blocking)
+	t.Cleanup(func() {
+		scenarios = scenarios[:len(scenarios)-1]
+		if blocker != nil {
+			_ = blocker.Close(ctx)
+		}
+		if cloneName != "" {
+			if err := clone.Drop(ctx, a, cloneName); err != nil {
+				t.Errorf("cleanup drop: %v", err)
+			}
+		}
+	})
+
+	out := t.TempDir() + "/r.json"
+	err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TBLOCK"}, baseline: itBaseline, tail: itTail, out: out})
+	if err == nil || !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("run() = %v, want an error so the command exits non-zero", err)
+	}
+	b, rerr := os.ReadFile(out)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	var rep Report
+	if err := json.Unmarshal(b, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Runs) != 1 || rep.Runs[0].Complete || !strings.Contains(rep.Runs[0].Error, "drop clone") || !strings.Contains(rep.Runs[0].Error, "55006") {
+		t.Fatalf("run result %+v: want incomplete with the drop failure (55006 object_in_use) as run error", rep.Runs)
 	}
 }
 

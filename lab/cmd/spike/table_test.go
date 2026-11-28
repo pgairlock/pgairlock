@@ -54,7 +54,7 @@ func cells(r string) []string {
 func TestMarkdownMissingProbeIsNA(t *testing.T) {
 	rr := RunResult{Scenario: "S1", Run: 1, Steps: []Step{{SQL: "CREATE INDEX", DurationMs: 10}},
 		Probes: []ProbeResult{{Probe: "write:customer_interactions", Samples: 100, MaxStallMs: 900}}}
-	validate(&rr, expectedProbes(), 10)
+	validate(&rr, nil, expectedProbes(), 10)
 	c := cells(row(t, markdown(Report{Runs: []RunResult{rr}}), "S1"))
 	if c[2] != "0/1" {
 		t.Errorf("complete = %q, want 0/1", c[2])
@@ -73,7 +73,7 @@ func TestMarkdownEmptySeriesIsNA(t *testing.T) {
 	probes := fullProbes(3)
 	probes[0].Samples, probes[0].MaxStallMs = 0, 0 // read:customer_interactions recorded nothing
 	rr := RunResult{Scenario: "S2", Run: 1, Probes: probes}
-	validate(&rr, expectedProbes(), 10)
+	validate(&rr, nil, expectedProbes(), 10)
 	c := cells(row(t, markdown(Report{Runs: []RunResult{rr}}), "S2"))
 	if c[5] != "n/a" {
 		t.Errorf("empty series rendered as %q, want n/a (never as a 0 ms stall)", c[5])
@@ -87,8 +87,8 @@ func TestMarkdownTimeoutIsLowerBound(t *testing.T) {
 	ok := RunResult{Scenario: "S3", Run: 1, Probes: fullProbes(4000)}
 	to := RunResult{Scenario: "S3", Run: 2, Probes: fullProbes(4000)}
 	to.Probes[0].MaxStallMs, to.Probes[0].LowerBound, to.Probes[0].Errors = 60000, true, 1
-	validate(&ok, expectedProbes(), 10)
-	validate(&to, expectedProbes(), 10)
+	validate(&ok, nil, expectedProbes(), 10)
+	validate(&to, nil, expectedProbes(), 10)
 	c := cells(row(t, markdown(Report{Runs: []RunResult{ok, to}}), "S3"))
 	if c[5] != "≥ 32000 / ≥ 60000" {
 		t.Errorf("timed-out read CI = %q, want lower bounds", c[5])
@@ -101,8 +101,8 @@ func TestMarkdownTimeoutIsLowerBound(t *testing.T) {
 func TestMarkdownPartialRunsAreMarked(t *testing.T) {
 	a := RunResult{Scenario: "S5a", Run: 1, Probes: fullProbes(100)}
 	b := RunResult{Scenario: "S5a", Run: 2, Error: "clone_lease_busy"}
-	validate(&a, expectedProbes(), 10)
-	validate(&b, expectedProbes(), 10)
+	validate(&a, nil, expectedProbes(), 10)
+	validate(&b, nil, expectedProbes(), 10)
 	c := cells(row(t, markdown(Report{Runs: []RunResult{a, b}}), "S5a"))
 	if c[5] != "100 / 100 (1/2 runs)" {
 		t.Errorf("partial = %q", c[5])
@@ -111,7 +111,7 @@ func TestMarkdownPartialRunsAreMarked(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	good := RunResult{Probes: fullProbes(2)}
-	validate(&good, expectedProbes(), 10)
+	validate(&good, nil, expectedProbes(), 10)
 	if !good.Complete || len(good.Issues) != 0 {
 		t.Fatalf("complete run flagged: %v", good.Issues)
 	}
@@ -119,12 +119,12 @@ func TestValidate(t *testing.T) {
 	few.Probes[1].Samples = 3
 	few.Probes[2].Gaps = 1
 	few.Probes = few.Probes[:3] // write:customers missing
-	validate(&few, expectedProbes(), 10)
+	validate(&few, nil, expectedProbes(), 10)
 	if few.Complete || len(few.Issues) != 3 {
 		t.Fatalf("issues = %v, want 3 (few samples, gap, missing)", few.Issues)
 	}
 	failed := RunResult{Error: "boom"}
-	validate(&failed, expectedProbes(), 10)
+	validate(&failed, nil, expectedProbes(), 10)
 	if failed.Complete || len(failed.Issues) != 5 {
 		t.Fatalf("issues = %v", failed.Issues)
 	}

@@ -33,10 +33,18 @@ type env struct {
 	hold     time.Duration
 }
 
+// Expect is what a valid run of a scenario looks like.
+type Expect struct {
+	Steps         int    // statements executed, including preambles
+	FinalSQLState string // "" = every step succeeds; otherwise the SQLSTATE the last step must fail with
+	LockWait      bool   // the migration must be observed waiting on a lock
+}
+
 type scenario struct {
-	ID    string
-	Title string
-	Run   func(ctx context.Context, e env) ([]Step, *Sync, error)
+	ID     string
+	Title  string
+	Run    func(ctx context.Context, e env) ([]Step, *Sync, error)
+	Expect Expect
 }
 
 // scenarioSQL is the migration SQL of the step scenarios, as written.
@@ -58,16 +66,16 @@ func steps(id string) func(ctx context.Context, e env) ([]Step, *Sync, error) {
 }
 
 var scenarios = []scenario{
-	{"S1", "CREATE INDEX (plain)", steps("S1")},
-	{"S2", "CREATE INDEX CONCURRENTLY", steps("S2")},
+	{"S1", "CREATE INDEX (plain)", steps("S1"), Expect{Steps: 1}},
+	{"S2", "CREATE INDEX CONCURRENTLY", steps("S2"), Expect{Steps: 1}},
 	{"S3", "convoy: ADD COLUMN behind a long reader, no lock_timeout", func(ctx context.Context, e env) ([]Step, *Sync, error) {
 		return convoy(ctx, e, "")
-	}},
+	}, Expect{Steps: 1, LockWait: true}},
 	{"S4", "convoy: ADD COLUMN behind a long reader, lock_timeout 100ms", func(ctx context.Context, e env) ([]Step, *Sync, error) {
 		return convoy(ctx, e, convoyPreamble)
-	}},
-	{"S5a", "ADD FOREIGN KEY (validating)", steps("S5a")},
-	{"S5b", "ADD FOREIGN KEY NOT VALID + VALIDATE", steps("S5b")},
+	}, Expect{Steps: 2, FinalSQLState: "55P03", LockWait: true}},
+	{"S5a", "ADD FOREIGN KEY (validating)", steps("S5a"), Expect{Steps: 1}},
+	{"S5b", "ADD FOREIGN KEY NOT VALID + VALIDATE", steps("S5b"), Expect{Steps: 2}},
 }
 
 // checkNonTransactional rejects a CONCURRENTLY statement that is combined with
@@ -103,7 +111,7 @@ func runSteps(ctx context.Context, e env, sqls ...string) ([]Step, *Sync, error)
 		st := execStep(ctx, m, s)
 		steps = append(steps, st)
 		if st.Error != "" {
-			break
+			return steps, nil, fmt.Errorf("step %d failed: SQLSTATE %s: %s", len(steps), st.SQLState, st.Error)
 		}
 	}
 	return steps, nil, nil
