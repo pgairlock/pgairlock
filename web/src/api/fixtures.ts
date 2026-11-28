@@ -65,6 +65,8 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
   const viewer: Viewer = fixtureViewers[viewerKey];
   const find = (id: string) => changes.find((c) => c.request.id === id);
   return {
+    async login() {},
+    async logout() {},
     async me() {
       return viewer;
     },

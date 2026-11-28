@@ -1,11 +1,17 @@
+import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/form";
 
-/** Shell only: authentication is not wired yet (sessions arrive with the REST API). */
 export function LoginPage() {
+  const api = useApi();
+  const qc = useQueryClient();
   const navigate = useNavigate();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
@@ -20,21 +26,35 @@ export function LoginPage() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              void navigate({ to: "/changes" });
+              const form = new FormData(e.currentTarget);
+              setBusy(true);
+              setError(null);
+              api
+                .login(String(form.get("email") ?? ""), String(form.get("password") ?? ""))
+                .then(async () => {
+                  await qc.invalidateQueries();
+                  await navigate({ to: "/changes" });
+                })
+                .catch((err: unknown) => setError(err instanceof Error ? err.message : "Sign-in failed."))
+                .finally(() => setBusy(false));
             }}
           >
             <div className="space-y-1">
               <Label htmlFor="email">Email</Label>
-              <Input id="email" type="email" autoComplete="username" required />
+              <Input id="email" name="email" type="email" autoComplete="username" required />
             </div>
             <div className="space-y-1">
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" autoComplete="current-password" required />
+              <Input id="password" name="password" type="password" autoComplete="current-password" required />
             </div>
-            <Button type="submit" className="w-full">
-              Sign in
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" className="w-full" disabled={busy}>
+              {busy ? "Signing in…" : "Sign in"}
             </Button>
-            <p className="text-xs text-muted-foreground">Prototype: sign-in is not connected to a server yet.</p>
           </form>
         </CardContent>
       </Card>

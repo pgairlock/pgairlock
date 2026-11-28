@@ -4,11 +4,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { ApiProvider } from "@/api/context";
 import { createFixtureApi, viewerKeyFromSearch } from "@/api/fixtures";
+import { createHttpApi } from "@/api/http";
+import { fixtureMode } from "@/api/mode";
 import { router } from "@/router";
 import "@/styles/index.css";
 
-// No server yet: the console runs on the fixtures Api. Replace with the REST client when it exists.
-const api = createFixtureApi(viewerKeyFromSearch(window.location.search));
+// The REST client talks to the same origin (`pgairlock serve`). The fixtures Api is only for the
+// static preview and screenshots (VITE_PGAIRLOCK_FIXTURES=1).
+const api = fixtureMode ? createFixtureApi(viewerKeyFromSearch(window.location.search)) : createHttpApi();
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 createRoot(document.getElementById("root")!).render(

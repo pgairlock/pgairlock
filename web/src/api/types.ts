@@ -53,8 +53,14 @@ export interface DecisionResult {
   error?: { code: string; message: string };
 }
 
-/** The console's only way to reach the server. The fixtures implementation is used until the REST client exists. */
+/**
+ * The console's only way to reach the server: `createHttpApi` (REST, src/api/http.ts) in the app,
+ * `createFixtureApi` (in memory) in tests and the fixture preview.
+ */
 export interface Api {
+  /** Opens a cookie session. Fixtures: no-op. */
+  login(email: string, password: string): Promise<void>;
+  logout(): Promise<void>;
   me(): Promise<Viewer>;
   listChanges(): Promise<ChangeView[]>;
   getChange(id: string): Promise<ChangeDetail>;

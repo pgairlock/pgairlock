@@ -13,7 +13,8 @@
     "sync-schema": "bash scripts/sync-schema.sh",
     "gen:types": "node scripts/gen-types.mjs",
     "screenshots": "bash scripts/screenshots.sh",
-    "gen:api": "pnpm dlx --package openapi-typescript@7.13.0 --package typescript@5.9.3 openapi-typescript ../api/openapi.json -o src/api/openapi.gen.ts"
+    "gen:api": "pnpm dlx --package openapi-typescript@7.13.0 --package typescript@5.9.3 openapi-typescript ../api/openapi.json -o src/api/openapi.gen.ts",
+    "dev:fixtures": "VITE_PGAIRLOCK_FIXTURES=1 vite"
   },
   "dependencies": {
     "@radix-ui/react-slot": "1.5.0",

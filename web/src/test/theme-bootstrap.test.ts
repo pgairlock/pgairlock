@@ -1,6 +1,11 @@
 import html from "../../index.html?raw";
+import code from "../../public/theme.js?raw";
 
-const code = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+// The Content-Security-Policy forbids inline scripts: index.html may only reference script files.
+it("index.html has no inline script", () => {
+  expect(/<script>[\s\S]*?<\/script>/.test(html)).toBe(false);
+  expect(html).toContain('<script src="/theme.js"></script>');
+});
 
 function run(getItem: () => string | null) {
   const classList = { toggle: vi.fn() };

@@ -56,6 +56,12 @@ describe("http api client", () => {
     expect(s.fetch.mock.calls.every(([, init]) => init?.credentials === "same-origin")).toBe(true);
   });
 
+  it("reports a failed sign-in as wrong credentials, not as an ended session", async () => {
+    const s = fakeServer({ "POST /sessions": { status: 401, error: { code: "unauthenticated", message: "authentication required" } } });
+    const err = await createHttpApi({ fetch: s.fetch }).login("a@b.test", "nope").catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "unauthenticated", message: "Wrong email or password, or the account is disabled." });
+  });
+
   it("recovers the CSRF token from /me after a reload before an unsafe request", async () => {
     const s = fakeServer({ ...detailRoutes, "POST /changes/7/reject": { data: { change_id: 7, status: "rejected", version: 5 } } });
     const api = createHttpApi({ fetch: s.fetch });
