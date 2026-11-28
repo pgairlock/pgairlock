@@ -51,4 +51,30 @@ git -C "$tmp" rm -q -f --cached token.link; rm -f "$tmp/token.link"
 # A clean staged symlink is exported and counted.
 ln -s ok.txt "$tmp/link2"; git -C "$tmp" add link2
 commit && echo "ok   clean staged symlink passes" || { echo "FAIL clean symlink refused"; fail=1; }
+git -C "$tmp" commit -q -m link2 --no-verify
+# A go.sum with module hashes passes: the export keeps the path, so the scanner's go.sum allowlist applies.
+# Hashes are generated (random, h1: base64 of 32 bytes like real module hashes) so this script itself holds none.
+h1() { printf 'h1:%s' "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"; }
+for m in github.com/jackc/pgx/v5@v5.13.0 github.com/modelcontextprotocol/go-sdk@v1.8.0 golang.org/x/oauth2@v0.35.0 golang.org/x/sync@v0.25.0; do
+  printf '%s %s %s\n%s %s/go.mod %s\n' "${m%@*}" "${m#*@}" "$(h1)" "${m%@*}" "${m#*@}" "$(h1)"
+done > "$tmp/go.sum"
+git -C "$tmp" add go.sum
+commit && echo "ok   staged go.sum with module hashes passes" || { echo "FAIL go.sum with module hashes blocked"; fail=1; }
+git -C "$tmp" rm -q -f --cached go.sum; rm -f "$tmp/go.sum"
+# A secret in a nested path is still found after the path-keeping export.
+mkdir -p "$tmp/deep/dir"; tok6="ghp_$(head -c 200 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 36)"; printf 'token = "%s"\n' "$tok6" > "$tmp/deep/dir/conf.txt"; git -C "$tmp" add deep/dir/conf.txt
+commit && { echo "FAIL secret in a nested path passed"; fail=1; } || echo "ok   nested path is exported and scanned"
+git -C "$tmp" rm -q -f --cached deep/dir/conf.txt; rm -rf "$tmp/deep"
+# A crafted staged path with a `..` component or an absolute path is refused (git wrapper fakes the listing).
+echo "z" > "$tmp/ok5.txt"; git -C "$tmp" add ok5.txt
+blob="$(git -C "$tmp" rev-parse :ok5.txt)"
+for bad in "../escape.txt" "a/../../escape.txt" "/abs/escape.txt"; do
+  mkdir -p "$tmp/fakegit"
+  printf '#!/usr/bin/env bash\nif [[ "$1" == diff ]]; then printf ":000000 100644 %s %s A\\0%s\\0" "%s" "%s" "%s"; exit 0; fi\nexec %s "$@"\n' \
+    "%s" "%s" "%s" "0000000000000000000000000000000000000000" "$blob" "$bad" "$(command -v git)" > "$tmp/fakegit/git"
+  chmod +x "$tmp/fakegit/git"
+  (cd "$tmp" && PATH="$tmp/fakegit:$PATH" bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL path '$bad' accepted"; fail=1; } || echo "ok   path '$bad' refused"
+  [[ ! -e "$(dirname "$tmp")/escape.txt" && ! -e /abs/escape.txt ]] || { echo "FAIL a file was written outside the export directory"; fail=1; }
+done
+git -C "$tmp" rm -q -f --cached ok5.txt; rm -f "$tmp/ok5.txt"
 exit $fail
