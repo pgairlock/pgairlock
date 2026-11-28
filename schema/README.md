@@ -5,7 +5,7 @@ These files are pgairlock's public contract (JSON Schema draft 2020-12). Go type
 | Schema | What it describes |
 |---|---|
 | `proof.v1.json` | The **Change Proof**: the change, the trials run on clones, numbered observations, invariants, attacks, the verdict, warnings, what was not checked, AI notes and model runs. Labelled "evidence from this workload on this clone": not a production guarantee. |
-| `observation.v1.json` | One numbered measurement (`O-<n>`): type, probe (`read`/`write`), subject, value, whether the value is only a lower bound, timestamps, the sha of the raw samples, and an `error` when the probe failed. |
+| `observation.v1.json` | One numbered measurement (`O-<n>`): type, probe (`read`/`write`), subject, value (kept as its JSON literal, exact above 2^53), whether the value is only a lower bound, timestamps, the sha of the raw samples, and an `error` when the probe failed. |
 | `manifest.v1.json` | Every input that decides a rehearsal's outcome: migration files (bytes sha, role, transactional flag), golden schema sha, fixture seed, workload sha, QPS, concurrency, rules and attacks used (id + version), attack parameters, budgets, `server_version_num`, engine version. No clone names, no timestamps. |
 | `attack-params.v1.json` | Parameters of one attack: a flat object of snake_case keys with scalar or array-of-scalar values. |
 | `change-request.v1.json` | A proposed migration, its author (user or token) and its lifecycle status (`draft` → `linted` → `rehearsed_*` → `approved` / `approved_with_exception` / `rejected` → `deployed`, or `stale`). |
@@ -15,7 +15,7 @@ These files are pgairlock's public contract (JSON Schema draft 2020-12). Go type
 
 ## Fingerprints
 
-- **Canonical JSON**: object keys sorted, no insignificant whitespace, no HTML escaping, numbers as encoded by Go's `encoding/json`. Lists are always `[]`, never `null`. Attack parameter numbers keep their JSON literal (integers above 2^53 are not rounded).
+- **Canonical JSON**: object keys sorted, no insignificant whitespace, no HTML escaping, numbers as encoded by Go's `encoding/json`. Lists are always `[]`, never `null`. Attack parameter numbers and observation values keep their JSON literal (integers above 2^53 are not rounded); observation values are compared exactly.
 - **`manifest_sha`** = `sha256:` + hex sha256 of the canonical manifest. Rules and attacks are sorted by id, then version, before hashing; files keep execution order. Any edit to a migration file changes it, which makes an earlier proof `stale`.
 - **`proof_digest`** = `sha256:` + hex sha256 of the canonical proof with the `proof_digest` field removed. An approval binds to this value.
 
@@ -30,19 +30,23 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 **Red** when any of these holds:
 - the migration did not complete in some trial (`migration_completed: false`);
 - a required invariant is `broken`;
-- an *applicable* evidence observation exceeds the invariant's `budget_ms`, whatever the stated status says. A lower-bound value counts here only if it already exceeds the budget. An observation applies to a budget invariant `<kind>.<subject>` when its subject matches and, for `read_stall_budget` / `write_stall_budget`, it is a `probe_stall_ms` from the `read` / `write` probe (other budget kinds accept any `*_ms` type). Other evidence is supplementary: allowed, never compared to the budget;
-- a supported non-budget invariant fails its predicate over observations of its subject, whatever the stated status says: `no_invalid_index` needs `invalid_indexes_after_repair` = 0, `old_app_queries_ok` needs `old_app_query_errors` = 0, `rows_preserved` needs `row_count_before` = `row_count_after`;
-- an attack `broke` a required invariant, or an invariant the proof does not declare.
+- an *applicable* evidence observation exceeds the invariant's `budget_ms`, whatever the stated status says. A lower-bound value counts here only if it already exceeds the budget. Stall budgets compare only to `probe_stall_ms` of the matching probe and subject: `read_stall_budget.<subject>` to the `read` probe, `write_stall_budget.<subject>` to the `write` probe. Other evidence is supplementary: allowed, never compared to the budget. Invariants are dispatched by kind only: `budget_ms` is allowed only on `*_stall_budget` kinds (the schema rejects it elsewhere, and code ignores it there);
+- a supported non-budget invariant fails its predicate over observations of its subject, whatever the stated status says: `no_invalid_index` needs `invalid_indexes_after_repair` = 0, `old_app_queries_ok` needs `old_app_query_errors` = 0, `rows_preserved` needs `row_count_before` = `row_count_after`, `data_preserved` needs every `table_checksum_before` sha to equal every `table_checksum_after` sha. A lower-bound count `v` means "at least `v`": `rows_preserved` is red as soon as the counts cannot be equal (before ≥ 1000, after 999), amber while they could be;
+- an attack `broke` a required invariant, or an invariant the proof does not declare;
+- a `held` attack's evidence fails the predicate (or the declared budget) of the invariant the attack names, when that invariant is required or not declared;
+- a `create_index_concurrently` statement runs in a file (`statements[].file`) that is `transactional`. JSON Schema cannot cross-reference files, so only code checks this.
 
 **Amber** when the proof is not red and any of these holds:
 - a required invariant is `unobserved`, has no evidence, cites an observation that does not exist, or has no usable applicable measurement (wrong type, probe or subject);
+- cited evidence has a value that is negative or not a finite JSON number: counts and durations are never negative, so such a value is unusable, never "zero" or "within budget";
 - a required invariant rests on a lower-bound value that is within budget: the real stall could be longer;
-- a stall budget (`*_stall_budget`) has no `budget_ms` (the schema also rejects this), a supported predicate kind has no matching measurement for its subject, or a non-budget kind has no predicate in code (unverified);
+- a stall budget (`*_stall_budget`) has no `budget_ms` (the schema also rejects this), a `*_stall_budget` kind other than `read_stall_budget` / `write_stall_budget` has no probe in code, a supported predicate kind has no matching measurement for its subject, or a non-budget kind has no predicate in code (unverified);
 - a trial's `observation_ids` cites a missing or ambiguous observation;
 - any observation carries an `error`. A failed probe, sampler or connection is never read as a short stall;
 - two observations share an id (both are then ignored as ambiguous, whatever their order; `proof.ValidateObservations` names them);
-- a statement `requires` an invariant kind, and for some subject in its `subjects` there is no invariant `<kind>.<subject>`, or that invariant is marked optional, or the statement lists no subjects;
-- an attack is `inconclusive`, an attack that a statement `requires` was not run, or a `held` attack cites no evidence, a missing observation or a failed one;
+- a statement `requires` an invariant kind, and for some subject in its `subjects` there is no invariant `<kind>.<subject>`, or that invariant is marked optional, or the statement lists no subjects (the schema also requires at least one);
+- an attack is `inconclusive`, an attack that a statement `requires` was not run, or a `held` attack cites no evidence, a missing, failed or unusable observation, or evidence that does not measure the invariant it names (unrelated type, wrong subject). A contradiction on an invariant declared optional is amber, not red;
+- a statement names no file, or a file that is not in `change.files`;
 - no trial was run, or no required invariant was checked.
 
 **Green** otherwise.

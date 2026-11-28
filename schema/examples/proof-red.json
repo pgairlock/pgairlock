@@ -1,6 +1,6 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:c0538caea1a1ed46468001ee7730df3381f1df6789bfa2d3ae45287d6901194f",
+  "proof_digest": "sha256:738b899a4726e9d19ec4d9dfed0eacca221dfc6e0c16f7aee73aeedd4ff74153",
   "manifest_sha": "sha256:7d1f0c3a9b8e4f2a6c5d0e1b3a2f4c6d8e0a1b2c3d4e5f60718293a4b5c6d7e8",
   "label": "evidence from this workload on this clone",
   "change": {
@@ -10,6 +10,7 @@
     ],
     "statements": [
       {
+        "file": "V2__idx.sql",
         "n": 1,
         "sql": "CREATE INDEX customer_interactions_customer_id_idx ON public.customer_interactions (customer_id)",
         "lock": "SHARE",

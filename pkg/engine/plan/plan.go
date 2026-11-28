@@ -1,0 +1,277 @@
+package plan
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/proof"
+)
+
+// Operation is the classified operation of a statement (rehearsal spec, operation table).
+type Operation string
+
+const (
+	CreateIndex               Operation = "create_index"
+	CreateIndexConcurrently   Operation = "create_index_concurrently"
+	AddColumnOp               Operation = "add_column" // nullable or with a default
+	AddColumnNotNullNoDefault Operation = "add_column_not_null_no_default"
+	SetNotNullOp              Operation = "set_not_null"
+	AddCheckOp                Operation = "add_check"
+	AddCheckNotValid          Operation = "add_check_not_valid"
+	AddFK                     Operation = "add_fk"
+	AddFKNotValid             Operation = "add_fk_not_valid"
+	ValidateConstraintOp      Operation = "validate_constraint"
+	RenameOp                  Operation = "rename"
+	DropColumnOp              Operation = "drop_column"
+	DropTableOp               Operation = "drop_table"
+	AlterTypeOp               Operation = "alter_type"
+	CreateTableOp             Operation = "create_table"
+	SetOp                     Operation = "set"
+	TransactionOp             Operation = "transaction"
+	Unknown                   Operation = "unknown"
+)
+
+// Lock is a table lock mode.
+type Lock string
+
+const (
+	LockNone                 Lock = ""
+	LockShareUpdateExclusive Lock = "SHARE UPDATE EXCLUSIVE"
+	LockShare                Lock = "SHARE"
+	LockShareRowExclusive    Lock = "SHARE ROW EXCLUSIVE"
+	LockAccessExclusive      Lock = "ACCESS EXCLUSIVE"
+)
+
+var lockRank = map[Lock]int{LockNone: 0, LockShareUpdateExclusive: 1, LockShare: 2, LockShareRowExclusive: 3, LockAccessExclusive: 4}
+
+// Required invariant kinds and attacks.
+const (
+	ReadStall     = "read_stall_budget"
+	WriteStall    = "write_stall_budget"
+	RowsPreserved = "rows_preserved"
+	DataPreserved = "data_preserved"
+	ATK001        = "ATK-001"
+	ATK003        = "ATK-003"
+	ATK004        = "ATK-004"
+	ATK005a       = "ATK-005a"
+	ATK005b       = "ATK-005b"
+)
+
+// rule is one row of the operation table.
+type rule struct {
+	lock     Lock
+	requires []string
+}
+
+var table = map[Operation]rule{
+	CreateIndex:               {LockShare, []string{WriteStall, ATK005b}},
+	CreateIndexConcurrently:   {LockShareUpdateExclusive, []string{WriteStall, ATK003}},
+	AddColumnOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddColumnNotNullNoDefault: {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
+	SetNotNullOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
+	AddCheckOp:                {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddCheckNotValid:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddFK:                     {LockShareRowExclusive, []string{WriteStall}},
+	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall}},
+	ValidateConstraintOp:      {LockShareUpdateExclusive, []string{ReadStall, WriteStall}},
+	RenameOp:                  {LockAccessExclusive, []string{ATK001, ATK004}},
+	DropColumnOp:              {LockAccessExclusive, []string{ATK001, ATK004}},
+	DropTableOp:               {LockAccessExclusive, []string{ATK001, ATK004}},
+	AlterTypeOp:               {LockAccessExclusive, []string{ATK001, ATK004}},
+}
+
+// Statement is a classified statement.
+type Statement struct {
+	parse.Statement
+	File       string
+	Operations []Operation // one per ALTER TABLE subcommand, else one
+	Operation  Operation   // Operations joined with "+"
+	Lock       Lock        // strongest lock of the statement
+	Subjects   []string    // existing tables the statement locks
+	Requires   []string    // invariant kinds and attack ids
+	NewTable   bool        // the table was created earlier in the same file (nothing to protect)
+	Unknown    bool        // the statement is not understood: the proof cannot be green
+}
+
+// Finding is a plan-level problem with the file itself.
+type Finding struct {
+	Code      string
+	Statement int
+	Line      int
+	Message   string
+}
+
+// FileInfo describes the planned file.
+type FileInfo struct {
+	Name          string
+	Transactional bool
+	SHA           string
+}
+
+// Plan is the classified forward migration.
+type Plan struct {
+	File       FileInfo
+	Parsed     parse.File
+	Statements []Statement
+	Findings   []Finding
+}
+
+// Unknown reports whether any statement is not understood.
+func (p Plan) Unknown() bool {
+	return slices.ContainsFunc(p.Statements, func(s Statement) bool { return s.Unknown })
+}
+
+// Subjects returns every existing table the plan touches, in first-seen order.
+func (p Plan) Subjects() []string {
+	var out []string
+	for _, s := range p.Statements {
+		for _, t := range s.Subjects {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// Requires reports whether any statement requires req.
+func (p Plan) Requires(req string) bool {
+	return slices.ContainsFunc(p.Statements, func(s Statement) bool { return slices.Contains(s.Requires, req) })
+}
+
+// Build classifies every statement of the parsed file.
+func Build(f parse.File) Plan {
+	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
+	created := map[string]bool{}
+	for _, ps := range f.Statements {
+		s := classify(ps, created)
+		s.File = f.Name
+		if ps.Kind == parse.KindCreateTable {
+			created[ps.Table] = true
+		}
+		if s.Operation == CreateIndexConcurrently && p.File.Transactional {
+			p.Findings = append(p.Findings, Finding{Code: "concurrently_in_transaction", Statement: s.N, Line: s.Line,
+				Message: "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader})
+		}
+		p.Statements = append(p.Statements, s)
+	}
+	return p
+}
+
+func classify(ps parse.Statement, created map[string]bool) Statement {
+	s := Statement{Statement: ps}
+	var subjects []string
+	switch ps.Kind {
+	case parse.KindIndex:
+		op := CreateIndex
+		if ps.Index.Concurrent {
+			op = CreateIndexConcurrently
+		}
+		s.Operations, subjects = []Operation{op}, []string{ps.Table}
+	case parse.KindAlterTable:
+		subjects = []string{ps.Table}
+		for _, c := range ps.Alter {
+			op := alterOp(c)
+			s.Operations = append(s.Operations, op)
+			if c.Op == parse.AddForeignKey && c.RefTable != "" && !slices.Contains(subjects, c.RefTable) {
+				subjects = append(subjects, c.RefTable)
+			}
+		}
+	case parse.KindRename:
+		if ps.Rename.Object == "table" || ps.Rename.Object == "column" {
+			s.Operations, subjects = []Operation{RenameOp}, []string{ps.Table}
+		} else {
+			s.Operations = []Operation{Unknown}
+		}
+	case parse.KindDrop:
+		if ps.Drop.Object == "table" {
+			s.Operations, subjects = []Operation{DropTableOp}, ps.Drop.Names
+		} else {
+			s.Operations = []Operation{Unknown}
+		}
+	case parse.KindSet:
+		s.Operations = []Operation{SetOp}
+	case parse.KindTransaction:
+		s.Operations = []Operation{TransactionOp}
+	case parse.KindCreateTable:
+		s.Operations = []Operation{CreateTableOp}
+	default:
+		s.Operations = []Operation{Unknown}
+	}
+
+	var names []string
+	for _, op := range s.Operations {
+		names = append(names, string(op))
+		if op == Unknown {
+			s.Unknown = true
+		}
+		r := table[op]
+		if lockRank[r.lock] > lockRank[s.Lock] {
+			s.Lock = r.lock
+		}
+		for _, q := range r.requires {
+			if !slices.Contains(s.Requires, q) {
+				s.Requires = append(s.Requires, q)
+			}
+		}
+	}
+	s.Operation = Operation(strings.Join(names, "+"))
+
+	for _, t := range subjects {
+		if created[t] {
+			s.NewTable = true
+			continue
+		}
+		s.Subjects = append(s.Subjects, t)
+	}
+	if len(s.Subjects) == 0 {
+		s.Requires = nil
+	} else if len(s.Requires) > 0 {
+		s.Requires = append(s.Requires, RowsPreserved, DataPreserved)
+	}
+	return s
+}
+
+func alterOp(c parse.AlterCmd) Operation {
+	switch c.Op {
+	case parse.AddColumn:
+		if c.NotNull && !c.HasDefault {
+			return AddColumnNotNullNoDefault
+		}
+		return AddColumnOp
+	case parse.SetNotNull:
+		return SetNotNullOp
+	case parse.AddCheck:
+		if c.NotValid {
+			return AddCheckNotValid
+		}
+		return AddCheckOp
+	case parse.AddForeignKey:
+		if c.NotValid {
+			return AddFKNotValid
+		}
+		return AddFK
+	case parse.ValidateConstraint:
+		return ValidateConstraintOp
+	case parse.DropColumn:
+		return DropColumnOp
+	case parse.AlterType:
+		return AlterTypeOp
+	}
+	return Unknown
+}
+
+// Proof converts the statement to the proof contract.
+func (s Statement) Proof() proof.Statement {
+	lock := string(s.Lock)
+	switch {
+	case s.Unknown:
+		lock = "UNKNOWN"
+	case lock == "":
+		lock = "NONE"
+	}
+	op := strings.ReplaceAll(string(s.Operation), "+", "_and_") // schema: ^[a-z][a-z0-9_]*$
+	return proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
+		Subjects: slices.Clone(s.Subjects), Requires: slices.Clone(s.Requires)}
+}

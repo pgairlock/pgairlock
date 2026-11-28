@@ -1,0 +1,1062 @@
+{
+  "started_at": "2026-11-28T07:32:30.627417Z",
+  "server_version": "17.12 (Debian 17.12-1.pgdg13+1)",
+  "template": "pgairlock_golden_5m",
+  "customer_interactions_rows_estimate": 5000588,
+  "probe_interval_ms": 10,
+  "baseline_ms": 500,
+  "tail_ms": 500,
+  "hold_ms": 5000,
+  "runs": [
+    {
+      "scenario": "S1",
+      "run": 1,
+      "clone": "pgairlock_clone_spike_s1_1",
+      "clone_ms": 2859.526,
+      "wall_ms": 7392.029,
+      "steps": [
+        {
+          "sql": "CREATE INDEX ON customer_interactions(kind)",
+          "duration_ms": 3488.174
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 450,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.223,
+          "p95_ms": 1.409,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 3478.215,
+          "p95_ms": 1.565,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 450,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 3.101,
+          "p95_ms": 1.439,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 450,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.499,
+          "p95_ms": 1.453,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S1",
+      "run": 2,
+      "clone": "pgairlock_clone_spike_s1_2",
+      "clone_ms": 643.228,
+      "wall_ms": 4093.101,
+      "steps": [
+        {
+          "sql": "CREATE INDEX ON customer_interactions(kind)",
+          "duration_ms": 2421.445
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 344,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.371,
+          "p95_ms": 0.94,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2420.408,
+          "p95_ms": 1.167,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 344,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.359,
+          "p95_ms": 0.903,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 344,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.915,
+          "p95_ms": 0.944,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S1",
+      "run": 3,
+      "clone": "pgairlock_clone_spike_s1_3",
+      "clone_ms": 603.797,
+      "wall_ms": 3958.916,
+      "steps": [
+        {
+          "sql": "CREATE INDEX ON customer_interactions(kind)",
+          "duration_ms": 2323.567
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 334,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.029,
+          "p95_ms": 1.439,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 102,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2323.416,
+          "p95_ms": 1.69,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 334,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.002,
+          "p95_ms": 1.415,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 334,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.047,
+          "p95_ms": 1.467,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S2",
+      "run": 1,
+      "clone": "pgairlock_clone_spike_s2_1",
+      "clone_ms": 637.595,
+      "wall_ms": 4934.372,
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY ON customer_interactions(kind)",
+          "duration_ms": 3264.457
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 428,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.111,
+          "p95_ms": 1.433,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 428,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.158,
+          "p95_ms": 1.495,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 428,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.134,
+          "p95_ms": 1.451,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 428,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.126,
+          "p95_ms": 1.506,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S2",
+      "run": 2,
+      "clone": "pgairlock_clone_spike_s2_2",
+      "clone_ms": 565.236,
+      "wall_ms": 5258.02,
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY ON customer_interactions(kind)",
+          "duration_ms": 3663.96
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 468,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 3.158,
+          "p95_ms": 1.4,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 468,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 3.57,
+          "p95_ms": 1.438,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 468,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.872,
+          "p95_ms": 1.391,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 468,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.856,
+          "p95_ms": 1.375,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S2",
+      "run": 3,
+      "clone": "pgairlock_clone_spike_s2_3",
+      "clone_ms": 773.591,
+      "wall_ms": 5667.337,
+      "steps": [
+        {
+          "sql": "CREATE INDEX CONCURRENTLY ON customer_interactions(kind)",
+          "duration_ms": 3858.753
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 487,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.772,
+          "p95_ms": 1.306,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 487,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.986,
+          "p95_ms": 1.385,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 487,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.825,
+          "p95_ms": 1.326,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 487,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.944,
+          "p95_ms": 1.361,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S3",
+      "run": 1,
+      "clone": "pgairlock_clone_spike_s3_1",
+      "clone_ms": 577.431,
+      "wall_ms": 6619.713,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD COLUMN note text",
+          "duration_ms": 5002.468
+        }
+      ],
+      "sync": {
+        "lock_wait_observed": true,
+        "lock_wait_observed_after_ms": 3.109,
+        "hold_ms": 5001.063
+      },
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 104,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 4997.922,
+          "p95_ms": 1.46,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 4998.011,
+          "p95_ms": 1.526,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 602,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.823,
+          "p95_ms": 1.48,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 602,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.785,
+          "p95_ms": 1.482,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S3",
+      "run": 2,
+      "clone": "pgairlock_clone_spike_s3_2",
+      "clone_ms": 461.785,
+      "wall_ms": 6500.285,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD COLUMN note text",
+          "duration_ms": 5003.602
+        }
+      ],
+      "sync": {
+        "lock_wait_observed": true,
+        "lock_wait_observed_after_ms": 1.488,
+        "hold_ms": 5001.88
+      },
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 104,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 4999.959,
+          "p95_ms": 1.778,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 104,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 5000.024,
+          "p95_ms": 1.8,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 603,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 3.049,
+          "p95_ms": 1.586,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 603,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 3.018,
+          "p95_ms": 1.594,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S3",
+      "run": 3,
+      "clone": "pgairlock_clone_spike_s3_3",
+      "clone_ms": 478.314,
+      "wall_ms": 6517.044,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD COLUMN note text",
+          "duration_ms": 5003.493
+        }
+      ],
+      "sync": {
+        "lock_wait_observed": true,
+        "lock_wait_observed_after_ms": 1.114,
+        "hold_ms": 5002.22
+      },
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 104,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 5003.235,
+          "p95_ms": 1.326,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 104,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 5003.305,
+          "p95_ms": 1.427,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 603,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.785,
+          "p95_ms": 1.521,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 603,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.848,
+          "p95_ms": 1.54,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S4",
+      "run": 1,
+      "clone": "pgairlock_clone_spike_s4_1",
+      "clone_ms": 491.913,
+      "wall_ms": 6527.588,
+      "steps": [
+        {
+          "sql": "SET lock_timeout = '100ms'",
+          "duration_ms": 0.638
+        },
+        {
+          "sql": "ALTER TABLE customer_interactions ADD COLUMN note text",
+          "duration_ms": 103.166,
+          "sqlstate": "55P03",
+          "error": "ERROR: canceling statement due to lock timeout (SQLSTATE 55P03)"
+        }
+      ],
+      "sync": {
+        "lock_wait_observed": true,
+        "lock_wait_observed_after_ms": 0.881,
+        "hold_ms": 5001.369
+      },
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 593,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 100.572,
+          "p95_ms": 1.669,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 593,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 100.585,
+          "p95_ms": 1.696,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 602,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.238,
+          "p95_ms": 1.652,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 602,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.446,
+          "p95_ms": 1.67,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S4",
+      "run": 2,
+      "clone": "pgairlock_clone_spike_s4_2",
+      "clone_ms": 474.217,
+      "wall_ms": 6502.562,
+      "steps": [
+        {
+          "sql": "SET lock_timeout = '100ms'",
+          "duration_ms": 0.435
+        },
+        {
+          "sql": "ALTER TABLE customer_interactions ADD COLUMN note text",
+          "duration_ms": 100.913,
+          "sqlstate": "55P03",
+          "error": "ERROR: canceling statement due to lock timeout (SQLSTATE 55P03)"
+        }
+      ],
+      "sync": {
+        "lock_wait_observed": true,
+        "lock_wait_observed_after_ms": 0.548,
+        "hold_ms": 5001.025
+      },
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 594,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 90.734,
+          "p95_ms": 1.437,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 594,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 90.699,
+          "p95_ms": 1.42,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 602,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.558,
+          "p95_ms": 1.598,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 602,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.655,
+          "p95_ms": 1.62,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S4",
+      "run": 3,
+      "clone": "pgairlock_clone_spike_s4_3",
+      "clone_ms": 463.535,
+      "wall_ms": 6503.025,
+      "steps": [
+        {
+          "sql": "SET lock_timeout = '100ms'",
+          "duration_ms": 0.502
+        },
+        {
+          "sql": "ALTER TABLE customer_interactions ADD COLUMN note text",
+          "duration_ms": 103.554,
+          "sqlstate": "55P03",
+          "error": "ERROR: canceling statement due to lock timeout (SQLSTATE 55P03)"
+        }
+      ],
+      "sync": {
+        "lock_wait_observed": true,
+        "lock_wait_observed_after_ms": 3.481,
+        "hold_ms": 5001.937
+      },
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 593,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 101.631,
+          "p95_ms": 1.373,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 593,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 101.591,
+          "p95_ms": 1.437,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 603,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.115,
+          "p95_ms": 1.501,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 603,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.058,
+          "p95_ms": 1.555,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S5a",
+      "run": 1,
+      "clone": "pgairlock_clone_spike_s5a_1",
+      "clone_ms": 430.858,
+      "wall_ms": 1882.178,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id)",
+          "duration_ms": 427.054
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 144,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.665,
+          "p95_ms": 1.431,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 102,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 425.736,
+          "p95_ms": 1.587,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 144,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.603,
+          "p95_ms": 1.464,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 102,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 425.698,
+          "p95_ms": 1.564,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S5a",
+      "run": 2,
+      "clone": "pgairlock_clone_spike_s5a_2",
+      "clone_ms": 438.874,
+      "wall_ms": 1901.606,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id)",
+          "duration_ms": 435.709
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 145,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.793,
+          "p95_ms": 1.417,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 435.296,
+          "p95_ms": 1.507,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 145,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.839,
+          "p95_ms": 1.417,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 435.28,
+          "p95_ms": 1.52,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S5a",
+      "run": 3,
+      "clone": "pgairlock_clone_spike_s5a_3",
+      "clone_ms": 451.647,
+      "wall_ms": 1933.115,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id)",
+          "duration_ms": 455.282
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 147,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.849,
+          "p95_ms": 1.475,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 454.334,
+          "p95_ms": 1.57,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 147,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.862,
+          "p95_ms": 1.47,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 103,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 454.328,
+          "p95_ms": 1.565,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S5b",
+      "run": 1,
+      "clone": "pgairlock_clone_spike_s5b_1",
+      "clone_ms": 471.659,
+      "wall_ms": 1974.207,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID",
+          "duration_ms": 3.694
+        },
+        {
+          "sql": "ALTER TABLE customer_interactions VALIDATE CONSTRAINT fk2",
+          "duration_ms": 470.484
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 149,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.742,
+          "p95_ms": 1.582,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 149,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.945,
+          "p95_ms": 1.621,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 149,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.729,
+          "p95_ms": 1.569,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 149,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.924,
+          "p95_ms": 1.573,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S5b",
+      "run": 2,
+      "clone": "pgairlock_clone_spike_s5b_2",
+      "clone_ms": 471.748,
+      "wall_ms": 1968.162,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID",
+          "duration_ms": 3.427
+        },
+        {
+          "sql": "ALTER TABLE customer_interactions VALIDATE CONSTRAINT fk2",
+          "duration_ms": 466.009
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 148,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.885,
+          "p95_ms": 1.632,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 148,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.522,
+          "p95_ms": 1.733,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 148,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 1.902,
+          "p95_ms": 1.667,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 148,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.574,
+          "p95_ms": 1.755,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    },
+    {
+      "scenario": "S5b",
+      "run": 3,
+      "clone": "pgairlock_clone_spike_s5b_3",
+      "clone_ms": 513.58,
+      "wall_ms": 2042.463,
+      "steps": [
+        {
+          "sql": "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID",
+          "duration_ms": 3.51
+        },
+        {
+          "sql": "ALTER TABLE customer_interactions VALIDATE CONSTRAINT fk2",
+          "duration_ms": 499.144
+        }
+      ],
+      "probes": [
+        {
+          "probe": "read:customer_interactions",
+          "samples": 152,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.145,
+          "p95_ms": 1.574,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customer_interactions",
+          "samples": 152,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.381,
+          "p95_ms": 1.659,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "read:customers",
+          "samples": 152,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.119,
+          "p95_ms": 1.577,
+          "gaps": 0,
+          "max_gap_ms": 0
+        },
+        {
+          "probe": "write:customers",
+          "samples": 152,
+          "errors": 0,
+          "lower_bound": false,
+          "max_stall_ms": 2.362,
+          "p95_ms": 1.567,
+          "gaps": 0,
+          "max_gap_ms": 0
+        }
+      ]
+    }
+  ]
+}

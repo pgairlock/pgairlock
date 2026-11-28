@@ -101,3 +101,17 @@ func TestValidateRejectsMalformedJSON(t *testing.T) {
 		t.Fatal("unknown schema accepted")
 	}
 }
+
+// Stall budgets compare only to probe_stall_ms of the matching probe and
+// subject; the public descriptions must say so.
+func TestStallBudgetDescriptions(t *testing.T) {
+	for _, n := range []string{"observation.v1.json", "proof.v1.json"} {
+		b, err := os.ReadFile(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "only to probe_stall_ms of the matching probe and subject") {
+			t.Errorf("%s does not state that stall budgets compare only to probe_stall_ms of the matching probe and subject", n)
+		}
+	}
+}

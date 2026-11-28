@@ -5,6 +5,9 @@ import "strings"
 func f64(v float64) *float64 { return &v }
 func i64(v int64) *int64     { return &v }
 
+// num returns an observation value; NaN and ±Inf give an unusable literal.
+func num(v float64) *Number { n := NumberFromFloat(v); return &n }
+
 func sha(c byte) string { return "sha256:" + strings.Repeat(string(c), 64) }
 
 // greenProof returns a minimal proof that must evaluate to green: the
@@ -20,7 +23,7 @@ func greenProof() Proof {
 			ID:    "CR-1",
 			Files: []ChangeFile{{Name: "V2__idx.sql", Transactional: false, SHA: sha('2')}},
 			Statements: []Statement{{
-				N: 1, SQL: "CREATE INDEX CONCURRENTLY i ON public.t (a)", Lock: "SHARE UPDATE EXCLUSIVE",
+				File: "V2__idx.sql", N: 1, SQL: "CREATE INDEX CONCURRENTLY i ON public.t (a)", Lock: "SHARE UPDATE EXCLUSIVE",
 				Operation: "create_index_concurrently", Subjects: []string{"public.t"},
 				Requires: []string{"write_stall_budget", "ATK-003"},
 			}},
@@ -31,9 +34,9 @@ func greenProof() Proof {
 			ObservationIDs: []string{"O-1", "O-2"},
 		}},
 		Observations: []Observation{
-			{ID: "O-1", Type: "probe_stall_ms", Probe: ProbeWrite, Subject: "public.t", Value: f64(40),
+			{ID: "O-1", Type: "probe_stall_ms", Probe: ProbeWrite, Subject: "public.t", Value: num(40),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00.002Z", SHA: sha('4')},
-			{ID: "O-2", Type: "invalid_indexes_after_repair", Subject: "public.t", Value: f64(0),
+			{ID: "O-2", Type: "invalid_indexes_after_repair", Subject: "public.t", Value: num(0),
 				ScheduledAt: "2026-11-28T10:00:05Z", StartedAt: "2026-11-28T10:00:05Z", SHA: sha('5')},
 		},
 		Invariants: []Invariant{

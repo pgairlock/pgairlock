@@ -11,9 +11,9 @@ type budgetKind struct {
 	probe   Probe
 }
 
-// budgetKinds maps invariant kinds (the part of an invariant id before the
-// first '.') to the observation that measures them. A budget invariant of an
-// unlisted kind accepts any *_ms observation of its subject.
+// budgetKinds maps stall-budget invariant kinds (the part of an invariant id
+// before the first '.') to the observation that measures them. A
+// *_stall_budget kind not listed here cannot be verified (amber).
 var budgetKinds = map[string]budgetKind{
 	"read_stall_budget":  {obsType: "probe_stall_ms", probe: ProbeRead},
 	"write_stall_budget": {obsType: "probe_stall_ms", probe: ProbeWrite},
@@ -94,13 +94,28 @@ func Evaluate(p Proof) (Verdict, []string) {
 		case AttackInconclusive:
 			amber = append(amber, fmt.Sprintf("attack %s is inconclusive", atk.ID))
 		case AttackHeld:
-			amber = append(amber, heldAttackGaps(atk, obs)...)
+			r, a := heldAttackGaps(atk, byID, obs)
+			red = append(red, r...)
+			amber = append(amber, a...)
 		default:
 			amber = append(amber, fmt.Sprintf("attack %s has unknown status %q", atk.ID, atk.Status))
 		}
 	}
 
+	files := map[string]ChangeFile{}
+	for _, f := range p.Change.Files {
+		files[f.Name] = f
+	}
 	for _, st := range p.Change.Statements {
+		f, ok := files[st.File]
+		switch {
+		case st.File == "":
+			amber = append(amber, fmt.Sprintf("statement %d names no file", st.N))
+		case !ok:
+			amber = append(amber, fmt.Sprintf("statement %d names unknown file %s", st.N, st.File))
+		case f.Transactional && st.Operation == "create_index_concurrently":
+			red = append(red, fmt.Sprintf("statement %d: CREATE INDEX CONCURRENTLY cannot run inside transactional file %s", st.N, st.File))
+		}
 		for _, req := range st.Requires {
 			if isAttackID(req) {
 				if !ran[req] {
@@ -146,37 +161,28 @@ func indexObservations(list []Observation) (map[string]Observation, []string) {
 	return obs, dups
 }
 
-func usable(o Observation) bool { return o.Error == "" && o.Value != nil }
-
-// applies reports whether o measures the budget invariant inv.
-func applies(inv Invariant, o Observation) bool {
-	kind, subject := SplitInvariantID(inv.ID)
-	if subject != "" && o.Subject != subject {
-		return false
-	}
-	if k, ok := budgetKinds[kind]; ok {
-		return o.Type == k.obsType && o.Probe == k.probe
-	}
-	return strings.HasSuffix(o.Type, "_ms")
-}
-
-// heldAttackGaps: a held attack must cite at least one observation, and every
-// cited observation must exist, be unique and carry no error.
-func heldAttackGaps(atk Attack, obs map[string]Observation) []string {
+// heldAttackGaps: a held attack must cite evidence, and that evidence must
+// satisfy the invariant the attack names, checked by kind with the declared
+// invariant's budget when it is declared. A contradiction is red, unusable or
+// unrelated evidence is amber. For an invariant declared optional, a
+// contradiction is only amber (optional invariants never make a proof red).
+func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation) (red, amber []string) {
 	if len(atk.Evidence) == 0 {
-		return []string{fmt.Sprintf("attack %s is held but cites no evidence", atk.ID)}
+		return nil, []string{fmt.Sprintf("attack %s is held but cites no evidence", atk.ID)}
 	}
-	var gaps []string
-	for _, id := range atk.Evidence {
-		o, ok := obs[id]
-		switch {
-		case !ok:
-			gaps = append(gaps, fmt.Sprintf("attack %s cites missing or ambiguous observation %s", atk.ID, id))
-		case !usable(o):
-			gaps = append(gaps, fmt.Sprintf("attack %s rests on failed observation %s", atk.ID, id))
-		}
+	label := fmt.Sprintf("attack %s (held, %s)", atk.ID, atk.Invariant)
+	check := Invariant{ID: atk.Invariant, Required: true, Status: StatusHeld, Evidence: atk.Evidence}
+	declared, ok := byID[atk.Invariant]
+	if ok {
+		check.BudgetMS = declared.BudgetMS
 	}
-	return gaps
+	ev, amber := collect(label, atk.Evidence, obs)
+	r, a := verify(label, check, ev)
+	amber = append(amber, a...)
+	if ok && !declared.Required {
+		return nil, append(amber, r...)
+	}
+	return r, amber
 }
 
 // kindCoverageGaps: an invariant kind a statement requires must exist as a

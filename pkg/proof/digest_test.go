@@ -33,16 +33,15 @@ func TestDigestExcludesItsOwnField(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.ProofDigest = d1
-	d2, _ := Digest(p)
-	if d1 != d2 {
+	if d2 := mustDigest(t, p); d1 != d2 {
 		t.Fatalf("digest depends on proof_digest: %s vs %s", d1, d2)
 	}
 }
 
 func TestDigestChangesWithContent(t *testing.T) {
-	base, _ := Digest(greenProof())
+	base := mustDigest(t, greenProof())
 	mutations := map[string]func(p *Proof){
-		"observation value": func(p *Proof) { p.Observations[0].Value = f64(41) },
+		"observation value": func(p *Proof) { p.Observations[0].Value = num(41) },
 		"verdict":           func(p *Proof) { p.Verdict = VerdictAmber },
 		"manifest sha":      func(p *Proof) { p.ManifestSHA = sha('9') },
 		"ai note":           func(p *Proof) { p.AINotes = []AINote{{Text: "x", Cites: []string{"O-1"}}} },
@@ -52,7 +51,7 @@ func TestDigestChangesWithContent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := greenProof()
 			mutate(&p)
-			if d, _ := Digest(p); d == base {
+			if d := mustDigest(t, p); d == base {
 				t.Fatalf("changing %s did not change the digest", name)
 			}
 		})
@@ -73,9 +72,7 @@ func TestDigestNilSlicesEqualEmpty(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	d1, _ := Digest(p)
-	d2, _ := Digest(back)
-	if d1 != d2 {
+	if mustDigest(t, p) != mustDigest(t, back) {
 		t.Fatal("nil vs empty slices change the digest")
 	}
 	var m map[string]any
@@ -84,5 +81,29 @@ func TestDigestNilSlicesEqualEmpty(t *testing.T) {
 		if _, ok := m[k].([]any); !ok {
 			t.Errorf("%s serialized as %v, want []", k, m[k])
 		}
+	}
+}
+
+func mustDigest(t *testing.T, p Proof) string {
+	t.Helper()
+	d, err := Digest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// Files keep execution order: swapping two files changes the digest.
+func TestDigestChangesWithFileOrder(t *testing.T) {
+	two := func(swap bool) Proof {
+		p := greenProof()
+		p.Change.Files = append(p.Change.Files, ChangeFile{Name: "U2__idx.sql", Transactional: true, SHA: sha('6')})
+		if swap {
+			p.Change.Files[0], p.Change.Files[1] = p.Change.Files[1], p.Change.Files[0]
+		}
+		return p
+	}
+	if mustDigest(t, two(false)) == mustDigest(t, two(true)) {
+		t.Fatal("swapping file order did not change the digest")
 	}
 }

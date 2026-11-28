@@ -14,6 +14,7 @@
     ],
     "statements": [
       {
+        "file": "V2__idx.sql",
         "n": 1,
         "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_id_idx ON public.customer_interactions (customer_id)",
         "lock": "SHARE UPDATE EXCLUSIVE",

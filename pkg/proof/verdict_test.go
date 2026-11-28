@@ -19,10 +19,10 @@ func TestComputeVerdict(t *testing.T) {
 			p.Trials[0].MigrationError = "canceling statement due to lock timeout"
 		}, VerdictRed},
 		{"status says held but observation exceeds budget", func(p *Proof) {
-			p.Observations[0].Value = f64(1580)
+			p.Observations[0].Value = num(1580)
 		}, VerdictRed},
 		{"lower bound already over budget counts as observed and broken", func(p *Proof) {
-			p.Observations[0].Value = f64(900)
+			p.Observations[0].Value = num(900)
 			p.Observations[0].LowerBound = true
 		}, VerdictRed},
 		{"attack broke a required invariant", func(p *Proof) {
@@ -39,11 +39,11 @@ func TestComputeVerdict(t *testing.T) {
 
 		// amber
 		{"lower bound under budget is incomplete", func(p *Proof) {
-			p.Observations[0].Value = f64(150)
+			p.Observations[0].Value = num(150)
 			p.Observations[0].LowerBound = true
 		}, VerdictAmber},
 		{"lower bound exactly at budget is incomplete", func(p *Proof) {
-			p.Observations[0].Value = f64(200)
+			p.Observations[0].Value = num(200)
 			p.Observations[0].LowerBound = true
 		}, VerdictAmber},
 		{"required invariant unobserved", func(p *Proof) {
@@ -81,8 +81,8 @@ func TestComputeVerdict(t *testing.T) {
 				BudgetMS: i64(10), Status: StatusBroken, Evidence: []string{"O-1"}})
 		}, VerdictGreen},
 		{"non-duration observation is not compared to budget", func(p *Proof) {
-			p.Invariants[0].Evidence = []string{"O-1", "O-2"}
-			p.Observations[1].Value = f64(100000)
+			p.Observations = append(p.Observations, obsAt("O-3", "blocked_writers", "public.t", 100000))
+			p.Invariants[0].Evidence = []string{"O-1", "O-3"}
 		}, VerdictGreen},
 		{"stored verdict is ignored", func(p *Proof) {
 			p.Verdict = VerdictRed
