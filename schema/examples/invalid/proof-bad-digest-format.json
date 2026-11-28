@@ -18,6 +18,9 @@
         "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_id_idx ON public.customer_interactions (customer_id)",
         "lock": "SHARE UPDATE EXCLUSIVE",
         "operation": "create_index_concurrently",
+        "subjects": [
+          "public.customer_interactions"
+        ],
         "requires": [
           "write_stall_budget",
           "ATK-003"

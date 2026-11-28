@@ -1,6 +1,9 @@
 package proof
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // Schema identifiers and the fixed honesty label (contract §3.1).
 const (
@@ -140,8 +143,21 @@ type Invariant struct {
 }
 
 // AttackParams mirrors schema/attack-params.v1.json: flat snake_case keys,
-// scalar or array-of-scalar values.
+// scalar or array-of-scalar values. Numbers decoded from JSON are kept as
+// json.Number, so integers above 2^53 survive and hash exactly as written.
 type AttackParams map[string]any
+
+// UnmarshalJSON decodes with UseNumber to keep numbers lossless.
+func (a *AttackParams) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return err
+	}
+	*a = m
+	return nil
+}
 
 type Attack struct {
 	ID        string       `json:"id"`
@@ -217,6 +233,7 @@ func (p Proof) MarshalJSON() ([]byte, error) {
 	q.Change.Files = orEmpty(q.Change.Files)
 	q.Change.Statements = cloneMap(q.Change.Statements, func(s Statement) Statement {
 		s.Requires = orEmpty(s.Requires)
+		s.Subjects = orEmpty(s.Subjects)
 		return s
 	})
 	q.Trials = cloneMap(q.Trials, func(t Trial) Trial { t.ObservationIDs = orEmpty(t.ObservationIDs); return t })

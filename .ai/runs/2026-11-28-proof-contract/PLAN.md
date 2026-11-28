@@ -34,7 +34,8 @@ Issue: none (track B, foundation F1/F2)   Spec: technical contract §3.1, §3.2,
 - GREEN: `pkg/proof` + `schema` package, example digests filled from code — 55efde9
 - GREEN: `internal/envelope` — 194c59b
 - deliberate break: disabling the lower-bound-within-budget rule fails 2 verdict cases; reverted
-- docs: `schema/README.md`
+- docs: `schema/README.md` — daa09c0
+- review of PR #41 (5 findings accepted): RED regression tests `review_test.go` (16 failing cases) — 0ed7ec4; fix + `statement.subjects` in schema/examples — see PR
 
 ## Decisions / open questions
 Points the contract did not settle; flagged in the PR for maintainer review.
@@ -46,6 +47,8 @@ Points the contract did not settle; flagged in the PR for maintainer review.
 6. Error codes: `proof_red` (1) and `proof_amber` (3) instead of the contract example's `proof_not_green`, so the exit code follows from the code; unmapped codes → 5.
 7. Schemas are strict (`additionalProperties: false`); adding an optional field later means producers and schema update together.
 8. Adversary attack ids are `ADV-<n>`; catalog ids `ATK-<nnn>[a-z]`.
+9. (review) Statements carry required `subjects`; each required invariant kind must exist as a required `<kind>.<subject>` per subject. Known budget kinds map to `probe_stall_ms` + read/write probe; budget evidence must match type, probe and subject, other evidence is supplementary.
+10. (review) Duplicate observation ids are dropped as ambiguous (order-independent amber); held attacks need existing, error-free evidence; attack params decode with `UseNumber`.
 
 ## Friction log
 - Worktree isolation rejects compound shell commands that mention git (`go get`, `git checkout && …`); used `go mod tidy` and single commands.
