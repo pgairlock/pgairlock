@@ -14,6 +14,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/api"
 	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/internal/webdist"
 )
 
 // EnvSecretKey holds the base64 32-byte key that seals connection DSNs.
@@ -52,6 +53,8 @@ func serveCommand(d *Deps) *cobra.Command {
 			opts := api.Options{InsecureCookies: insecureCookies}
 			if webDir != "" {
 				opts.Web = os.DirFS(webDir)
+			} else if embedded := webdist.FS(); embedded != nil {
+				opts.Web = embedded // release builds (-tags webdist)
 			}
 			// The engine adapter comes from the engine track; until then rehearsals answer 503.
 			srv := &http.Server{Handler: api.New(app.New(st, app.UnavailableEngine{}), opts).Handler(),
