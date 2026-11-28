@@ -120,19 +120,33 @@ func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	}
 }
 
-// R-AC7: CONCURRENTLY in a no-transaction file holds the write budget. The
-// proof is amber, not green: ATK-003 is required for CIC and not shipped yet
-// (spec: its absence makes a CIC change amber, never green).
-func TestRehearse_ConcurrentIndexNotRed(t *testing.T) {
+// R-AC7 + ATK-003: CONCURRENTLY in a no-transaction file holds the write
+// budget, and ATK-003 interrupts the build, finds the invalid index and
+// recovers (DROP INDEX CONCURRENTLY + retry): the proof is green.
+func TestRehearse_ConcurrentIndexIsGreenWhenItRecovers(t *testing.T) {
 	p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
-	if p.Verdict != proof.VerdictAmber {
-		t.Fatalf("verdict %s, want amber:\n%s", p.Verdict, reasonsOf(p))
+	if p.Verdict != proof.VerdictGreen {
+		t.Fatalf("verdict %s, want green:\n%s", p.Verdict, reasonsOf(p))
 	}
-	if r := reasonsOf(p); !strings.Contains(r, "requires attack ATK-003, which was not run") {
-		t.Fatalf("amber must come from the missing ATK-003, got:\n%s", r)
+	if attackStatus(p, "ATK-003") != proof.AttackHeld {
+		t.Fatalf("ATK-003 = %s, want held", attackStatus(p, "ATK-003"))
+	}
+	if inv := invariant(p, "no_invalid_index.public.customer_interactions"); inv.Status != proof.StatusHeld || len(inv.Evidence) < 2 {
+		t.Fatalf("no_invalid_index %+v, want held with cancel and repair evidence", inv)
 	}
 	if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
 		t.Fatalf("write budget %+v, want held", inv)
+	}
+}
+
+// ATK-003 bad fixture: a unique index over duplicates cannot be recovered by a retry.
+func TestRehearse_ConcurrentUniqueIndexOnDuplicatesIsRed(t *testing.T) {
+	p := rehearseFile(t, golden.TestOptions, "V2__uniq.sql", "-- pgairlock:no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
+	if p.Verdict != proof.VerdictRed {
+		t.Fatalf("verdict %s, want red", p.Verdict)
+	}
+	if s := attackStatus(p, "ATK-003"); s == proof.AttackHeld {
+		t.Fatal("ATK-003 must not hold for an index that cannot be rebuilt")
 	}
 }
 
