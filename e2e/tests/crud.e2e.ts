@@ -38,7 +38,7 @@ test('a developer cannot add connections or set budgets and sees why', { session
   await expect(screen.getByText('postgres://app:***@staging.invalid/orders')).toBeVisible();
   await expect(screen.getByText('not-a-real-password', { exact: false })).toHaveCount(0);
   await expect(screen.getByRole('button', 'Add connection')).toHaveAttribute('aria-disabled', 'true');
-  await expect(screen.getByText('Only a DBA of this team can add or change connections.')).toBeVisible();
+  await expect(screen.getByText('Only a DBA of this team can add or change connections.').first()).toBeVisible();
   await expect(screen.getByRole('button', 'Set budget')).toHaveAttribute('aria-disabled', 'true');
   await expect(screen.getByText('Only a DBA of this team can set lock budgets.')).toBeVisible();
 });
@@ -60,4 +60,52 @@ test('a DBA changes a lock budget and the existing proof becomes stale', { sessi
   await expect(screen.getByRole('note')).toContainText('This proof is stale');
   await expect(screen.getByRole('button', 'Approve')).toHaveAttribute('aria-disabled', 'true');
   await expect(screen.getByRole('button', 'Lint')).toHaveAttribute('aria-disabled', 'false');
+});
+
+test('the author deletes a draft after confirming and it leaves the queue', { session: 'developer' }, async ({ app, screen }) => {
+  const title = `Throwaway draft ${unique()}`;
+  await app.open(`/console/projects/${s.projects.a}/changes/new`);
+  await screen.getByLabel('Title').fill(title);
+  await screen.getByLabel('Intent (optional)').fill('Only here to be deleted.');
+  await screen.getByLabel('Forward migration (SQL)').fill('SELECT 1;');
+  await screen.getByRole('button', 'Create and lint').tap();
+  await expect(screen.getByText('No lint findings.')).toBeVisible();
+
+  await app.open(`/console/projects/${s.projects.a}`);
+  const row = screen.getByRole('row', { name: new RegExp(title) });
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: /^Delete CR-\d+$/ }).tap();
+  await expect(screen.getByRole('dialog', { name: /^Delete CR-\d+\?$/ })).toBeVisible();
+  await screen.getByRole('button', 'Delete draft').tap();
+  await expect(screen.getByRole('row', { name: new RegExp(title) })).toHaveCount(0);
+
+  await app.open('/console/changes');
+  await expect(screen.getByRole('heading', { name: 'Change queue' })).toBeVisible();
+  await expect(screen.getByText(title, { exact: false })).toHaveCount(0);
+});
+
+test('a DBA deletes a connection after confirming', { session: 'dba' }, async ({ app, screen }) => {
+  const env = `scratch-${unique()}`;
+  await app.open(`/console/projects/${s.projects.a2}`);
+  await screen.getByLabel('Environment name').fill(env);
+  await screen.getByLabel('Kind').selectOption({ label: 'Other' });
+  await screen.getByLabel('DSN').fill('postgres://app:throwaway-secret@scratch.invalid/app');
+  await screen.getByRole('button', 'Add connection').tap();
+  await expect(screen.getByText('postgres://app:***@scratch.invalid/app')).toBeVisible();
+  await expect(screen.getByText('throwaway-secret', { exact: false })).toHaveCount(0);
+
+  await screen.getByRole('button', `Delete connection ${env}`).tap();
+  await expect(screen.getByRole('dialog', { name: `Delete connection ${env}?` })).toBeVisible();
+  await screen.getByRole('button', 'Delete connection').tap();
+  await expect(screen.getByRole('cell', { name: env })).toHaveCount(0);
+});
+
+test('a developer cannot edit or delete a connection and sees why', { session: 'developer' }, async ({ app, screen }) => {
+  await app.open(`/console/projects/${s.projects.a}`);
+  for (const name of ['Edit connection staging', 'Delete connection staging']) {
+    await expect(screen.getByRole('button', name)).toHaveAttribute('aria-disabled', 'true');
+  }
+  await expect(screen.getByText('Only a DBA of this team can add or change connections.').first()).toBeVisible();
+  await expect(screen.getByRole('dialog')).toHaveCount(0);
+  await expect(screen.getByRole('cell', { name: 'staging' })).toBeVisible();
 });
