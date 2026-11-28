@@ -1,1 +1,74 @@
 # JSON Schemas (v1)
+
+These files are pgairlock's public contract (JSON Schema draft 2020-12). Go types in `pkg/proof` and `internal/envelope` mirror them; the `schema` Go package embeds them and validates documents (`schema.Validate("proof.v1.json", b)`).
+
+| Schema | What it describes |
+|---|---|
+| `proof.v1.json` | The **Change Proof**: the change, the trials run on clones, numbered observations, invariants, attacks, the verdict, warnings, what was not checked, AI notes and model runs. Labelled "evidence from this workload on this clone": not a production guarantee. |
+| `observation.v1.json` | One numbered measurement (`O-<n>`): type, probe (`read`/`write`), subject, value (kept as its JSON literal, exact above 2^53), whether the value is only a lower bound, timestamps, the sha of the raw samples, and an `error` when the probe failed. |
+| `manifest.v1.json` | Every input that decides a rehearsal's outcome: migration files (bytes sha, role, transactional flag), golden schema sha, fixture seed, workload sha, QPS, concurrency, rules and attacks used (id + version), attack parameters, budgets, `server_version_num`, engine version. No clone names, no timestamps. |
+| `attack-params.v1.json` | Parameters of one attack: a flat object of snake_case keys with scalar or array-of-scalar values. |
+| `change-request.v1.json` | A proposed migration, its author (user or token) and its lifecycle status (`draft` → `linted` → `rehearsed_*` → `approved` / `approved_with_exception` / `rejected` → `deployed`, or `stale`). |
+| `envelope.v1.json` | The response shape shared by CLI `--json`, REST and MCP: `ok`, `data`, `error{code,message}`, `next_action`, `recovery[]`, `hints[]`, `diagnostics{request_id,duration_ms}`. |
+
+`examples/` holds valid documents (one red, one amber and one green proof, plus one of each other schema). `examples/invalid/` holds documents that must be rejected, each differing from a valid example in one way. Tests check both directions, and that the stored `verdict` and `proof_digest` of each proof example equal what the code computes.
+
+## Fingerprints
+
+- **Canonical JSON**: object keys sorted, no insignificant whitespace, no HTML escaping, numbers as encoded by Go's `encoding/json`. Lists are always `[]`, never `null`. Attack parameter numbers, observation values, `offered_qps`, `completed_qps` and `cost_usd` keep their JSON literal (integers above 2^53 are not rounded); observation values are compared exactly.
+- **`manifest_sha`** = `sha256:` + hex sha256 of the canonical manifest. Rules and attacks are sorted by id, then version, before hashing; files keep execution order. Any edit to a migration file changes it, which makes an earlier proof `stale`.
+- **`proof_digest`** = `sha256:` + hex sha256 of the canonical proof with the `proof_digest` field removed. An approval binds to this value.
+
+## Versioning
+
+Within v1, changes are **additive only**: new optional fields. A new enum value (verdict, status, origin, lock, role) is not additive, because consumers branch on these values. Never remove or rename a field, never make an optional field required, never change a field's meaning or type, and never change how a fingerprint is computed. Anything else is a new major version (`*.v2.json`, `pgairlock.proof/v2`) living next to v1. Changing these files needs a maintainer's agreement first (see `AGENTS.md`).
+
+## Verdict rules
+
+The verdict is computed by code (`proof.ComputeVerdict`) from the observations. A model never decides it, and the stored `verdict` field is re-checked, not trusted.
+
+**Red** when any of these holds:
+- the migration did not complete in some trial (`migration_completed: false`);
+- a required invariant is `broken`;
+- an *applicable* observation exceeds a required invariant's `budget_ms`, whatever the stated status says and **whether or not the invariant cites it**: every usable `probe_stall_ms` of the matching probe and subject in the proof counts (also one listed in no trial, and every copy of a duplicated id), so leaving an unfavourable measurement out of the evidence cannot make a budget hold. A lower-bound value counts here only if it already exceeds the budget. Stall budgets compare only to `probe_stall_ms` of the matching probe and subject: `read_stall_budget.<subject>` to the `read` probe, `write_stall_budget.<subject>` to the `write` probe. Other evidence is supplementary: allowed, never compared to the budget. Invariants are dispatched by kind only: `budget_ms` is allowed only on `*_stall_budget` kinds (the schema rejects it elsewhere, and code ignores it there);
+- a supported non-budget invariant fails its predicate over observations of its subject, whatever the stated status says, and **whether or not the invariant cites them**: every usable observation of the predicate's types for the subject counts, as for stall budgets (also one listed in no trial, and every copy of a duplicated id). Uncited observations can only add a contradiction or a lower bound; they never replace evidence the invariant failed to cite (that stays amber). The predicates: `no_invalid_index` needs `invalid_indexes_after_repair` = 0, `old_app_queries_ok` needs `old_app_query_errors` = 0, `rows_preserved` needs `row_count_before` = `row_count_after`. A lower-bound count `v` means "at least `v`": `rows_preserved` is red as soon as the counts cannot be equal (before ≥ 1000, after 999), amber while they could be;
+- an attack `broke` a required invariant, an invariant the proof does not declare, or any invariant when a statement `requires` the attack (a required attack that broke is a failed requirement, whatever the invariant's `required` flag). A self-reported break stays red even if its evidence is missing (fail closed); the evidence gaps and the result of the invariant's check on that evidence are reported too (`Evaluate` returns a red proof's red reasons followed by its amber gaps);
+- a `held` attack's evidence, or any applicable observation it does not cite, fails the predicate (or the declared budget) of the invariant the attack names, when that invariant is required or not declared;
+- a trial reports `migration_completed: true` together with a `migration_error` (contradictory; the schema also rejects it);
+- a `*_concurrently` statement that PostgreSQL refuses inside a transaction block (`create_index_concurrently`, `drop_index_concurrently`, `reindex_concurrently`, `detach_partition_concurrently`, and any unknown `*_concurrently` form, fail closed) runs in a `transactional` file (`statements[].file`), or names a repeated file name of which any copy is `transactional`. `refresh_materialized_view_concurrently` is allowed in a transaction block. JSON Schema cannot cross-reference files, so only code checks this;
+- a known concurrent statement declares a lock other than the strongest one it takes: `EXCLUSIVE` for `refresh_materialized_view_concurrently`, `ACCESS EXCLUSIVE` for `detach_partition_concurrently` (on the partition; the parent gets `SHARE UPDATE EXCLUSIVE`), `SHARE UPDATE EXCLUSIVE` for the others.
+
+**Amber** when the proof is not red and any of these holds:
+- a required invariant is `unobserved`, has no evidence, cites an observation that does not exist, or cites no usable applicable measurement (wrong type, probe or subject). An invariant without evidence is still checked against the applicable measurements in the proof: a contradicting one makes it red, and both reasons are reported;
+- cited evidence has a value that is negative or not a JSON number (e.g. NaN): counts and durations are never negative, so such a value is unusable, never "zero" or "within budget". Values compare exactly on their decimal literal, whatever the exponent: `1e999999999` ms is over every budget and is a nonzero count (red), `1e-1000` is a nonzero count;
+- a required invariant rests on a lower-bound value that is within budget, cited or not: the real stall could be longer;
+- a stall budget (`*_stall_budget`) has no `budget_ms` (the schema also rejects this), a `*_stall_budget` kind other than `read_stall_budget` / `write_stall_budget` has no probe in code, a supported predicate kind has no matching measurement for its subject, or a non-budget kind has no predicate in code (unverified);
+- a trial's `observation_ids` cites a missing or ambiguous observation;
+- any observation carries an `error`. A failed probe, sampler or connection is never read as a short stall;
+- any observation in the proof, cited or not (for example only listed in a trial's `observation_ids`), has no value, or a value that is negative or not a JSON number;
+- two observations share an id (both are then ignored as ambiguous, whatever their order; `proof.ValidateObservations` names them);
+- two invariants share an id: each copy is still evaluated, but neither is used for lookups (statement coverage, an attack's budget), whatever their order;
+- two files share a name (`change.files[].name` must be unique);
+- a statement `requires` an invariant kind, and for some subject in its `subjects` there is no invariant `<kind>.<subject>`, or that invariant is marked optional, or the statement lists no subjects (the schema also requires at least one);
+- an attack is `inconclusive`, an attack that a statement `requires` was not run, or a `held` attack cites no evidence (it is still checked against the applicable measurements, so a recorded contradiction makes it red), a missing, failed or unusable observation, or evidence that does not measure the invariant it names (unrelated type, wrong subject). A contradiction on an invariant declared optional is amber, not red, unless a statement requires the attack;
+- a `broke` attack on an optional invariant that no statement requires. A broken attack is **never green**: its evidence must be present and usable and is run through the named invariant's check (predicate, or the declared budget). Evidence that confirms the break, contradicts it (the check holds), or does not measure the invariant (wrong type, probe or subject) is reported, and the proof is at least amber. A `broke` attack that cites no evidence, or a missing, failed or unusable observation, is amber for the same reason;
+- a statement names no file, or a file that is not in `change.files`;
+- a `*_concurrently` statement declares lock `UNKNOWN`, or its form is not known to code (its lock is unverified);
+- no trial was run, or no required invariant was checked.
+
+**Green** otherwise.
+
+`not_checked` and `warnings` are informational and **never** change the color. Optional (`required: false`) invariants never change it either.
+
+AI notes must cite at least one existing observation id; `proof.ValidateAINotes` rejects anything else and names the offending note.
+
+## Exit codes (CLI)
+
+| Code | Meaning |
+|---|---|
+| 0 | green / ok |
+| 1 | findings / red |
+| 2 | usage error |
+| 3 | amber |
+| 4 | policy refusal |
+| 5 | environment error (also any unmapped error code) |

@@ -1,0 +1,127 @@
+package envelope
+
+import (
+	"encoding/json"
+
+	"github.com/pgairlock/pgairlock/pkg/proof"
+)
+
+// Envelope mirrors schema/envelope.v1.json. On error, Data is nil and Error is
+// set; on success, Error is nil and Data may be nil for a command with no result.
+type Envelope struct {
+	OK          bool        `json:"ok"`
+	Data        any         `json:"data"`
+	Error       *Error      `json:"error"`
+	NextAction  string      `json:"next_action,omitempty"`
+	Recovery    []string    `json:"recovery"`
+	Hints       []string    `json:"hints"`
+	Diagnostics Diagnostics `json:"diagnostics"`
+}
+
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type Diagnostics struct {
+	RequestID  string `json:"request_id"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// Error codes. Each maps to exactly one CLI exit code (see ExitCodeForError).
+const (
+	CodeLintFindings  = "lint_findings"
+	CodeProofRed      = "proof_red"
+	CodeProofAmber    = "proof_amber"
+	CodeUsage         = "usage"
+	CodeInvalidInput  = "invalid_input"
+	CodeNotFound      = "not_found"
+	CodePolicyRefused = "policy_refused"
+	CodeUnauthorized  = "unauthorized"
+	CodeEnvironment   = "environment"
+)
+
+// CLI exit codes (contract §5).
+const (
+	ExitOK          = 0 // green / ok
+	ExitFindings    = 1 // findings / red
+	ExitUsage       = 2
+	ExitAmber       = 3
+	ExitPolicy      = 4 // policy refusal
+	ExitEnvironment = 5
+)
+
+var exitByCode = map[string]int{
+	CodeLintFindings:  ExitFindings,
+	CodeProofRed:      ExitFindings,
+	CodeProofAmber:    ExitAmber,
+	CodeUsage:         ExitUsage,
+	CodeInvalidInput:  ExitUsage,
+	CodeNotFound:      ExitUsage,
+	CodePolicyRefused: ExitPolicy,
+	CodeUnauthorized:  ExitPolicy,
+	CodeEnvironment:   ExitEnvironment,
+}
+
+// OK wraps a successful payload.
+func OK(data any) Envelope { return Envelope{OK: true, Data: data} }
+
+// Fail builds an error envelope.
+func Fail(code, message string) Envelope {
+	return Envelope{OK: false, Error: &Error{Code: code, Message: message}}
+}
+
+// MarshalJSON writes recovery and hints as [] when empty, and forces
+// data=null on errors and error=null on success.
+func (e Envelope) MarshalJSON() ([]byte, error) {
+	type plain Envelope
+	q := plain(e)
+	if q.Recovery == nil {
+		q.Recovery = []string{}
+	}
+	if q.Hints == nil {
+		q.Hints = []string{}
+	}
+	if q.OK {
+		q.Error = nil
+	} else {
+		q.Data = nil
+	}
+	return json.Marshal(q)
+}
+
+// ExitCodeForVerdict maps a proof color to the CLI exit code. An unknown
+// color is an environment error, never success.
+func ExitCodeForVerdict(v proof.Verdict) int {
+	switch v {
+	case proof.VerdictGreen:
+		return ExitOK
+	case proof.VerdictRed:
+		return ExitFindings
+	case proof.VerdictAmber:
+		return ExitAmber
+	default:
+		return ExitEnvironment
+	}
+}
+
+// ExitCodeForError maps an error code to the CLI exit code. Unmapped codes
+// are environment errors (5).
+func ExitCodeForError(code string) int {
+	if c, ok := exitByCode[code]; ok {
+		return c
+	}
+	return ExitEnvironment
+}
+
+// ExitCode returns the CLI exit code for this envelope. A failed envelope
+// without an error is treated as an environment error.
+func (e Envelope) ExitCode() int {
+	if e.OK {
+		return ExitOK
+	}
+	if e.Error == nil {
+		return ExitEnvironment
+	}
+	return ExitCodeForError(e.Error.Code)
+}

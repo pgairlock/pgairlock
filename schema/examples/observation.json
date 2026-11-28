@@ -1,0 +1,11 @@
+{
+  "id": "O-7",
+  "type": "probe_stall_ms",
+  "probe": "write",
+  "subject": "public.customer_interactions",
+  "value": 1580,
+  "lower_bound": false,
+  "scheduled_at": "2026-11-28T10:00:00Z",
+  "started_at": "2026-11-28T10:00:00.002Z",
+  "sha": "sha256:b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7"
+}
