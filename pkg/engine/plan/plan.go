@@ -75,10 +75,10 @@ var table = map[Operation]rule{
 	AddFK:                     {LockShareRowExclusive, []string{WriteStall}},
 	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall}},
 	ValidateConstraintOp:      {LockShareUpdateExclusive, []string{ReadStall, WriteStall}},
-	RenameOp:                  {LockAccessExclusive, []string{ATK001, ATK004}},
-	DropColumnOp:              {LockAccessExclusive, []string{ATK001, ATK004}},
-	DropTableOp:               {LockAccessExclusive, []string{ATK001, ATK004}},
-	AlterTypeOp:               {LockAccessExclusive, []string{ATK001, ATK004}},
+	RenameOp:                  {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	DropColumnOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	DropTableOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	AlterTypeOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
 }
 
 // Statement is a classified statement.
