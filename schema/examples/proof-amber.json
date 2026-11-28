@@ -1,6 +1,6 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:f11bdb3822a39a725c4b5fa7048a1533bef4dc3d8f372416879282fddf0dad01",
+  "proof_digest": "sha256:11e95035f85a9df2bfae60b86a3bae8362b57b3503b71f1d4aae5f3b51bdc310",
   "manifest_sha": "sha256:2e4f6a8c0b1d3f5e7a9c1b3d5f7e9a0c2b4d6f8e0a1c3e5b7d9f1a3c5e7b9d0f",
   "label": "evidence from this workload on this clone",
   "change": {
@@ -10,6 +10,7 @@
     ],
     "statements": [
       {
+        "file": "V3__add_note.sql",
         "n": 1,
         "sql": "ALTER TABLE public.orders ADD COLUMN note text",
         "lock": "ACCESS EXCLUSIVE",

@@ -98,6 +98,7 @@ type ChangeFile struct {
 }
 
 type Statement struct {
+	File      string   `json:"file"` // names the change file (files[].name) the statement runs in
 	N         int      `json:"n"`
 	SQL       string   `json:"sql"`
 	Lock      string   `json:"lock"`
@@ -122,16 +123,16 @@ type Trial struct {
 // Observation mirrors schema/observation.v1.json. Timestamps are kept as the
 // RFC 3339 strings that were recorded so the digest covers them byte for byte.
 type Observation struct {
-	ID          string   `json:"id"`
-	Type        string   `json:"type"`
-	Probe       Probe    `json:"probe,omitempty"`
-	Subject     string   `json:"subject"`
-	Value       *float64 `json:"value"`
-	LowerBound  bool     `json:"lower_bound"`
-	ScheduledAt string   `json:"scheduled_at"`
-	StartedAt   string   `json:"started_at"`
-	SHA         string   `json:"sha"`
-	Error       string   `json:"error,omitempty"`
+	ID          string  `json:"id"`
+	Type        string  `json:"type"`
+	Probe       Probe   `json:"probe,omitempty"`
+	Subject     string  `json:"subject"`
+	Value       *Number `json:"value"`
+	LowerBound  bool    `json:"lower_bound"`
+	ScheduledAt string  `json:"scheduled_at"`
+	StartedAt   string  `json:"started_at"`
+	SHA         string  `json:"sha"`
+	Error       string  `json:"error,omitempty"`
 }
 
 type Invariant struct {

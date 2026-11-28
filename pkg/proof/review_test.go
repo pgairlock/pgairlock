@@ -32,7 +32,7 @@ func TestVerdictRequiredInvariantKinds(t *testing.T) {
 		{"every subject covered stays green", func(p *Proof) {
 			p.Change.Statements[0].Subjects = []string{"public.t", "public.u"}
 			p.Observations = append(p.Observations, Observation{ID: "O-3", Type: "probe_stall_ms", Probe: ProbeWrite,
-				Subject: "public.u", Value: f64(10), ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('6')})
+				Subject: "public.u", Value: num(10), ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('6')})
 			p.Invariants = append(p.Invariants, Invariant{ID: "write_stall_budget.public.u", Required: true,
 				BudgetMS: i64(200), Status: StatusHeld, Evidence: []string{"O-3"}})
 		}, VerdictGreen},
@@ -56,10 +56,10 @@ func TestVerdictHeldAttackNeedsEvidence(t *testing.T) {
 }
 
 func TestVerdictDuplicateObservationIDs(t *testing.T) {
-	good := Observation{ID: "O-1", Type: "probe_stall_ms", Probe: ProbeWrite, Subject: "public.t", Value: f64(40),
+	good := Observation{ID: "O-1", Type: "probe_stall_ms", Probe: ProbeWrite, Subject: "public.t", Value: num(40),
 		ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('4')}
 	bad := good
-	bad.Value = f64(5000)
+	bad.Value = num(5000)
 	for name, order := range map[string][]Observation{"good first": {good, bad}, "bad first": {bad, good}} {
 		t.Run(name, func(t *testing.T) {
 			p := greenProof()
@@ -92,12 +92,12 @@ func TestVerdictBudgetEvidenceMustApply(t *testing.T) {
 		{"wrong subject", func(p *Proof) { p.Observations[0].Subject = "public.other" }, VerdictAmber},
 		{"inapplicable evidence over budget does not break it", func(p *Proof) {
 			p.Observations = append(p.Observations, Observation{ID: "O-3", Type: "probe_stall_ms", Probe: ProbeRead,
-				Subject: "public.t", Value: f64(9000), ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('7')})
+				Subject: "public.t", Value: num(9000), ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('7')})
 			p.Invariants[0].Evidence = []string{"O-1", "O-3"} // supplementary read-probe evidence
 		}, VerdictGreen},
 		{"applicable evidence over budget still breaks it", func(p *Proof) {
 			p.Invariants[0].Evidence = []string{"O-2", "O-1"}
-			p.Observations[0].Value = f64(201)
+			p.Observations[0].Value = num(201)
 		}, VerdictRed},
 	})
 }

@@ -41,7 +41,7 @@ func TestDigestExcludesItsOwnField(t *testing.T) {
 func TestDigestChangesWithContent(t *testing.T) {
 	base := mustDigest(t, greenProof())
 	mutations := map[string]func(p *Proof){
-		"observation value": func(p *Proof) { p.Observations[0].Value = f64(41) },
+		"observation value": func(p *Proof) { p.Observations[0].Value = num(41) },
 		"verdict":           func(p *Proof) { p.Verdict = VerdictAmber },
 		"manifest sha":      func(p *Proof) { p.ManifestSHA = sha('9') },
 		"ai note":           func(p *Proof) { p.AINotes = []AINote{{Text: "x", Cites: []string{"O-1"}}} },
