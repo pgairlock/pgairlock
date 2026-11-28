@@ -53,7 +53,7 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 
 ### ATK-004 rollback
 - Do: fresh clone; snapshot schema and correctness checksums; apply V; apply U; compare.
-- Schema comparison uses the published list of objects supported by the comparison model (`pg-schema-diff`). Held requires an **empty plan** within that model **and** data equal to the snapshot (row counts and checksums of touched tables).
+- Schema comparison uses the published list of objects supported by the comparison model (`pg-schema-diff`). Held requires an **empty plan** within that model **and** data equal to the snapshot (row counts and checksums of touched tables, using the single checksum definition of the rehearsal spec).
 - A column-order difference only → `held` plus a `warning` citing the observation.
 - A touched object outside the comparison model (comment, domain, composite type, non-table grant) → `inconclusive` → `amber`, and listed in `not_checked`.
 - A comparison feature that returns `ErrNotImplemented` breaks only this attack's schema invariant check (`inconclusive`), not the whole proof run.
@@ -64,7 +64,7 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - Input: schema DDL, migration SQL (sanitized), the template catalog with parameter schemas, and engine-generated metadata (plan operations and locks, previous rounds' attack statuses with observation ids). Never row data, DSNs or secrets (see injection containment spec).
 - Output: **only** `AttackParams` validated against `schema/attack-params.json` with `additionalProperties: false`:
   `{ "round": 1, "runs": [ {"template": "ATK-005a", "params": {"table": "public.users", "hold_ms": 8000}, "cites": ["O-3"]} ], "rejected": [ {"template": "ATK-001", "reason": "no previous-version query touches the plan"} ], "confidence": "low|medium|high|unknown" }`.
-- Validation in code: template must exist in the registry; params must validate against that template's schema (tables from the plan, query ids from the catalog, numeric ranges, typed values from column types). No parameter accepts free SQL. Invalid output is discarded and recorded as an observation; it never executes.
+- Validation in code: every `runs[].cites` entry must reference an existing observation id of this change request, exactly like `ai_notes` (R08); a run with an unknown id is rejected with `attack_params_invalid`. Template must exist in the registry; params must validate against that template's schema (tables from the plan, query ids from the catalog, numeric ranges, typed values from column types). No parameter accepts free SQL. Invalid output is discarded and recorded as an observation; it never executes.
 - `beforeFinish` guard: every required template is either in `runs` or in `rejected` with a reason; otherwise the round is re-requested.
 - Limits: max **3 rounds**; cost budget per change request (placeholder USD 0.10), token and time limits; exceeding a limit stops the adversary and is recorded in `runs`. Required catalog attacks still run.
 - Model family must differ from the change author's family (recorded on the change request). Same family → adversary skipped with warning `adversary_same_family`. Unknown author family → adversary runs, warning recorded.
@@ -93,7 +93,7 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - **A-AC10** (negative) Given V also adds a `COMMENT ON` or a domain, When ATK-004 runs, Then status is `inconclusive`, invariant `amber`, object listed in `not_checked`.
 - **A-AC11** (negative) Given U that leaves the dropped column missing, or no U, When ATK-004 runs, Then status is `broke` respectively `inconclusive` (`no_down_migration`).
 - **A-AC12** (invariant) Given any attack, When it runs, Then it uses a clone created for it alone, and helper sessions connect as `pgairlock_attack`, which cannot `CREATE DATABASE`, read server files, or connect to another database.
-- **A-AC13** (negative) Given adversary output with unknown fields, a template not in the registry, a table outside the plan, or a string containing SQL in any param, When it is validated, Then it is rejected with `attack_params_invalid`, nothing executes, and an observation records the rejection.
+- **A-AC13** (negative) Given adversary output with unknown fields, a template not in the registry, a table outside the plan, a string containing SQL in any param, or a `cites` entry naming a non-existent observation id, When it is validated, Then it is rejected with `attack_params_invalid`, nothing executes, and an observation records the rejection.
 - **A-AC14** (negative) Given an adversary that omits a required template from both `runs` and `rejected`, When the round finishes, Then the round is re-requested; after 3 rounds the required catalog attacks still run with defaults.
 - **A-AC15** (negative) Given the cost budget is exhausted in round 2, When the adversary is called again, Then it is not called, `adversary_budget_exceeded` is recorded, and the proof color is computed from catalog attacks only.
 - **A-AC16** (negative) Given the adversary and the author share a model family, When attacks start, Then the adversary is skipped with warning `adversary_same_family`.
@@ -112,7 +112,7 @@ RED first: each `bad` fixture test must fail against a stub attack that always r
 | A-AC6, A-AC7 | `TestATK001_RenameNamedBreak`, `TestATK001_NotNullInsert` | integration |
 | A-AC8–A-AC11 | `TestATK004_Restores`, `TestATK004_ColumnOrderWarning`, `TestATK004_OutsideModelAmber`, `TestATK004_BrokenOrMissingDown` | integration |
 | A-AC12 | `TestAttackRole_LeastPrivilege` | integration |
-| A-AC13 | `TestAttackParams_Validation` table test | unit |
+| A-AC13 | `TestAttackParams_Validation` table test (includes `TestAttackParams_CitesUnknownObservation`) | unit |
 | A-AC14–A-AC16 | `TestAdversary_BeforeFinishGuard`, `TestAdversary_Budget`, `TestAdversary_SameFamily` (fake LLM provider) | unit |
 | A-AC17 | `TestAttackStatus_IgnoresModelClaims` | unit |
 | registry | `TestRegistry_EveryAttackHasBadAndGood` | unit |
@@ -122,4 +122,5 @@ Attacks show that one known failure mode does or does not occur on this clone wi
 
 ## Changelog
 - 2026-11-28: first draft.
+- 2026-11-28: review round 2: adversary `runs[].cites` validated against existing observation ids.
 - 2026-11-28: review round 1: ATK-005b materialization is an observed build-window overlap with complete write-probe coverage; good fixture semantics defined.
