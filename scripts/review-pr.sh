@@ -48,7 +48,7 @@ The FIRST line of your answer must be exactly 'VERDICT: approve' or 'VERDICT: ch
 Severity definitions: BLOCKER = exploitable security flaw, data loss, or a verdict/gate that can report success (green, approve, pass) when it should not. MAJOR = real defect without those consequences. MINOR = everything else.
 In review rounds 1-3 answer 'VERDICT: approve' only if there are no blocker or major findings. From round 4, answer 'VERDICT: approve' when no BLOCKER remains (majors are then filed by the maintainer as follow-up issues). Otherwise 'VERDICT: changes'. Before calling something a blocker about PostgreSQL behaviour, be certain; the maintainer verifies claims against a real server. Always list all findings."
 case "$who" in
-  codex)  codex exec --sandbox read-only --skip-git-repo-check -C "$root" "$prompt
+  codex)  mkdir -p "$work/empty"; codex exec --sandbox read-only --skip-git-repo-check -C "$work/empty" "$prompt
 
 $(cat "$work/input.md")" < /dev/null ;;
   second) rev="${PGAIRLOCK_SECOND_REVIEWER:?set PGAIRLOCK_SECOND_REVIEWER to an executable that reads the prompt on stdin}"

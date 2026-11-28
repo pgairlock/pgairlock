@@ -7,10 +7,19 @@ root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
 mkdir -p "$HOME/.cache"; tmp="$(mktemp -d "$HOME/.cache/pgairlock-gitleaks.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 git diff --cached --name-only --diff-filter=ACMRT -z > "$tmp.list" || { echo "pre-commit: cannot list staged files" >&2; exit 1; }
 if [[ ! -s "$tmp.list" ]]; then rm -f "$tmp.list"; exit 0; fi   # nothing added or modified
-git checkout-index --stdin -z --ignore-skip-worktree-bits --prefix="$tmp/files/" < "$tmp.list" || { echo "pre-commit: cannot export staged content; refusing to commit unscanned" >&2; rm -f "$tmp.list"; exit 1; }
-want=$(tr -cd '\0' < "$tmp.list" | wc -c | tr -d ' '); rm -f "$tmp.list"
-got=$(find "$tmp/files" \( -type f -o -type l \) | wc -l | tr -d ' ')
-(( got >= want )) || { echo "pre-commit: exported $got of $want staged files; refusing to commit unscanned" >&2; exit 1; }
+# Materialize every staged index blob as a REGULAR file (symlinks included: the link text is what gets committed).
+want=0; mkdir -p "$tmp/files"
+while IFS= read -r -d '' path; do
+  entry="$(git ls-files -s -z -- "$path" | tr -d '\0')" || { echo "pre-commit: cannot read index entry for $path" >&2; exit 1; }
+  [[ -n "$entry" ]] || continue
+  sha="$(awk '{print $2}' <<<"$entry")"
+  mkdir -p "$tmp/files/$(dirname "$path")"
+  git cat-file blob "$sha" > "$tmp/files/$path" || { echo "pre-commit: cannot export staged blob for $path; refusing" >&2; exit 1; }
+  want=$((want + 1))
+done < "$tmp.list"
+rm -f "$tmp.list"
+got=$(find "$tmp/files" -type f | wc -l | tr -d ' ')
+(( got == want )) || { echo "pre-commit: exported $got of $want staged files; refusing to commit unscanned" >&2; exit 1; }
 # Sentinel: prove the scanner sees the exported files (an empty bind mount would scan nothing and pass).
 sentinel="pgairlock-sentinel-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"; printf '%s\n' "$sentinel" > "$tmp/sentinel"
 img="zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
