@@ -688,7 +688,7 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 		}
 	}
 	for _, a := range attacks {
-		if a.ID != "ATK-001" {
+		if a.ID != "ATK-001" && a.ID != "ATK-003" {
 			continue
 		}
 		inv := proof.Invariant{ID: a.Invariant, Required: true, Evidence: slices.Clone(a.Evidence), Status: proof.StatusUnobserved}
