@@ -40,6 +40,8 @@ func (atk) Subjects(p plan.Plan) []string {
 	return nil
 }
 
+func (atk) Params(attack.Env, string) proof.AttackParams { return proof.AttackParams{} }
+
 // Run is a stub until the pg-schema-diff comparison lands.
 func (atk) Run(_ context.Context, env attack.Env, _ string) proof.Attack {
 	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: proof.AttackParams{}, Invariant: Invariant}

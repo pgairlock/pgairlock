@@ -31,11 +31,17 @@ func main() {
 	budget := flag.Int64("budget-ms", rehearse.DefaultBudgetMS, "read and write stall budget per table")
 	hold := flag.Int("hold-ms", 0, "ATK-005a reader hold (default: catalog default)")
 	seed := flag.Int64("seed", 42, "seed the template was generated with (recorded in the manifest)")
+	labConfig := flag.String("lab-config", golden.DefaultLabConfigPath(), "lab config with the least-privilege role passwords (labgen -roles writes it)")
 	flag.Parse()
-	os.Exit(run(*dsn, *labPort, *template, *file, *undo, *cr, *queries, *budget, *hold, *seed))
+	os.Exit(run(*dsn, *labPort, *template, *file, *undo, *cr, *queries, *budget, *hold, *seed, *labConfig))
 }
 
-func run(dsn string, labPort int, template, file, undo, cr, queries string, budget int64, hold int, seed int64) int {
+func run(dsn string, labPort int, template, file, undo, cr, queries string, budget int64, hold int, seed int64, labConfig string) int {
+	lc, err := golden.LoadLabConfig(labConfig)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "rehearse:", err)
+		return 5
+	}
 	if file == "" {
 		fmt.Fprintln(os.Stderr, "rehearse: -file is required")
 		return 2
@@ -45,7 +51,7 @@ func run(dsn string, labPort int, template, file, undo, cr, queries string, budg
 		fmt.Fprintln(os.Stderr, "rehearse:", err)
 		return 2
 	}
-	o := rehearse.Options{Template: template, ChangeID: cr, Forward: fwd, BudgetMS: budget, HoldMS: hold, FixtureSeed: seed}
+	o := rehearse.Options{Roles: &rehearse.Roles{Rehearse: rehearse.Credential(lc.Rehearse), Probe: rehearse.Credential(lc.Probe)}, Template: template, ChangeID: cr, Forward: fwd, BudgetMS: budget, HoldMS: hold, FixtureSeed: seed}
 	if undo != "" {
 		u, err := readFile(undo)
 		if err != nil {

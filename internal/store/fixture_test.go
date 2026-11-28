@@ -135,6 +135,7 @@ func baseManifest() proof.Manifest {
 func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proof.Proof {
 	t.Helper()
 	f64 := func(x float64) *float64 { return &x }
+	num := func(x float64) *proof.Number { n := proof.NumberFromFloat(x); return &n }
 	budget := m.Budgets[budgetKey]
 	stall := 40.0
 	invStatus := proof.StatusHeld
@@ -158,9 +159,9 @@ func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proo
 		Trials: []proof.Trial{{Kind: proof.TrialPerformance, Clone: "pgairlock_clone_x", MigrationCompleted: true,
 			WorkloadSHA: m.WorkloadSHA, OfferedQPS: f64(200), CompletedQPS: f64(199), ObservationIDs: []string{"O-1", "O-2"}}},
 		Observations: []proof.Observation{
-			{ID: "O-1", Type: "probe_stall_ms", Probe: proof.ProbeWrite, Subject: "public.t", Value: f64(stall),
+			{ID: "O-1", Type: "probe_stall_ms", Probe: proof.ProbeWrite, Subject: "public.t", Value: num(stall),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: shaOf('4')},
-			{ID: "O-2", Type: "invalid_indexes_after_repair", Subject: "public.t", Value: f64(0),
+			{ID: "O-2", Type: "invalid_indexes_after_repair", Subject: "public.t", Value: num(0),
 				ScheduledAt: "2026-11-28T10:00:05Z", StartedAt: "2026-11-28T10:00:05Z", SHA: shaOf('5')},
 		},
 		Invariants: []proof.Invariant{{ID: budgetKey, Required: true, BudgetMS: &budget, Status: invStatus, Evidence: []string{"O-1"}}},
