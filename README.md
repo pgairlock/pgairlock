@@ -17,6 +17,17 @@ pgairlock puts every Postgres schema change through an airlock before it reaches
 - REST API (OpenAPI 3.1) and a web console for change requests and approvals
 - GitHub Action with a PR comment and SARIF output
 
+## Install
+- Binaries for Linux, macOS and Windows (amd64, arm64) with `checksums.txt` on the releases page.
+- Container image: `docker run --rm ghcr.io/pgairlock/pgairlock:<version> --help` (distroless, non-root).
+
+## Agent skill
+The `safe-postgres-migrations` skill teaches coding agents the lint → rehearse → fix loop and the MCP tools. In Claude Code:
+
+    /plugin install safe-postgres-migrations --marketplace pgairlock/pgairlock
+
+Other agents: copy `skills/safe-postgres-migrations/SKILL.md` into their skills directory.
+
 ## Development
 See [AGENTS.md](AGENTS.md) for the rules, validation commands and the task router, and [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow.
 

@@ -1,0 +1,27 @@
+{
+  "name": "pgairlock",
+  "owner": {
+    "name": "pgairlock maintainers"
+  },
+  "metadata": {
+    "description": "Agent skill and MCP server for safe Postgres migrations with pgairlock."
+  },
+  "plugins": [
+    {
+      "name": "safe-postgres-migrations",
+      "source": "./",
+      "description": "Lint, rehearse and fix Postgres migrations with pgairlock until the Change Proof is green. Propose-only: never approves or applies.",
+      "version": "0.1.0",
+      "license": "Apache-2.0",
+      "keywords": ["postgres", "migrations", "database", "schema"],
+      "strict": false,
+      "skills": ["./skills/safe-postgres-migrations"],
+      "mcpServers": {
+        "pgairlock": {
+          "command": "pgairlock",
+          "args": ["mcp"]
+        }
+      }
+    }
+  ]
+}
