@@ -32,7 +32,10 @@ func TestManifestSHAIsStableAndFormatted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := baseManifest().ManifestSHA()
+	b, err := baseManifest().ManifestSHA()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if a != b {
 		t.Fatalf("same input, different sha: %s vs %s", a, b)
 	}
@@ -42,8 +45,13 @@ func TestManifestSHAIsStableAndFormatted(t *testing.T) {
 }
 
 func TestManifestSHAChangesWithEveryInput(t *testing.T) {
-	base, _ := baseManifest().ManifestSHA()
+	base, err := baseManifest().ManifestSHA()
+	if err != nil {
+		t.Fatal(err)
+	}
 	mutations := map[string]func(m *Manifest){
+		"file role":          func(m *Manifest) { m.Files[0].Role = RoleUndo },
+		"file order swapped": func(m *Manifest) { m.Files[0], m.Files[1] = m.Files[1], m.Files[0] },
 		"migration bytes":    func(m *Manifest) { m.Files[0].SHA = FileSHA([]byte("CREATE INDEX i ON t (a);")) },
 		"transactional flag": func(m *Manifest) { m.Files[0].Transactional = true },
 		"file name":          func(m *Manifest) { m.Files[0].Name = "V3__idx.sql" },
@@ -78,12 +86,11 @@ func TestManifestSHAChangesWithEveryInput(t *testing.T) {
 }
 
 func TestManifestSHAIgnoresRuleAndAttackOrder(t *testing.T) {
-	base, _ := baseManifest().ManifestSHA()
+	base := mustManifestSHA(t, baseManifest())
 	m := baseManifest()
 	m.Rules[0], m.Rules[1] = m.Rules[1], m.Rules[0]
 	m.Attacks[0], m.Attacks[1] = m.Attacks[1], m.Attacks[0]
-	got, _ := m.ManifestSHA()
-	if got != base {
+	if got := mustManifestSHA(t, m); got != base {
 		t.Fatal("rule/attack order changed the sha; they must be sorted")
 	}
 	// The caller's slices are not reordered as a side effect.
@@ -93,10 +100,10 @@ func TestManifestSHAIgnoresRuleAndAttackOrder(t *testing.T) {
 }
 
 func TestManifestSHAEmptySchemaDefaultsToV1(t *testing.T) {
-	base, _ := baseManifest().ManifestSHA()
+	base := mustManifestSHA(t, baseManifest())
 	m := baseManifest()
 	m.Schema = ""
-	if got, _ := m.ManifestSHA(); got != base {
+	if got := mustManifestSHA(t, m); got != base {
 		t.Fatal("empty schema must hash as pgairlock.manifest/v1")
 	}
 }
@@ -138,4 +145,13 @@ func TestFileSHA(t *testing.T) {
 	if got := FileSHA(nil); got != "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatalf("FileSHA(nil) = %s", got)
 	}
+}
+
+func mustManifestSHA(t *testing.T, m Manifest) string {
+	t.Helper()
+	s, err := m.ManifestSHA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
