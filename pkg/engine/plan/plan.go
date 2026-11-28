@@ -264,6 +264,14 @@ func alterOp(c parse.AlterCmd) Operation {
 
 // Proof converts the statement to the proof contract.
 func (s Statement) Proof() proof.Statement {
-	return proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: string(s.Lock), Operation: string(s.Operation),
+	lock := string(s.Lock)
+	switch {
+	case s.Unknown:
+		lock = "UNKNOWN"
+	case lock == "":
+		lock = "NONE"
+	}
+	op := strings.ReplaceAll(string(s.Operation), "+", "_and_") // schema: ^[a-z][a-z0-9_]*$
+	return proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
 		Subjects: slices.Clone(s.Subjects), Requires: slices.Clone(s.Requires)}
 }

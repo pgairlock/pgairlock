@@ -21,6 +21,25 @@ var predicates = map[string]predicate{
 	"no_invalid_index":   zeroCount("invalid_indexes_after_repair"),
 	"old_app_queries_ok": zeroCount("old_app_query_errors"),
 	"rows_preserved":     rowsPreserved,
+	"data_preserved":     dataPreserved,
+}
+
+// dataPreserved holds when every table_checksum_before has the same sha as
+// every table_checksum_after (the rehearsal spec's single checksum
+// definition over the compared columns). A missing side is amber.
+func dataPreserved(label string, ev []Observation) (red, amber []string) {
+	before, after := ofType(ev, "table_checksum_before"), ofType(ev, "table_checksum_after")
+	if len(before) == 0 || len(after) == 0 {
+		return nil, []string{fmt.Sprintf("%s needs both table_checksum_before and table_checksum_after", label)}
+	}
+	for _, b := range before {
+		for _, a := range after {
+			if b.SHA != a.SHA {
+				red = append(red, fmt.Sprintf("%s broken: %s checksum before differs from %s after", label, b.ID, a.ID))
+			}
+		}
+	}
+	return red, nil
 }
 
 func ofType(ev []Observation, typ string) []Observation {
