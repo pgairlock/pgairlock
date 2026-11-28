@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/adversary-output.v1.json",
+  "title": "pgairlock Adversary output v1",
+  "description": "The only output an adversary model may return: template choices and typed parameters, never SQL and never a status. Compatible with strict structured-output modes (every property required, no free-form objects): parameters are a list of name/value pairs, converted by code to an attack-params.v1.json object and validated against it and against the template's own parameter schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["round", "runs", "rejected", "confidence"],
+  "properties": {
+    "round": { "type": "integer", "minimum": 1, "maximum": 3 },
+    "runs": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["template", "params", "cites"],
+        "properties": {
+          "template": { "type": "string", "pattern": "^ATK-[0-9]{3}[a-z]?$" },
+          "params": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "value"],
+              "properties": {
+                "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                "value": { "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "number" }, { "type": "boolean" }] }
+              }
+            }
+          },
+          "cites": { "type": "array", "maxItems": 20, "items": { "type": "string", "pattern": "^O-[1-9][0-9]*$" } }
+        }
+      }
+    },
+    "rejected": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["template", "reason"],
+        "properties": {
+          "template": { "type": "string", "pattern": "^ATK-[0-9]{3}[a-z]?$" },
+          "reason": { "type": "string", "maxLength": 300 }
+        }
+      }
+    },
+    "confidence": { "enum": ["low", "medium", "high", "unknown"] }
+  }
+}

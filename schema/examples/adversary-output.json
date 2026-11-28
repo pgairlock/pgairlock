@@ -1,0 +1,17 @@
+{
+  "round": 1,
+  "runs": [
+    {
+      "template": "ATK-005a",
+      "params": [
+        { "name": "table", "value": "public.orders" },
+        { "name": "hold_ms", "value": 8000 }
+      ],
+      "cites": ["O-3"]
+    }
+  ],
+  "rejected": [
+    { "template": "ATK-001", "reason": "no previous-version query touches the plan" }
+  ],
+  "confidence": "medium"
+}
