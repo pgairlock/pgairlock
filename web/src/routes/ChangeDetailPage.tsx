@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api/context";
+import { ApiError } from "@/api/http";
+import { basepath } from "@/api/mode";
 import type { ChangeDetail, Viewer } from "@/api/types";
 import type { Proof } from "@/schema";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -175,6 +177,20 @@ export function ChangeDetailPage({ id }: { id: string }) {
   const api = useApi();
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.me() });
   const q = useQuery({ queryKey: ["change", id], queryFn: () => api.getChange(id) });
+  // Missing and another team's change look the same (the server answers 404 for both).
+  if (q.error instanceof ApiError && q.error.code === "not_found") {
+    return (
+      <section aria-labelledby="not-found-title" className="space-y-2">
+        <h1 id="not-found-title" className="text-xl font-semibold">
+          Change request not found
+        </h1>
+        <p className="text-sm">{q.error.message}</p>
+        <a href={`${basepath}/changes`} className="text-sm text-primary underline underline-offset-2">
+          Back to the change queue
+        </a>
+      </section>
+    );
+  }
   if (q.isError) return <ErrorState message={String(q.error)} onRetry={() => void q.refetch()} />;
   if (me.isError) return <ErrorState message={String(me.error)} onRetry={() => void me.refetch()} />;
   if (!q.data || !me.data) return <p className="text-sm text-muted-foreground">Loading…</p>;
