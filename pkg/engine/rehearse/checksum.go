@@ -41,7 +41,7 @@ func intersect(a, b []string) []string {
 
 // checksum implements the rehearsal spec's single checksum definition over
 // the compared columns: columns ordered by name, each value encoded as
-// quote_nullable(col::text) (NULL and ” differ), joined with ',', rows
+// quote_nullable(col::text) (NULL and the empty string differ), joined with a comma, rows
 // ordered by primary key (or by the encoded row when there is none), sha256
 // over the rows each terminated by a newline. Rows are hashed as they stream.
 func checksum(ctx context.Context, c *pgx.Conn, rel string, cols, pk []string) (int64, string, error) {
