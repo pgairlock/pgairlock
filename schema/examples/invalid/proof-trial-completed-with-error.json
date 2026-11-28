@@ -1,0 +1,142 @@
+{
+  "schema": "pgairlock.proof/v1",
+  "proof_digest": "sha256:9f3972d43e832805c88511ae500b2324acef03c99c44f57951f1192f648cb634",
+  "manifest_sha": "sha256:303bed8b0a7f88a6a059a20726e73f5fb9f0ea55744ddfcfcfc0f4e6a63017e0",
+  "label": "evidence from this workload on this clone",
+  "change": {
+    "id": "CR-3",
+    "files": [
+      {
+        "name": "V2__idx.sql",
+        "transactional": false,
+        "sha": "sha256:2c7524a13d35b23e15f9521076319131dc951b4418e0a341ec59e75904825b11"
+      }
+    ],
+    "statements": [
+      {
+        "file": "V2__idx.sql",
+        "n": 1,
+        "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_id_idx ON public.customer_interactions (customer_id)",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "operation": "create_index_concurrently",
+        "subjects": [
+          "public.customer_interactions"
+        ],
+        "requires": [
+          "write_stall_budget",
+          "ATK-003"
+        ]
+      }
+    ]
+  },
+  "trials": [
+    {
+      "kind": "performance",
+      "clone": "pgairlock_clone_cr3_a",
+      "migration_completed": true,
+      "workload_sha": "sha256:1c2b3a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+      "offered_qps": 200,
+      "completed_qps": 198,
+      "observation_ids": [
+        "O-1"
+      ],
+      "migration_error": "canceling statement due to lock timeout"
+    },
+    {
+      "kind": "correctness",
+      "clone": "pgairlock_clone_cr3_b",
+      "migration_completed": true,
+      "fixture_seed": 42,
+      "observation_ids": [
+        "O-2"
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-1",
+      "type": "probe_stall_ms",
+      "probe": "write",
+      "subject": "public.customer_interactions",
+      "value": 18,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T12:00:00Z",
+      "started_at": "2026-11-28T12:00:00.002Z",
+      "sha": "sha256:a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9"
+    },
+    {
+      "id": "O-2",
+      "type": "invalid_indexes_after_repair",
+      "subject": "public.customer_interactions",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T12:01:00Z",
+      "started_at": "2026-11-28T12:01:00Z",
+      "sha": "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "write_stall_budget.public.customer_interactions",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-1"
+      ]
+    },
+    {
+      "id": "no_invalid_index.public.customer_interactions",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-2"
+      ]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "ATK-003",
+      "origin": "catalog",
+      "params": {
+        "cancel_after_ms": 50,
+        "repair": true
+      },
+      "status": "held",
+      "invariant": "no_invalid_index.public.customer_interactions",
+      "evidence": [
+        "O-2"
+      ],
+      "report": "Cancelled the concurrent build after 50 ms, expected the leftover INVALID index to be detected and rebuilt, got zero invalid indexes after repair."
+    }
+  ],
+  "verdict": "green",
+  "warnings": [],
+  "not_checked": [
+    {
+      "what": "comments, domains, composite types, non-table grants",
+      "why": "outside comparison model"
+    },
+    {
+      "what": "masking and subsetting",
+      "why": "not in v0.1"
+    }
+  ],
+  "ai_notes": [
+    {
+      "text": "The concurrent build kept the worst write stall at 18 ms against a 200 ms budget.",
+      "cites": [
+        "O-1"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "kind": "notes",
+      "provider": "anthropic",
+      "model": "claude-sonnet",
+      "config_sha": "sha256:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "cost_usd": 0.01
+    }
+  ]
+}
