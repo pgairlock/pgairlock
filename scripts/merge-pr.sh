@@ -16,7 +16,10 @@ bad="$(jq -r '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c
 [[ ",$labels," == *",ai-review:passed,"* ]] || { echo "refuse: missing ai-review:passed"; exit 1; }
 [[ ",$labels," != *",ai-review:changes,"* ]] || { echo "refuse: ai-review:changes present"; exit 1; }
 if [[ ",$labels," == *",risk:high,"* ]]; then
-  n="$(jq '[.comments[].body | select(test("<!-- ai-review:(codex|second) approve -->"))] | length' <<<"$j")"
-  (( n >= 2 )) || { echo "refuse: risk:high needs two independent approvals (have $n)"; exit 1; }
+  # Only review markers posted by the trusted maintainer identity count, one per distinct reviewer.
+  trusted="${PGAIRLOCK_REVIEW_AUTHOR:-$(gh api user --jq .login)}"
+  n="$(jq --arg who "$trusted" '[.comments[] | select(.author.login == $who) | .body
+        | capture("^<!-- ai-review:(?<r>codex|second) approve -->")? | .r] | unique | length' <<<"$j")"
+  (( n >= 2 )) || { echo "refuse: risk:high needs approvals from two distinct reviewers (have $n)"; exit 1; }
 fi
 gh pr merge "$pr" --squash --delete-branch
