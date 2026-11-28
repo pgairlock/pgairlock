@@ -868,7 +868,7 @@
         ],
         "type": "object"
       },
-      "EnvLoginData·2": {
+      "EnvLoginData": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -966,7 +966,7 @@
         ],
         "type": "object"
       },
-      "EnvMeData·5": {
+      "EnvMeData": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -1158,7 +1158,7 @@
         "additionalProperties": false,
         "type": "object"
       },
-      "EnvTokenData·13": {
+      "EnvTokenData": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -2375,7 +2375,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvMeData·5"
+                  "$ref": "#/components/schemas/EnvMeData"
                 }
               }
             },
@@ -2834,7 +2834,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvTokenData·13"
+                  "$ref": "#/components/schemas/EnvTokenData"
                 }
               }
             },
@@ -2872,7 +2872,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvLoginData·2"
+                  "$ref": "#/components/schemas/EnvLoginData"
                 }
               }
             },
