@@ -4,6 +4,8 @@ package clone_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -15,13 +17,26 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 )
 
-// dropOwn removes a database this test itself names, left over from an earlier
-// killed run (plain DROP by exact name: never forces, never sweeps by prefix).
-func dropOwn(t *testing.T, a *pgx.Conn, name string) {
-	t.Helper()
-	if _, err := a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()); err != nil {
-		t.Fatalf("drop leftover %s: %v", name, err)
+// runID makes every database name of this test run unique, so tests never
+// touch a database another run (or anyone else) created.
+var runID = func() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
 	}
+	return hex.EncodeToString(b)
+}()
+
+// uniq returns a clone name unique to this run and fails if it already exists
+// (a collision is never resolved by dropping someone else's database). Each test
+// cleans up only the databases it created under these names.
+func uniq(t *testing.T, a *pgx.Conn, base string) string {
+	t.Helper()
+	n := clone.Prefix + "it_" + runID + "_" + base
+	if exists(t, a, n) {
+		t.Fatalf("name collision: %s already exists", n)
+	}
+	return n
 }
 
 func admin(t *testing.T) *pgx.Conn {
@@ -46,8 +61,7 @@ func admin(t *testing.T) *pgx.Conn {
 func TestCreateFromTemplateAndDrop(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	name := clone.Prefix + "it_create"
-	dropOwn(t, a, name)
+	name := uniq(t, a, "create")
 
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
@@ -92,11 +106,11 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 
 func TestRefusesNonTemplate(t *testing.T) {
 	a := admin(t)
-	_, err := clone.CreateFromTemplate(context.Background(), a, "postgres", clone.Prefix+"it_refuse")
+	_, err := clone.CreateFromTemplate(context.Background(), a, "postgres", uniq(t, a, "refuse"))
 	if !errors.Is(err, clone.ErrNotLabTemplate) {
 		t.Fatalf("err = %v, want source_not_lab_template", err)
 	}
-	_, err = clone.CreateFromTemplate(context.Background(), a, "does_not_exist", clone.Prefix+"it_refuse")
+	_, err = clone.CreateFromTemplate(context.Background(), a, "does_not_exist", uniq(t, a, "refuse"))
 	if !errors.Is(err, clone.ErrNotLabTemplate) {
 		t.Fatalf("err = %v, want source_not_lab_template", err)
 	}
@@ -115,7 +129,7 @@ func TestRefusesNameWithoutPrefix(t *testing.T) {
 func TestOneCloneAtATime(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	n1, n2 := clone.Prefix+"it_lease1", clone.Prefix+"it_lease2"
+	n1, n2 := uniq(t, a, "lease1"), uniq(t, a, "lease2")
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, n1); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +173,8 @@ func exists(t *testing.T, a *pgx.Conn, name string) bool {
 func TestLeftoversBusyWhileCloneActive(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	active := clone.Prefix + "it_active_a"
+	activePrefix := uniq(t, a, "active_")
+	active := activePrefix + "a"
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, active); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +185,7 @@ func TestLeftoversBusyWhileCloneActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close(ctx)
-	left, err := clone.Leftovers(ctx, b, clone.Prefix+"it_active_")
+	left, err := clone.Leftovers(ctx, b, activePrefix)
 	if !errors.Is(err, clone.ErrLeaseBusy) {
 		t.Fatalf("leftovers from a second session while the lease is held: err = %v, want clone_lease_busy", err)
 	}
@@ -178,7 +193,7 @@ func TestLeftoversBusyWhileCloneActive(t *testing.T) {
 		t.Fatalf("active clone reported or dropped (left=%v)", left)
 	}
 	// The holder itself does not see its own active clone as a leftover either.
-	if _, err := clone.Leftovers(ctx, a, clone.Prefix+"it_active_"); !errors.Is(err, clone.ErrLeaseBusy) {
+	if _, err := clone.Leftovers(ctx, a, activePrefix); !errors.Is(err, clone.ErrLeaseBusy) {
 		t.Fatalf("leftovers by the lease holder: err = %v, want clone_lease_busy", err)
 	}
 	if !exists(t, a, active) {
@@ -190,7 +205,7 @@ func TestLeftoversBusyWhileCloneActive(t *testing.T) {
 func TestDropOfOtherNameCannotReleaseLease(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	nameA, nameB := clone.Prefix+"it_bound_a", clone.Prefix+"it_bound_b"
+	nameA, nameB := uniq(t, a, "bound_a"), uniq(t, a, "bound_b")
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, nameA); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +251,8 @@ func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
 	var n1, n2 string
 	// Birthday search for a hashtext collision among valid clone names.
 	err := a.QueryRow(ctx, `WITH c AS (
-		SELECT 'pgairlock_clone_it_h' || i AS n, hashtext('pgairlock_clone_it_h' || i) AS h FROM generate_series(1, 400000) i)
-		SELECT min(n), max(n) FROM c GROUP BY h HAVING count(*) > 1 LIMIT 1`).Scan(&n1, &n2)
+		SELECT $1 || i AS n, hashtext($1 || i) AS h FROM generate_series(1, 400000) i)
+		SELECT min(n), max(n) FROM c GROUP BY h HAVING count(*) > 1 LIMIT 1`, uniq(t, a, "h")).Scan(&n1, &n2)
 	if err != nil {
 		t.Fatalf("no hashtext collision found: %v", err)
 	}
@@ -245,6 +260,9 @@ func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
 	_ = a.QueryRow(ctx, `SELECT hashtext($1), hashtext($2)`, n1, n2).Scan(&h1, &h2)
 	if n1 == n2 || h1 != h2 {
 		t.Fatalf("not a collision: %s %s", n1, n2)
+	}
+	if exists(t, a, n1) || exists(t, a, n2) {
+		t.Fatalf("name collision: %s or %s already exists", n1, n2)
 	}
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, n1); err != nil {
 		t.Fatal(err)
@@ -270,8 +288,7 @@ func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
 func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	name := clone.Prefix + "it_oid"
-	dropOwn(t, a, name)
+	name := uniq(t, a, "oid")
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
 		t.Fatal(err)
@@ -307,14 +324,17 @@ func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
 func TestLeftoversReportsAndDropsNothing(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	prefix := clone.Prefix + "it_left_"
+	prefix := uniq(t, a, "left_")
 	populated, inuse, abandoned := prefix+"a_populated", prefix+"b_inuse", prefix+"c_abandoned"
 	all := []string{populated, inuse, abandoned}
 	for _, n := range all {
-		dropOwn(t, a, n)
+		if exists(t, a, n) {
+			t.Fatalf("name collision: %s already exists", n)
+		}
 	}
+	var created []string
 	t.Cleanup(func() {
-		for _, n := range all {
+		for _, n := range created { // only what this run created
 			_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()+" WITH (FORCE)")
 		}
 	})
@@ -323,10 +343,12 @@ func TestLeftoversReportsAndDropsNothing(t *testing.T) {
 	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{populated}.Sanitize()+" TEMPLATE "+golden.TestTemplate); err != nil {
 		t.Fatal(err)
 	}
+	created = append(created, populated)
 	// Unrecorded, with an open session.
 	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{inuse}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
+	created = append(created, inuse)
 	cfg := a.Config().Copy()
 	cfg.Database = inuse
 	user, err := pgx.ConnectConfig(ctx, cfg)
@@ -342,6 +364,7 @@ func TestLeftoversReportsAndDropsNothing(t *testing.T) {
 	if _, err := clone.CreateFromTemplate(ctx, creator, golden.TestTemplate, abandoned); err != nil {
 		t.Fatal(err)
 	}
+	created = append(created, abandoned)
 	_ = creator.Close(ctx)
 
 	left, err := clone.Leftovers(ctx, a, prefix)

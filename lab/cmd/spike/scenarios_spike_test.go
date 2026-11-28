@@ -24,9 +24,8 @@ func runScenario(t *testing.T, a *pgx.Conn, id string, hold time.Duration) RunRe
 
 func runScenarioOn(t *testing.T, a *pgx.Conn, template, id string, hold time.Duration) RunResult {
 	t.Helper()
-	dropOwn(t, a, clone.Prefix+"it_spike_"+strings.ToLower(id)+"_1")
 	rep := Report{}
-	rr, _ := runOne(context.Background(), a, template, clone.Prefix+"it_spike_", scenarioByID(t, id), 1, env{hold: hold}, itBaseline, itTail, &rep)
+	rr, _ := runOne(context.Background(), a, template, clone.Prefix+uniqPrefix(t, a, strings.ToLower(id)), scenarioByID(t, id), 1, env{hold: hold}, itBaseline, itTail, &rep)
 	t.Logf("%s: %s", id, oneLine(rr))
 	if !rr.Complete {
 		t.Fatalf("%s: incomplete run: %v", id, rr.Issues)

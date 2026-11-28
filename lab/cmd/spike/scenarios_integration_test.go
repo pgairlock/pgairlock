@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"strings"
@@ -49,13 +51,30 @@ func adminConn(t *testing.T) *pgx.Conn {
 	return a
 }
 
-// dropOwn removes a clone this test itself names, left over from an earlier
-// killed run (plain DROP: never forces, never sweeps by prefix).
-func dropOwn(t *testing.T, a *pgx.Conn, name string) {
-	t.Helper()
-	if _, err := a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()); err != nil {
-		t.Fatalf("drop leftover %s: %v", name, err)
+// runID makes every clone name of this test run unique, so tests never touch
+// a database another run (or anyone else) created.
+var runID = func() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
 	}
+	return hex.EncodeToString(b)
+}()
+
+// uniqPrefix returns a clone name prefix (after clone.Prefix) unique to this
+// run and fails if any database already uses it. Runs under it drop only the
+// clones they created.
+func uniqPrefix(t *testing.T, a *pgx.Conn, base string) string {
+	t.Helper()
+	p := "it_" + runID + "_" + base + "_"
+	left, err := clone.Leftovers(context.Background(), a, clone.Prefix+p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) > 0 {
+		t.Fatalf("name collision: %v already exist", left)
+	}
+	return p
 }
 
 // runSteps surfaces a failing statement as an error (and stops), and the run is incomplete.
@@ -65,9 +84,8 @@ func TestRunStepsSurfacesSQLError(t *testing.T) {
 		Run: func(ctx context.Context, e env) ([]Step, *Sync, error) {
 			return runSteps(ctx, e, "ALTER TABLE customers ADD COLUMN name text", "SELECT 1")
 		}}
-	dropOwn(t, a, clone.Prefix+"it_spike_tbad_1")
 	rep := Report{}
-	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+"it_spike_", bad, 1, env{}, itBaseline, itTail, &rep)
+	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+uniqPrefix(t, a, "tbad"), bad, 1, env{}, itBaseline, itTail, &rep)
 	if !strings.Contains(rr.Error, "42701") {
 		t.Fatalf("run error %q, want the SQL error (42701 duplicate_column) surfaced", rr.Error)
 	}
@@ -101,7 +119,7 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 			_, err = c.Exec(ctx, "CREATE DATABASE "+ident)
 			return nil, nil, err
 		}}
-	dropOwn(t, a, clone.Prefix+"spike_tblock_1")
+	prefix := uniqPrefix(t, a, "tblock")
 	scenarios = append(scenarios, replacing)
 	t.Cleanup(func() {
 		scenarios = scenarios[:len(scenarios)-1]
@@ -114,7 +132,7 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 	})
 
 	out := t.TempDir() + "/r.json"
-	err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TBLOCK"}, baseline: itBaseline, tail: itTail, out: out})
+	err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TBLOCK"}, baseline: itBaseline, tail: itTail, out: out, prefix: prefix})
 	if err == nil || !strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("run() = %v, want an error so the command exits non-zero", err)
 	}
@@ -143,7 +161,7 @@ func TestOpenConnectionDoesNotBlockDrop(t *testing.T) {
 			blocker = c
 			return nil, nil, err
 		}}
-	dropOwn(t, a, clone.Prefix+"spike_topen_1")
+	prefix := uniqPrefix(t, a, "topen")
 	scenarios = append(scenarios, blocking)
 	t.Cleanup(func() {
 		scenarios = scenarios[:len(scenarios)-1]
@@ -152,7 +170,7 @@ func TestOpenConnectionDoesNotBlockDrop(t *testing.T) {
 		}
 	})
 	out := t.TempDir() + "/r.json"
-	if err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TOPEN"}, baseline: itBaseline, tail: itTail, out: out}); err != nil {
+	if err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TOPEN"}, baseline: itBaseline, tail: itTail, out: out, prefix: prefix}); err != nil {
 		t.Fatalf("run() with an open connection to the clone: %v", err)
 	}
 }
@@ -164,8 +182,7 @@ func TestOpenConnectionDoesNotBlockDrop(t *testing.T) {
 func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
 	a := adminConn(t)
 	ctx := context.Background()
-	name := clone.Prefix + "it_spike_convoy_early"
-	dropOwn(t, a, name)
+	name := clone.Prefix + uniqPrefix(t, a, "convoy") + "early"
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name); err != nil {
 		t.Fatal(err)
 	}
