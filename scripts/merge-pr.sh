@@ -54,7 +54,7 @@ ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$
 # (and a closed PR whose head was later force-pushed cannot be reopened).
 head_ref="$(jq -r '.headRefName // empty' <<<"$j")"; base_ref="$(jq -r '.baseRefName // empty' <<<"$j")"
 if [[ -n "$head_ref" && -n "$base_ref" ]]; then
-  children="$(gh pr list --base "$head_ref" --state open --json number --jq '.[].number')" || { echo "refuse: cannot list stacked PRs on $head_ref"; exit 1; }
+  children="$(gh pr list --base "$head_ref" --state open --limit 1000 --json number --jq '.[].number')" || { echo "refuse: cannot list stacked PRs on $head_ref"; exit 1; }
   for c in $children; do gh pr edit "$c" --base "$base_ref" >/dev/null || { echo "refuse: cannot retarget #$c to $base_ref"; exit 1; }; echo "retargeted #$c -> $base_ref"; done
 fi
 gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"

@@ -10,9 +10,9 @@ case "$1 $2" in
     if [[ -n "${FAKE_PR_SEQ:-}" ]]; then n=$(( $(cat "$FAKE_PR_SEQ/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_PR_SEQ/count"
       f="$FAKE_PR_SEQ/$n.json"; [[ -f "$f" ]] || f="$(ls "$FAKE_PR_SEQ"/*.json | sort -V | tail -1)"; cat "$f"
     else cat "$FAKE_PR_JSON"; fi ;;
-  "pr merge") echo "$*" >> "$FAKE_MERGE_LOG" ;;
-  "pr list") printf '%s\n' ${FAKE_CHILDREN:-} ;;
-  "pr edit") echo "$*" >> "$FAKE_MERGE_LOG.edits"; [[ -z "${FAKE_EDIT_FAIL:-}" ]] ;;
+  "pr merge") echo "$*" >> "$FAKE_MERGE_LOG"; echo "merge" >> "$FAKE_MERGE_LOG.order" ;;
+  "pr list") [[ " $* " == *" --limit 1000 "* ]] || { echo "pr list without --limit 1000" >&2; exit 9; }; printf '%s\n' ${FAKE_CHILDREN:-} ;;
+  "pr edit") echo "$*" >> "$FAKE_MERGE_LOG.edits"; echo "edit $3" >> "$FAKE_MERGE_LOG.order"; [[ -z "${FAKE_EDIT_FAIL:-}" ]] ;;
   "api user") echo "maintainer" ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
@@ -83,8 +83,9 @@ rm -rf "$seq"; mkdir -p "$seq"
 pr '[]' "$checks_ok" "$one"; jq '.mergeable="UNKNOWN"' "$FAKE_PR_JSON" > "$seq/1.json"
 jq '.mergeable="CONFLICTING"' "$FAKE_PR_JSON" > "$seq/2.json"
 FAKE_PR_SEQ="$seq" PGAIRLOCK_MERGEABLE_POLLS=3 PGAIRLOCK_MERGEABLE_WAIT=0 expect refuse "UNKNOWN then CONFLICTING refuses"
-rm -f "$FAKE_MERGE_LOG.edits"; pr '[]' "$checks_ok" "$one"
+rm -f "$FAKE_MERGE_LOG.edits" "$FAKE_MERGE_LOG.order"; pr '[]' "$checks_ok" "$one"
 FAKE_CHILDREN="11 12" expect merge "stacked children are retargeted before merge"
 grep -q -- 'pr edit 11 --base main' "$FAKE_MERGE_LOG.edits" && grep -q -- 'pr edit 12 --base main' "$FAKE_MERGE_LOG.edits" && echo "ok   both children retargeted to main" || { echo "FAIL children not retargeted"; fail=1; }
+[[ "$(tr '\n' ' ' < "$FAKE_MERGE_LOG.order")" == "edit 11 edit 12 merge " ]] && echo "ok   retargets happen before the merge" || { echo "FAIL order: $(tr '\n' ' ' < "$FAKE_MERGE_LOG.order")"; fail=1; }
 FAKE_CHILDREN="11" FAKE_EDIT_FAIL=1 expect refuse "failed retarget refuses the merge"
 exit $fail
