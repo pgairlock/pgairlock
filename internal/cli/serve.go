@@ -25,14 +25,33 @@ const EnvSecretKey = "PGAIRLOCK_SECRET_KEY"
 // engine that refuses every rehearsal, so the console never shows an unmeasured proof.
 func serveEngine(getenv func(string) string) (app.Engine, error) {
 	e, err := engineadapter.FromEnv(getenv)
-	if err != nil || e == nil {
+	if err != nil {
 		return app.UnavailableEngine{}, err
+	}
+	if e == nil {
+		if getenv(engineadapter.EnvAdversary) != "" {
+			return app.UnavailableEngine{}, usagef("--adversary / %s needs a lab (%s)", engineadapter.EnvAdversary, engineadapter.EnvLabDSN)
+		}
+		return app.UnavailableEngine{}, nil
 	}
 	return e, nil
 }
 
+// withAdversaryFlag lets serve --adversary override PGAIRLOCK_ADVERSARY.
+func withAdversaryFlag(getenv func(string) string, flag string) func(string) string {
+	if flag == "" {
+		return getenv
+	}
+	return func(k string) string {
+		if k == engineadapter.EnvAdversary {
+			return flag
+		}
+		return getenv(k)
+	}
+}
+
 func serveCommand(d *Deps) *cobra.Command {
-	var addr, dsn, webDir string
+	var addr, dsn, webDir, adversarySpec string
 	var migrate, insecureCookies bool
 	cmd := &cobra.Command{Use: "serve", Short: "Run the REST API and console", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -65,7 +84,7 @@ func serveCommand(d *Deps) *cobra.Command {
 			if webDir != "" {
 				opts.Web = os.DirFS(webDir)
 			}
-			eng, err := serveEngine(d.Getenv)
+			eng, err := serveEngine(withAdversaryFlag(d.Getenv, adversarySpec))
 			if err != nil {
 				return err
 			}
@@ -100,5 +119,6 @@ func serveCommand(d *Deps) *cobra.Command {
 	cmd.Flags().StringVar(&webDir, "web-dir", "", "serve the console's static files (web/dist) from this directory")
 	cmd.Flags().BoolVar(&migrate, "migrate", true, "apply state migrations on start")
 	cmd.Flags().BoolVar(&insecureCookies, "insecure-cookies", false, "drop the Secure cookie flag (plain-HTTP local development only)")
+	cmd.Flags().StringVar(&adversarySpec, "adversary", "", "let a model add attack runs, e.g. openrouter:openai/gpt-4.1-nano (default $PGAIRLOCK_ADVERSARY; off when empty)")
 	return cmd
 }

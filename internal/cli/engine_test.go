@@ -40,3 +40,27 @@ func TestServeEngineFromEnv(t *testing.T) {
 		t.Fatalf("with a lab DSN serve must use the real engine, got %T", real)
 	}
 }
+
+// --adversary overrides PGAIRLOCK_ADVERSARY and needs a lab; it is off by default.
+func TestServeEngine_AdversaryFlag(t *testing.T) {
+	get := withAdversaryFlag(func(k string) string {
+		if k == engineadapter.EnvAdversary {
+			return "openrouter:openai/from-env"
+		}
+		return ""
+	}, "openrouter:openai/from-flag")
+	if got := get(engineadapter.EnvAdversary); got != "openrouter:openai/from-flag" {
+		t.Fatalf("flag did not override the environment: %q", got)
+	}
+	if got := withAdversaryFlag(func(string) string { return "x" }, "")(engineadapter.EnvAdversary); got != "x" {
+		t.Fatalf("an empty flag must keep the environment: %q", got)
+	}
+	if _, err := serveEngine(func(k string) string {
+		if k == engineadapter.EnvAdversary {
+			return "openrouter:openai/x"
+		}
+		return ""
+	}); err == nil {
+		t.Fatal("an adversary without a lab was accepted")
+	}
+}

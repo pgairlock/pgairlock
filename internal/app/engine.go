@@ -17,6 +17,9 @@ import (
 type Change struct {
 	store.Change
 	Files []store.File
+	// AuthorFamily is the model family of the agent that authored the change,
+	// as declared by the caller ("" = unknown); the adversary must differ from it.
+	AuthorFamily string
 }
 
 // Finding is one lint result.
@@ -58,8 +61,16 @@ func (UnavailableEngine) Rehearse(context.Context, Change, proof.Manifest) (proo
 // FakeEngine returns the schema example proofs (schema/examples/proof-<verdict>.json),
 // bound to the change and manifest, for tests. Verdicts are queued.
 type FakeEngine struct {
-	mu    sync.Mutex
-	queue []proof.Verdict
+	mu     sync.Mutex
+	queue  []proof.Verdict
+	family string
+}
+
+// LastAuthorFamily is the author family of the last rehearsed change (tests).
+func (f *FakeEngine) LastAuthorFamily() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.family
 }
 
 // Queue appends verdicts for the next rehearsals.
@@ -97,6 +108,7 @@ func (f *FakeEngine) Manifest(context.Context, Change) (proof.Manifest, error) {
 
 func (f *FakeEngine) Rehearse(_ context.Context, c Change, m proof.Manifest) (proof.Proof, error) {
 	f.mu.Lock()
+	f.family = c.AuthorFamily
 	if len(f.queue) == 0 {
 		f.mu.Unlock()
 		return proof.Proof{}, errors.New("fake engine: no verdict queued")

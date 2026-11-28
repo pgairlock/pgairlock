@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/pkg/llm"
 )
 
@@ -52,6 +53,36 @@ func TestAdversaryFromSpec(t *testing.T) {
 		} else if strings.Contains(err.Error(), "sk-or") || strings.Contains(err.Error(), "=k") {
 			t.Errorf("%s: error leaks the key: %v", name, err)
 		}
+	}
+}
+
+func TestEngine_AdversaryPerChange(t *testing.T) {
+	off := New(Config{})
+	if off.adversaryFor(app.Change{AuthorFamily: "openai"}) != nil {
+		t.Fatal("adversary on without configuration")
+	}
+	o, _ := AdversaryFromSpec("openrouter:openai/gpt-4.1-nano", env(map[string]string{"OPENROUTER_API_KEY": "k"}))
+	e := New(Config{Adversary: o})
+	a := e.adversaryFor(app.Change{AuthorFamily: "anthropic"})
+	b := e.adversaryFor(app.Change{})
+	if a == nil || a.AuthorFamily != "anthropic" || a.Label != o.Label || a.Model != o.Model || b.AuthorFamily != "" {
+		t.Fatalf("per-change options %+v %+v", a, b)
+	}
+	if o.AuthorFamily != "" {
+		t.Fatal("the shared configuration was mutated")
+	}
+}
+
+func TestFromEnv_AdversaryRequiresValidSpec(t *testing.T) {
+	if _, err := adversaryFromEnv(env(map[string]string{EnvAdversary: "openrouter:openai/x"})); err == nil {
+		t.Fatal("missing key accepted")
+	}
+	o, err := adversaryFromEnv(env(map[string]string{EnvAdversary: "openrouter:openai/x", "OPENROUTER_API_KEY": "k"}))
+	if err != nil || o == nil {
+		t.Fatalf("%v", err)
+	}
+	if o, err := adversaryFromEnv(env(nil)); o != nil || err != nil {
+		t.Fatal("default must be off")
 	}
 }
 

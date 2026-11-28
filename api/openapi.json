@@ -1147,7 +1147,7 @@
         "additionalProperties": false,
         "type": "object"
       },
-      "EnvTokenData·13": {
+      "EnvTokenData·14": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -2223,6 +2223,15 @@
               "format": "int64",
               "type": "integer"
             }
+          },
+          {
+            "description": "model family of the agent that authored the change (e.g. anthropic); the adversary model must differ",
+            "in": "header",
+            "name": "X-Pgairlock-Author-Family",
+            "schema": {
+              "description": "model family of the agent that authored the change (e.g. anthropic); the adversary model must differ",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -2784,7 +2793,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvTokenData·13"
+                  "$ref": "#/components/schemas/EnvTokenData·14"
                 }
               }
             },

@@ -134,7 +134,6 @@ func baseManifest() proof.Manifest {
 // makeProof builds a proof with the requested verdict for manifest m.
 func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proof.Proof {
 	t.Helper()
-	f64 := func(x float64) *float64 { return &x }
 	num := func(x float64) *proof.Number { n := proof.NumberFromFloat(x); return &n }
 	budget := m.Budgets[budgetKey]
 	stall := 40.0
@@ -157,7 +156,7 @@ func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proo
 				Operation: "create_index_concurrently", Subjects: []string{"public.t"},
 				Requires: []string{"write_stall_budget", "ATK-003"}}}},
 		Trials: []proof.Trial{{Kind: proof.TrialPerformance, Clone: "pgairlock_clone_x", MigrationCompleted: true,
-			WorkloadSHA: m.WorkloadSHA, OfferedQPS: f64(200), CompletedQPS: f64(199), ObservationIDs: []string{"O-1", "O-2"}}},
+			WorkloadSHA: m.WorkloadSHA, OfferedQPS: num(200), CompletedQPS: num(199), ObservationIDs: []string{"O-1", "O-2"}}},
 		Observations: []proof.Observation{
 			{ID: "O-1", Type: "probe_stall_ms", Probe: proof.ProbeWrite, Subject: "public.t", Value: num(stall),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: shaOf('4')},
