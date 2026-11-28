@@ -82,7 +82,7 @@ func Run(ctx context.Context, args []string, d Deps) int {
 			_, err := fmt.Fprintln(c.OutOrStdout(), "pgairlock", d.Version)
 			return err
 		}})
-	root.AddCommand(adminCommand(&d), serveCommand(&d))
+	root.AddCommand(adminCommand(&d), serveCommand(&d), labCommand(&d))
 
 	err := root.ExecuteContext(ctx)
 	if err == nil {
