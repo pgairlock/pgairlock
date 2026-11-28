@@ -1,0 +1,49 @@
+# AGENTS.md
+
+pgairlock: a Go tool that rehearses every Postgres migration on a clone, attacks it with a catalog of failure scenarios, and produces a **Change Proof**. A DBA approves on that evidence. Agents may propose migrations. Only proof ships.
+
+## Always
+- Read the spec in `.ai/specs/` for your task before writing code. Agree on scope, out-of-scope, success criteria and proof (fill the template `.ai/runs/_template/PLAN.md`) first.
+- Write the failing test first (RED), then make it pass (GREEN). For a bug fix, the new test must fail on the old code.
+- Keep `pkg/` free of HTTP, CLI and LLM SDK imports. Adapters live in `internal/`. Parser and LLM SDKs are imported only inside their adapter packages.
+- Every rule and attack is a registry package with a `bad` and a `good` fixture. A rule or attack without both fixtures fails CI.
+- Verdicts are computed by code from numbered observations. LLM output may only cite observation IDs. It never decides a verdict.
+- Use the shared response envelope (`internal/envelope`) for CLI `--json`, REST and MCP.
+- Conventional Commits. One task per branch, one PR, preferably ≤ 400 changed lines.
+- Fill the PR template, including the evidence card and the change type.
+
+## Ask first (open an issue with `needs-human` instead of guessing)
+- Changing a public contract: `schema/*.json`, the REST API, MCP tool names or CLI flags.
+- Adding a dependency that is not in the spec.
+- Changing approval rules, token scopes, or anything in `internal/policy` or `internal/auth`.
+
+## Never
+- Never edit attack invariants or regression fixtures to make a check pass (`pkg/engine/attack/**`, `lab/regression/**`). A hook blocks this.
+- Never add approve or apply capabilities to MCP or to agent tokens.
+- Never connect to a database other than the local lab (`127.0.0.1:55432`) or CI services.
+- Never commit secrets, internal references or anything outside the project's scope. The private-check gate blocks this.
+- Never merge your own PR.
+
+## Validation commands
+```
+go build ./...            # build
+go vet ./...              # vet
+go test ./...             # unit tests (no database)
+PGAIRLOCK_TEST_DSN=postgres://postgres:lab@127.0.0.1:55432/postgres?sslmode=disable go test -tags integration ./...
+scripts/check-private.sh  # private-reference gate
+scripts/test-hooks.sh     # agent hook tests
+scripts/check-agents.sh   # AGENTS.md size and router paths
+```
+
+## Task router
+| Task | Read | Skip |
+|---|---|---|
+| Lint rule | `.ai/specs/*lint*`, `pkg/engine/lint/` | `web/` |
+| Attack scenario | `.ai/specs/*attack*`, `pkg/engine/attack/` | `web/` |
+| Rehearsal / measurement | `.ai/specs/*rehearse*`, `pkg/engine/{clone,probe,rehearse}/` | `web/` |
+| Proof contract | `schema/`, `pkg/proof/` | `web/` |
+| API / auth / policy | `.ai/specs/*approve*`, `.ai/specs/*authz*`, `internal/{api,auth,policy}/` | `pkg/engine/` |
+| Console UI | `docs/design-system.md`, `web/` | `pkg/engine/` |
+| MCP / CLI | `internal/{mcp,cli,envelope}/` | `web/` |
+| CI / release | `.github/`, `scripts/` | — |
+| Security | `security-notes.md`, `.ai/security-checklist.md` | — |

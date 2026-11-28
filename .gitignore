@@ -1,0 +1,12 @@
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+.env
+.env.*
+node_modules/
+web/dist/
+playwright/.auth/
+.DS_Store
+.ai/runs/*/scratch/

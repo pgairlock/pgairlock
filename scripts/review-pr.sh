@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Independent AI review of a PR in a fresh context.
+# The reviewer gets ONLY the diff, the linked spec and the review checklist, never the PR description.
+# Usage: scripts/review-pr.sh <pr-number> [codex|second]
+# Output: Markdown review on stdout; first line is "VERDICT: approve" or "VERDICT: changes".
+set -euo pipefail
+pr="$1"; who="${2:-codex}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+gh pr diff "$pr" > "$work/diff.patch"
+spec="$(gh pr view "$pr" --json body --jq .body | grep -o '\.ai/specs/[A-Za-z0-9._/-]*\.md' | head -1 || true)"
+{ echo "# Review checklist"; cat "$root/.ai/review-checklist.md"; echo;
+  if [[ -n "$spec" && -f "$root/$spec" ]]; then echo "# Spec ($spec)"; cat "$root/$spec"; fi; echo; echo "# Diff"; cat "$work/diff.patch"; } > "$work/input.md"
+prompt="You are an independent code reviewer. You did not write this change and you have no access to the author's reasoning.
+Review ONLY against the spec and the checklist in the attached input. Focus on correctness, security (authz, injection, secrets),
+Postgres locking semantics, tests that prove the acceptance criteria (RED before GREEN), and contract changes.
+Report each finding as: severity (blocker/major/minor), file:line, problem, concrete fix. Do not praise. Do not restate the diff.
+The FIRST line of your answer must be exactly 'VERDICT: approve' (no blocker or major findings) or 'VERDICT: changes'."
+case "$who" in
+  codex)  codex exec --sandbox read-only --skip-git-repo-check -C "$root" "$prompt
+
+$(cat "$work/input.md")" < /dev/null ;;
+  second) "${PGAIRLOCK_SECOND_REVIEWER:?set PGAIRLOCK_SECOND_REVIEWER to a reviewer command that reads the prompt on stdin}" < <(printf '%s\n\n%s\n' "$prompt" "$(cat "$work/input.md")") ;;
+  *) echo "unknown reviewer: $who" >&2; exit 2 ;;
+esac
