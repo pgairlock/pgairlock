@@ -102,4 +102,42 @@ describe("new change request form", () => {
     await user.click(screen.getByRole("button", { name: "Create and lint" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("file name and sql are required");
   });
+
+  it("sends the intent", async () => {
+    const user = userEvent.setup();
+    const base = createFixtureApi("developer");
+    const createChange = vi.fn(base.createChange);
+    renderForm({ ...base, createChange });
+    await user.type(screen.getByLabelText("Title"), "Add note");
+    await user.type(screen.getByLabelText("Intent (optional)"), "Support agents asked for order notes.");
+    await user.type(screen.getByLabelText("Forward migration (SQL)"), "ALTER TABLE orders ADD COLUMN note text;");
+    await user.click(screen.getByRole("button", { name: "Create and lint" }));
+    await waitFor(() => expect(createChange).toHaveBeenCalled());
+    expect(createChange.mock.calls[0]![1]).toMatchObject({ title: "Add note", intent: "Support agents asked for order notes." });
+  });
+});
+
+describe("editing a draft", () => {
+  it("saves a changed title and intent, then the files, then lints", async () => {
+    const user = userEvent.setup();
+    const base = createFixtureApi("developer");
+    const c = await base.createChange("1", { title: "Old", intent: "", files: [{ kind: "V", name: "V9.sql", sql: "SELECT 1;", transactional: true }] });
+    const updateChange = vi.fn(base.updateChange);
+    const editChange = vi.fn(base.editChange);
+    const api: Api = { ...base, updateChange, editChange };
+    render(
+      <ApiProvider api={api}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ChangeForm projectId="1" onRehearsed={vi.fn()} edit={{ id: c.id, version: c.version, title: "Old", intent: "", files: [{ kind: "V", name: "V9.sql", sql: "SELECT 1;", transactional: true }] }} />
+        </QueryClientProvider>
+      </ApiProvider>,
+    );
+    await user.clear(screen.getByLabelText("Title"));
+    await user.type(screen.getByLabelText("Title"), "New");
+    await user.type(screen.getByLabelText("Intent (optional)"), "Because.");
+    await user.click(screen.getByRole("button", { name: "Save and lint" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Lint findings" })).toBeInTheDocument();
+    expect(updateChange).toHaveBeenCalledWith(c.id, c.version, { title: "New", intent: "Because." });
+    expect(editChange.mock.calls[0]![1]).toBe(c.version + 1);
+  });
 });

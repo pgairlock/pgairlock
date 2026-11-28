@@ -229,6 +229,30 @@ describe("http api client: project CRUD", () => {
     expect(s.calls.at(-1)).toMatchObject({ method: "PUT", body: { budget_ms: 500 } });
   });
 
+  it("updates title and intent, deletes a draft, updates and deletes a connection, deletes a budget", async () => {
+    const s = fakeServer({
+      ...me,
+      "PATCH /changes/7": { data: { ...change, status: "draft", version: 2, title: "t2", intent: "why" } },
+      "DELETE /changes/7": { data: {} },
+      "PATCH /connections/5": { data: { id: 5, env: "prod", kind: "other", dsn: "postgres://app:***@db/p" } },
+      "DELETE /connections/5": { data: {} },
+      "DELETE /projects/3/budgets/write_stall_budget.public.b": { data: { "read_stall_budget.public.a": 100 } },
+    });
+    const api = createHttpApi({ fetch: s.fetch });
+    expect(await api.updateChange("CR-7", 1, { title: "t2", intent: "why" })).toMatchObject({ id: "CR-7", version: 2 });
+    expect(s.calls.at(-1)).toMatchObject({ method: "PATCH", body: { expected_version: 1, title: "t2", intent: "why" } });
+    await api.deleteChange("CR-7", 2);
+    const del = s.fetch.mock.calls.at(-1)![0];
+    expect(String(del)).toBe("/changes/7?expected_version=2");
+    expect((await api.updateConnection("5", { env: "prod", dsn: "postgres://app:pw@db/p" })).dsn_masked).toBe("postgres://app:***@db/p");
+    expect(s.calls.at(-1)!.body).toEqual({ env: "prod", dsn: "postgres://app:pw@db/p" });
+    await api.deleteConnection("5");
+    expect(await api.deleteBudget("3", "write_stall_budget.public.b")).toEqual([{ invariant: "read_stall_budget.public.a", budget_ms: 100 }]);
+    expect(s.calls.filter((c) => c.method !== "GET").every((c) => c.headers["x-csrf-token"] === "c")).toBe(true);
+    expect(refusalMessage("author_or_dba_required")).toBe("Only the author or a DBA of this team can do this.");
+    expect(refusalMessage("connection_in_use")).toBe("An approval points at this environment, so it cannot be deleted.");
+  });
+
   it("lists projects and a project's changes", async () => {
     const s = fakeServer({
       ...me,

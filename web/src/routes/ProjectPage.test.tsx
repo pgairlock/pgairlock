@@ -98,3 +98,79 @@ describe("project page: change requests", () => {
     void user;
   });
 });
+
+describe("project page: deletes and edits with confirmation", () => {
+  it("the author deletes a draft after confirming; cancel keeps it", async () => {
+    const user = userEvent.setup();
+    const api = createFixtureApi("developer");
+    const c = await api.createChange("1", { title: "Throwaway", files: [{ kind: "V", name: "V9.sql", sql: "SELECT 1;", transactional: true }] });
+    renderPage("developer", api);
+    const changes = await screen.findByRole("table", { name: "Change requests of this project" });
+    await user.click(within(changes).getByRole("button", { name: `Delete ${c.id}` }));
+    await user.click(within(screen.getByRole("dialog", { name: `Delete ${c.id}?` })).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(changes).getByText("Throwaway", { exact: false })).toBeInTheDocument();
+
+    await user.click(within(changes).getByRole("button", { name: `Delete ${c.id}` }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete draft" }));
+    await waitFor(() => expect(within(changes).queryByText("Throwaway", { exact: false })).not.toBeInTheDocument());
+    expect((await api.listChanges()).some((x) => x.request.id === c.id)).toBe(false);
+  });
+
+  it("a rehearsed change cannot be deleted and says why (negative)", async () => {
+    renderPage("dba");
+    const changes = await screen.findByRole("table", { name: "Change requests of this project" });
+    const row = within(changes).getByRole("row", { name: /concurrently/ });
+    const del = within(row).getByRole("button", { name: "Delete CR-3" });
+    expect(del).toHaveAttribute("aria-disabled", "true");
+    expect(del).toHaveAccessibleDescription("Only draft change requests can be deleted. This one is rehearsed green.");
+  });
+
+  it("a DBA edits a connection; the new secret is never shown", async () => {
+    const user = userEvent.setup();
+    renderPage("dba");
+    const table = await screen.findByRole("table", { name: "Connections (DSN masked)" });
+    await user.click(within(table).getByRole("button", { name: "Edit connection lab target (127.0.0.1:55432)" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit connection lab target (127.0.0.1:55432)" });
+    await user.clear(within(dialog).getByLabelText("Environment name"));
+    await user.type(within(dialog).getByLabelText("Environment name"), "lab");
+    await user.type(within(dialog).getByLabelText("New DSN (leave empty to keep the current one)"), "postgres://lab:n3w@127.0.0.1:55432/lab");
+    await user.click(within(dialog).getByRole("button", { name: "Save connection" }));
+    expect(await within(table).findByText("postgres://lab:***@127.0.0.1:55432/lab")).toBeInTheDocument();
+    expect(within(table).getByRole("cell", { name: "lab" })).toBeInTheDocument();
+    expect(screen.queryByText(/n3w/)).not.toBeInTheDocument();
+  });
+
+  it("a DBA deletes a connection after confirming", async () => {
+    const user = userEvent.setup();
+    renderPage("dba");
+    const table = await screen.findByRole("table", { name: "Connections (DSN masked)" });
+    await user.click(within(table).getByRole("button", { name: "Delete connection lab target (127.0.0.1:55432)" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Delete connection lab target (127.0.0.1:55432)?" })).getByRole("button", { name: "Delete connection" }));
+    await waitFor(() => expect(within(table).queryByText("lab target (127.0.0.1:55432)")).not.toBeInTheDocument());
+  });
+
+  it("a developer cannot edit or delete connections (negative)", async () => {
+    renderPage("developer");
+    const table = await screen.findByRole("table", { name: "Connections (DSN masked)" });
+    for (const name of ["Edit connection lab target (127.0.0.1:55432)", "Delete connection lab target (127.0.0.1:55432)"]) {
+      const b = within(table).getByRole("button", { name });
+      expect(b).toHaveAttribute("aria-disabled", "true");
+      expect(b).toHaveAccessibleDescription("Only a DBA of this team can add or change connections.");
+    }
+  });
+
+  it("a DBA deletes a budget after confirming; proofs become stale", async () => {
+    const user = userEvent.setup();
+    renderPage("dba");
+    const table = await screen.findByRole("table", { name: "Lock budgets" });
+    const inv = "write_stall_budget.public.customer_interactions";
+    await user.click(within(table).getByRole("button", { name: `Delete budget for ${inv}` }));
+    const dialog = screen.getByRole("dialog", { name: `Delete budget ${inv}?` });
+    expect(dialog).toHaveAccessibleDescription("Proofs of this project become stale and must be rehearsed again.");
+    await user.click(within(dialog).getByRole("button", { name: "Delete budget" }));
+    await waitFor(() => expect(within(table).queryByRole("cell", { name: inv })).not.toBeInTheDocument());
+    const changes = screen.getByRole("table", { name: "Change requests of this project" });
+    await waitFor(() => expect(within(changes).getAllByText("Stale").length).toBe(3));
+  });
+});

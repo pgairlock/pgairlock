@@ -1,5 +1,26 @@
 import type { Viewer } from "@/api/types";
-import { budgetWrite, connectionWrite, editChange, lintAction, rehearseAction, roleIn } from "./permissions";
+import { budgetWrite, connectionWrite, deleteChange, editChange, lintAction, rehearseAction, roleIn } from "./permissions";
+
+describe("deleting a draft change request", () => {
+  const dbaV: Viewer = { user_id: "1", name: "dba", role: "dba", kind: "session", roles: { "10": "dba" } };
+  const devV: Viewer = { user_id: "2", name: "dev", role: "developer", kind: "session", roles: { "10": "developer" } };
+  const agentV: Viewer = { user_id: "2", name: "agent", role: "developer", kind: "agent_token" };
+  it("allows the author and a DBA of the team, for draft and linted", () => {
+    expect(deleteChange(devV, "10", { status: "draft", author_owner: "2" })).toEqual({ enabled: true });
+    expect(deleteChange(dbaV, "10", { status: "linted", author_owner: "2" })).toEqual({ enabled: true });
+  });
+  it("refuses another developer, agent tokens and changes with a proof (negative)", () => {
+    expect(deleteChange(devV, "10", { status: "draft", author_owner: "9" })).toEqual({
+      enabled: false,
+      reason: "Only the author or a DBA of this team can delete this change request.",
+    });
+    expect(deleteChange(agentV, "10", { status: "draft", author_owner: "2" })).toEqual({ enabled: false, reason: "Agent tokens cannot delete change requests." });
+    expect(deleteChange(dbaV, "10", { status: "rehearsed_green", author_owner: "2" })).toEqual({
+      enabled: false,
+      reason: "Only draft change requests can be deleted. This one is rehearsed green.",
+    });
+  });
+});
 
 const dba: Viewer = { user_id: "1", name: "dba", role: "dba", kind: "session", roles: { "10": "dba", "20": "developer" } };
 const dev: Viewer = { user_id: "2", name: "dev", role: "developer", kind: "session", roles: { "10": "developer" } };
