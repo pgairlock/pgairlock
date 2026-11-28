@@ -6,7 +6,10 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
-  "pr view") cat "$FAKE_PR_JSON" ;;
+  "pr view") # FAKE_PR_SEQ: optional dir of 1.json, 2.json, ... served in order (last one repeats)
+    if [[ -n "${FAKE_PR_SEQ:-}" ]]; then n=$(( $(cat "$FAKE_PR_SEQ/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_PR_SEQ/count"
+      f="$FAKE_PR_SEQ/$n.json"; [[ -f "$f" ]] || f="$(ls "$FAKE_PR_SEQ"/*.json | sort -V | tail -1)"; cat "$f"
+    else cat "$FAKE_PR_JSON"; fi ;;
   "pr merge") echo "$*" >> "$FAKE_MERGE_LOG" ;;
   "api user") echo "maintainer" ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
@@ -67,4 +70,15 @@ collide="$(jq '. + [{"__typename":"CheckRun","name":"ext/ci","conclusion":"FAILU
 pr '[]' "$collide" "$one";                                                                         expect refuse "check run and status context with the same name never merge identities"
 tied2="$(jq 'map(if .name=="gitleaks" then .startedAt="2026-01-02T00:00:00Z" else . end) | [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-02T00:00:00Z"}] + .' <<<"$checks_ok")"
 pr '[]' "$tied2" "$one";                                                                           expect refuse "tie with the failure listed first still refuses"
+pr '[]' "$checks_ok" "$one"; jq '.mergeable="UNKNOWN"' "$FAKE_PR_JSON" > "$tmp/d.json" && mv "$tmp/d.json" "$FAKE_PR_JSON"
+PGAIRLOCK_MERGEABLE_POLLS=2 PGAIRLOCK_MERGEABLE_WAIT=0 expect refuse "mergeability still unknown after polling refuses"
+seq="$tmp/seq"; mkdir -p "$seq"
+pr '[]' "$checks_ok" "[]"; jq '.mergeable="UNKNOWN"' "$FAKE_PR_JSON" > "$seq/1.json"   # first answer: unknown, and no approvals yet
+pr '[]' "$checks_ok" "$one"; cp "$FAKE_PR_JSON" "$seq/2.json"                          # refreshed answer: mergeable + approved
+FAKE_PR_SEQ="$seq" PGAIRLOCK_MERGEABLE_POLLS=3 PGAIRLOCK_MERGEABLE_WAIT=0 expect merge "polls UNKNOWN then decides on the refreshed answer"
+[[ "$(cat "$seq/count")" -ge 2 ]] && echo "ok   gh pr view was called again after UNKNOWN" || { echo "FAIL no re-poll"; fail=1; }
+rm -rf "$seq"; mkdir -p "$seq"
+pr '[]' "$checks_ok" "$one"; jq '.mergeable="UNKNOWN"' "$FAKE_PR_JSON" > "$seq/1.json"
+jq '.mergeable="CONFLICTING"' "$FAKE_PR_JSON" > "$seq/2.json"
+FAKE_PR_SEQ="$seq" PGAIRLOCK_MERGEABLE_POLLS=3 PGAIRLOCK_MERGEABLE_WAIT=0 expect refuse "UNKNOWN then CONFLICTING refuses"
 exit $fail

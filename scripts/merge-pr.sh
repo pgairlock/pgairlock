@@ -7,7 +7,12 @@
 # Agents never call this script; the deny rule in .claude/settings.json blocks direct `gh pr merge` for them.
 set -euo pipefail
 pr="$1"
-j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
+# GitHub computes mergeability lazily (UNKNOWN right after the base branch moves): poll briefly, never treat UNKNOWN as mergeable.
+for ((attempt = 0; ; attempt++)); do
+  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
+  [[ "$(jq -r .mergeable <<<"$j")" != "UNKNOWN" || attempt -ge ${PGAIRLOCK_MERGEABLE_POLLS:-12} ]] && break
+  sleep "${PGAIRLOCK_MERGEABLE_WAIT:-5}"
+done
 head_sha="$(jq -r .headRefOid <<<"$j")"
 # Keep only the latest run of each check (re-runs and reopened PRs leave older results in the rollup).
 # Identity = workflow + check name (CheckRun) or context (StatusContext). Order = startedAt (CheckRun) / createdAt (StatusContext).
