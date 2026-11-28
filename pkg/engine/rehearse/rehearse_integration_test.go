@@ -5,6 +5,7 @@ package rehearse_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/lab/labtest"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
+	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -494,5 +496,55 @@ func TestEngineSQL_IdentifierInjection(t *testing.T) {
 	}
 	if !sawWeird {
 		t.Fatal("no engine statement referenced the weird table: the test did not exercise quoting")
+	}
+}
+
+// R-AC3g on the rehearse pipeline: a rehearsal step that lasts longer than
+// takeover_wait keeps its lease (it heartbeats every TTL/3), a second worker
+// waits and never takes over, and gets the lease only after the rehearsal
+// released it.
+func TestRehearse_LongStepKeepsItsLease(t *testing.T) {
+	a := admin(t, golden.TestOptions)
+	ctx := context.Background()
+	ac := a.Config()
+	tune := func(c *clone.Config) {
+		c.TTL, c.TakeoverWait = 900*time.Millisecond, 1200*time.Millisecond
+	}
+	migration := "-- pgairlock:no-transaction\n" + lt + "DO $$ BEGIN PERFORM pg_sleep(3); END $$;\nALTER TABLE customers ADD COLUMN segment text;\n"
+
+	started := make(chan struct{})
+	var w2Acquired time.Time
+	var w2Err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-started
+		time.Sleep(700 * time.Millisecond) // the rehearsal holds the lease by now
+		cfg := clone.Config{Server: fmt.Sprintf("%s:%d", ac.Host, ac.Port), Holder: "w2",
+			Connect: func(ctx context.Context) (*pgx.Conn, error) { return pgx.ConnectConfig(ctx, ac.Copy()) },
+			TTL:     900 * time.Millisecond, TakeoverWait: 1200 * time.Millisecond, WaitTimeout: 2 * time.Minute}
+		w2Err = clone.WithLease(ctx, cfg, func(context.Context, *clone.Lease) error {
+			w2Acquired = time.Now()
+			return nil
+		})
+	}()
+	close(started)
+	res, err := rehearse.Run(ctx, rehearse.Options{Admin: a, Roles: roles(t, a), Template: golden.TestTemplate, ChangeID: "CR-1",
+		Forward: rehearse.File{Name: "V30__long.sql", SQL: migration}, HoldMS: 1000, Lease: tune})
+	finished := time.Now()
+	if err != nil {
+		t.Fatalf("rehearsal lost its lease or failed: %v", err)
+	}
+	<-done
+	if w2Err != nil {
+		t.Fatalf("second worker: %v", w2Err)
+	}
+	if w2Acquired.Before(finished.Add(-200 * time.Millisecond)) {
+		t.Fatalf("second worker took the lease at %v, before the rehearsal finished at %v", w2Acquired, finished)
+	}
+	for _, tr := range res.Proof.Trials {
+		if !tr.MigrationCompleted {
+			t.Fatalf("%s trial did not complete: %s", tr.Kind, tr.MigrationError)
+		}
 	}
 }

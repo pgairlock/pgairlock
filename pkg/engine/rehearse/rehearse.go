@@ -65,6 +65,9 @@ type Options struct {
 	OldQueries  []attack.Query
 	// Budgets overrides BudgetMS per invariant id.
 	Budgets map[string]int64
+	// Lease tunes the clone lease (TTL, takeover wait; tests). Server, holder
+	// and connections are set by the engine.
+	Lease func(*clone.Config)
 	// StatementLog, when set, receives the SQL text of every statement the
 	// engine sends to clones through its own connections (tests use it to
 	// assert that no identifier breaks out of its quotes).
@@ -141,14 +144,6 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
 	r := &run{o: o, plan: pl, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
-	// Leftover clones of this change (e.g. from a killed run) are not recorded
-	// as ours, so they are never dropped here: report them and stop. Recorded
-	// cleanup arrives with the clone lease.
-	if left, err := clone.Leftovers(ctx, o.Admin, prefix); err != nil {
-		return Result{}, fmt.Errorf("rehearse: leftovers: %w", err)
-	} else if len(left) > 0 {
-		return Result{}, fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, prefix, left)
-	}
 	r.prefix = prefix
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return Result{}, err
@@ -176,25 +171,40 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		}
 	}
 
-	perf, err := r.performance(ctx)
-	if err != nil {
-		return Result{}, err
-	}
-	corr, err := r.correctness(ctx)
-	if err != nil {
-		return Result{}, err
-	}
-	p.Trials = []proof.Trial{perf, corr}
-
-	if o.Manifest != nil {
-		if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA); err != nil {
-			return Result{}, err
-		}
-	}
 	env := r.env(undo, true)
 	planned := planAttacks(pl, env)
-	for _, pa := range planned.runs {
-		p.Attacks = append(p.Attacks, pa.attack.Run(ctx, env, pa.subject))
+	// Every clone operation, trial and attack runs as a step of one lease:
+	// validated under the fencing token, heartbeating while it runs.
+	err := clone.WithLease(ctx, r.leaseConfig(), func(ctx context.Context, l *clone.Lease) error {
+		r.lease = l
+		if err := r.checkLeftovers(ctx); err != nil {
+			return err
+		}
+		perf, err := r.performance(ctx)
+		if err != nil {
+			return err
+		}
+		corr, err := r.correctness(ctx)
+		if err != nil {
+			return err
+		}
+		p.Trials = []proof.Trial{perf, corr}
+		if o.Manifest != nil {
+			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA); err != nil {
+				return err
+			}
+		}
+		for _, pa := range planned.runs {
+			res, err := r.runAttack(ctx, env, pa)
+			if err != nil {
+				return err
+			}
+			p.Attacks = append(p.Attacks, res)
+		}
+		return nil
+	})
+	if err != nil {
+		return Result{}, err
 	}
 	for _, id := range planned.missing {
 		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: id, Why: "required by the plan but not implemented in this engine version; the proof cannot be green"})
@@ -204,8 +214,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	p.Observations = r.b.obs
 	p.NotChecked = append(p.NotChecked,
 		proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"},
-		proof.NotChecked{What: "least-privilege roles", Why: "the rehearsal and attack sessions used the lab admin role, not pgairlock_rehearse / pgairlock_attack"},
-		proof.NotChecked{What: "renamed and recreated columns", Why: "data comparison covers columns present before and after under the same name"},
+		proof.NotChecked{What: "declared data transformations", Why: "row_count_delta, column_changed and column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
 	p.Warnings, p.AINotes, p.Runs = append([]proof.Warning{}, r.warnings...), []proof.AINote{}, []proof.Run{}
@@ -421,27 +430,29 @@ func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
 		undo = &u
 	}
 	r := &run{o: o, plan: pl, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
-	// Leftover clones are reported, never dropped here (see Run).
-	if left, err := clone.Leftovers(ctx, o.Admin, r.prefix); err != nil {
-		return proof.Manifest{}, fmt.Errorf("rehearse: leftovers: %w", err)
-	} else if len(left) > 0 {
-		return proof.Manifest{}, fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, r.prefix, left)
-	}
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return proof.Manifest{}, err
 	}
-	cfg, drop, _, err := r.newClone(ctx, "manifest")
-	if err != nil {
-		return proof.Manifest{}, fmt.Errorf("rehearse: manifest clone: %w", err)
-	}
-	c, err := pgx.ConnectConfig(ctx, cfg)
-	if err == nil {
-		r.goldenSHA = schemaSHA(ctx, c)
-		_ = c.Close(ctx)
-	}
-	if derr := drop(); err == nil {
-		err = derr
-	}
+	err := clone.WithLease(ctx, r.leaseConfig(), func(ctx context.Context, l *clone.Lease) error {
+		r.lease = l
+		if err := r.checkLeftovers(ctx); err != nil {
+			return err
+		}
+		cfg, drop, _, err := r.newClone(ctx, "manifest")
+		if err != nil {
+			return fmt.Errorf("rehearse: manifest clone: %w", err)
+		}
+		err = r.step(ctx, func(ctx context.Context) error {
+			c, err := pgx.ConnectConfig(ctx, cfg)
+			if err != nil {
+				return err
+			}
+			defer c.Close(ctx)
+			r.goldenSHA = schemaSHA(ctx, c)
+			return nil
+		})
+		return errors.Join(err, drop())
+	})
 	if err != nil {
 		return proof.Manifest{}, err
 	}
@@ -473,6 +484,71 @@ type run struct {
 	countMeasured map[string]bool
 	sumMeasured   map[string]bool
 	sumOK         map[string]bool
+	lease         *clone.Lease
+}
+
+// leaseConfig is the clone lease of this lab server for this run.
+func (r *run) leaseConfig() clone.Config {
+	ac := r.o.Admin.Config()
+	cfg := clone.Config{
+		Server: fmt.Sprintf("%s:%d", ac.Host, ac.Port),
+		Holder: fmt.Sprintf("rehearse-%s-%d", strings.ToLower(r.o.ChangeID), time.Now().UnixNano()),
+		Connect: func(ctx context.Context) (*pgx.Conn, error) {
+			return pgx.ConnectConfig(ctx, r.o.Admin.Config().Copy())
+		},
+	}
+	if r.o.Lease != nil {
+		r.o.Lease(&cfg)
+	}
+	return cfg
+}
+
+// step runs fn as one lease step (validated, heartbeating while it runs).
+func (r *run) step(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.lease.Step(ctx, func(ctx context.Context, _ *pgx.Conn) error { return fn(ctx) })
+}
+
+// runAttack creates the attack's clone(s) under the lease, runs the attack as
+// one lease step (an attack can take longer than the takeover wait; the
+// heartbeat keeps the lease), then drops the clone(s).
+func (r *run) runAttack(ctx context.Context, base attack.Env, pa plannedRun) (proof.Attack, error) {
+	env := base
+	purpose := strings.ToLower(strings.ReplaceAll(pa.attack.ID(), "-", ""))
+	if pa.attack.ID() == "ATK-004" {
+		ref, work, d, err := r.twin(ctx, purpose)
+		if err != nil {
+			return proof.Attack{}, err
+		}
+		drop, used := d, false
+		env.Twin = func(context.Context, string) (*pgx.ConnConfig, *pgx.ConnConfig, func() error, error) {
+			if used {
+				return nil, nil, nil, errors.New("rehearse: an attack gets one pair of clones")
+			}
+			used = true
+			return ref, work, func() error { return nil }, nil
+		}
+		defer func() { _ = drop() }()
+	} else {
+		cfg, d, _, err := r.newClone(ctx, purpose)
+		if err != nil {
+			return proof.Attack{}, err
+		}
+		drop, used := d, false
+		env.NewClone = func(context.Context, string) (*pgx.ConnConfig, func() error, error) {
+			if used {
+				return nil, nil, errors.New("rehearse: an attack gets one clone")
+			}
+			used = true
+			return cfg, func() error { return nil }, nil
+		}
+		defer func() { _ = drop() }()
+	}
+	var res proof.Attack
+	err := r.step(ctx, func(ctx context.Context) error {
+		res = pa.attack.Run(ctx, env, pa.subject)
+		return nil
+	})
+	return res, err
 }
 
 // newClone creates the next clone of the rehearsal, records clone_created_ms,
@@ -482,15 +558,17 @@ type run struct {
 func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, string, error) {
 	r.n++
 	name := fmt.Sprintf("%s%s_%d", r.prefix, purpose, r.n)
-	c, err := clone.CreateFromTemplate(ctx, r.o.Admin, r.o.Template, name)
+	c, err := r.lease.CreateClone(ctx, r.o.Template, name)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	drop := func() error { return clone.Drop(context.Background(), r.o.Admin, name) }
+	drop := func() error { return r.lease.DropClone(context.Background(), name) }
 	now := time.Now()
 	r.b.add(proof.Observation{Type: "clone_created_ms", Subject: name, Value: attack.Num(float64(c.Duration.Microseconds()) / 1000),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{name, c.OID})})
-	if err := prepareClone(ctx, r.o.Admin, name, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog); err != nil {
+	if err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		return prepareClone(ctx, lab, name, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)
+	}); err != nil {
 		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
 	}
 	cfg := r.o.Admin.Config().Copy()
@@ -508,16 +586,22 @@ func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.C
 		return nil, nil, nil, err
 	}
 	workName := name + "_w"
-	if _, err := r.o.Admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
-		pgx.Identifier{workName}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
-		return nil, nil, nil, errors.Join(fmt.Errorf("rehearse: twin %s: %w", workName, err), dropRef())
-	}
 	dropWork := func() error {
-		_, err := r.o.Admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{workName}.Sanitize())
-		return err
+		return r.lease.Step(context.Background(), func(ctx context.Context, lab *pgx.Conn) error {
+			_, err := lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{workName}.Sanitize()+" WITH (FORCE)")
+			return err
+		})
 	}
 	drop := func() error { return errors.Join(dropWork(), dropRef()) }
-	if err := prepareClone(ctx, r.o.Admin, workName, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog); err != nil {
+	// The work copy is made from the reference inside a lease step; the
+	// reference is the clone recorded under the lease.
+	if err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		if _, err := lab.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
+			pgx.Identifier{workName}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
+			return fmt.Errorf("rehearse: twin %s: %w", workName, err)
+		}
+		return prepareClone(ctx, lab, workName, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)
+	}); err != nil {
 		return nil, nil, nil, errors.Join(err, drop())
 	}
 	work := ref.Copy()
@@ -593,6 +677,17 @@ func (r *run) performance(ctx context.Context) (proof.Trial, error) {
 		return proof.Trial{}, fmt.Errorf("rehearse: performance clone: %w", err)
 	}
 	defer func() { _ = drop() }()
+	var t proof.Trial
+	err = r.step(ctx, func(ctx context.Context) error {
+		var e error
+		t, e = r.performanceOn(ctx, cfg, name, start)
+		return e
+	})
+	return t, err
+}
+
+// performanceOn is the performance trial on a prepared clone, inside one lease step.
+func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name string, start int) (proof.Trial, error) {
 	var ws workloadStats // measured from the probe series below
 	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: probesOnlyWorkload, OfferedQPS: ws.offered(), CompletedQPS: ws.completed()}
 
@@ -661,6 +756,17 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 		return proof.Trial{}, fmt.Errorf("rehearse: correctness clone: %w", err)
 	}
 	defer func() { _ = drop() }()
+	var t proof.Trial
+	err = r.step(ctx, func(ctx context.Context) error {
+		var e error
+		t, e = r.correctnessOn(ctx, cfg, name, start)
+		return e
+	})
+	return t, err
+}
+
+// correctnessOn is the correctness trial on a prepared clone, inside one lease step.
+func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name string, start int) (proof.Trial, error) {
 	seed := r.o.FixtureSeed
 	t := proof.Trial{Kind: proof.TrialCorrectness, Clone: name, FixtureSeed: &seed}
 	snap, err := pgx.ConnectConfig(ctx, cfg)
@@ -954,3 +1060,18 @@ func statementAt(p plan.Plan, off int) int {
 }
 
 func ident(table string) string { return attack.QuoteTable(table) }
+
+// checkLeftovers runs under the lease, after its takeover dropped any clone a
+// previous holder recorded (by name and OID). Databases with this change's
+// prefix that are still there were never recorded as ours: report them and
+// stop, never drop them (clone.Leftovers is report-only).
+func (r *run) checkLeftovers(ctx context.Context) error {
+	left, err := clone.Leftovers(ctx, r.o.Admin, r.prefix)
+	if err != nil {
+		return fmt.Errorf("rehearse: leftovers: %w", err)
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, r.prefix, left)
+	}
+	return nil
+}
