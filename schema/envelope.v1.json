@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pgairlock.dev/schema/envelope.v1.json",
   "title": "pgairlock Response envelope v1",
-  "description": "Shared response shape for CLI --json, REST and MCP. Exactly one of data / error is non-null.",
+  "description": "Shared response shape for CLI --json, REST and MCP. On error (ok false), data is null and error is set. On success (ok true), error is null and data holds the payload, which may itself be null for a command with no result.",
   "type": "object",
   "additionalProperties": false,
   "required": ["ok", "data", "error", "recovery", "hints", "diagnostics"],
   "properties": {
     "ok": { "type": "boolean" },
-    "data": { "description": "Payload on success; null on error." },
+    "data": { "description": "Payload on success (may be null when a command has no result); always null on error." },
     "error": {
       "oneOf": [
         { "type": "null" },

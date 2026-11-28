@@ -6,7 +6,8 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
-// Envelope mirrors schema/envelope.v1.json. Exactly one of Data / Error is set.
+// Envelope mirrors schema/envelope.v1.json. On error, Data is nil and Error is
+// set; on success, Error is nil and Data may be nil for a command with no result.
 type Envelope struct {
 	OK          bool        `json:"ok"`
 	Data        any         `json:"data"`

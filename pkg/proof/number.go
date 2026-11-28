@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Number is an observation value kept as its JSON number literal, so values
+// Number is a measured value (observation value, QPS, cost) kept as its JSON number literal, so values
 // above 2^53 survive decoding, canonical JSON and digests unchanged.
 // Comparisons are exact on the decimal literal, whatever its exponent:
 // 1e999999999 is a real, huge value (over every budget, nonzero as a count),
@@ -37,7 +37,7 @@ func (n Number) MarshalJSON() ([]byte, error) {
 func (n *Number) UnmarshalJSON(b []byte) error {
 	s := string(bytes.TrimSpace(b))
 	if !jsonNumber.MatchString(s) {
-		return fmt.Errorf("proof: observation value %s is not a JSON number", s)
+		return fmt.Errorf("proof: value %s is not a JSON number", s)
 	}
 	*n = Number(s)
 	return nil

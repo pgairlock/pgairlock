@@ -2,6 +2,7 @@ package proof
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -54,6 +55,10 @@ func Evaluate(p Proof) (Verdict, []string) {
 		amber = append(amber, "no trials were run")
 	}
 	for i, t := range p.Trials {
+		if t.MigrationCompleted && t.MigrationError != "" {
+			red = append(red, fmt.Sprintf("trial %d (%s) claims the migration completed but reports migration_error: %s",
+				i+1, t.Kind, t.MigrationError))
+		}
 		if !t.MigrationCompleted {
 			msg := fmt.Sprintf("migration did not complete in trial %d (%s)", i+1, t.Kind)
 			if t.MigrationError != "" {
@@ -122,22 +127,22 @@ func Evaluate(p Proof) (Verdict, []string) {
 	for _, f := range p.Change.Files {
 		files[f.Name] = append(files[f.Name], f)
 	}
-	for name, fs := range files {
-		if len(fs) > 1 {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if len(files[name]) > 1 {
 			amber = append(amber, fmt.Sprintf("file name %s is not unique; statements naming it are ambiguous", name))
 		}
 	}
 	for _, st := range p.Change.Statements {
 		fs := files[st.File]
-		tx := slices.ContainsFunc(fs, func(f ChangeFile) bool { return f.Transactional })
 		switch {
 		case st.File == "":
 			amber = append(amber, fmt.Sprintf("statement %d names no file", st.N))
 		case len(fs) == 0:
 			amber = append(amber, fmt.Sprintf("statement %d names unknown file %s", st.N, st.File))
-		case tx && st.Operation == "create_index_concurrently":
-			red = append(red, fmt.Sprintf("statement %d: CREATE INDEX CONCURRENTLY cannot run inside transactional file %s", st.N, st.File))
 		}
+		r, a := concurrentGaps(st, fs)
+		red = append(red, r...)
+		amber = append(amber, a...)
 		for _, req := range st.Requires {
 			if isAttackID(req) {
 				if !ran[req] {
@@ -229,4 +234,48 @@ func kindCoverageGaps(st Statement, kind string, byID map[string]Invariant) []st
 
 func isAttackID(s string) bool {
 	return strings.HasPrefix(s, "ATK-") || strings.HasPrefix(s, "ADV-")
+}
+
+// concurrentForm describes a *_concurrently operation: the lock it takes
+// and whether PostgreSQL refuses to run it inside a transaction block.
+type concurrentForm struct {
+	lock      string
+	noTxBlock bool
+}
+
+// concurrentForms lists the known concurrent operations. REFRESH
+// MATERIALIZED VIEW CONCURRENTLY may run inside a transaction block and takes
+// an EXCLUSIVE lock; the others refuse a transaction block and take SHARE
+// UPDATE EXCLUSIVE.
+var concurrentForms = map[string]concurrentForm{
+	"create_index_concurrently":              {"SHARE UPDATE EXCLUSIVE", true},
+	"drop_index_concurrently":                {"SHARE UPDATE EXCLUSIVE", true},
+	"reindex_concurrently":                   {"SHARE UPDATE EXCLUSIVE", true},
+	"detach_partition_concurrently":          {"SHARE UPDATE EXCLUSIVE", true},
+	"refresh_materialized_view_concurrently": {"EXCLUSIVE", false},
+}
+
+// concurrentGaps checks a *_concurrently statement against its file and its
+// declared lock. A transactional file is red for every form that refuses a
+// transaction block, and for unknown forms (fail closed). A declared lock
+// that contradicts the form is red; UNKNOWN, or an unknown form whose lock
+// cannot be checked, is amber.
+func concurrentGaps(st Statement, fs []ChangeFile) (red, amber []string) {
+	if !strings.HasSuffix(st.Operation, "_concurrently") {
+		return nil, nil
+	}
+	form, known := concurrentForms[st.Operation]
+	tx := slices.ContainsFunc(fs, func(f ChangeFile) bool { return f.Transactional })
+	if tx && (!known || form.noTxBlock) {
+		red = append(red, fmt.Sprintf("statement %d: %s cannot run inside transactional file %s", st.N, st.Operation, st.File))
+	}
+	switch {
+	case st.Lock == "UNKNOWN":
+		amber = append(amber, fmt.Sprintf("statement %d: %s has an UNKNOWN lock", st.N, st.Operation))
+	case !known:
+		amber = append(amber, fmt.Sprintf("statement %d: concurrent operation %s is not known to code; its lock %s is unverified", st.N, st.Operation, st.Lock))
+	case st.Lock != form.lock:
+		red = append(red, fmt.Sprintf("statement %d: %s takes %s, but the proof declares %s", st.N, st.Operation, form.lock, st.Lock))
+	}
+	return red, amber
 }
