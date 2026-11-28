@@ -49,7 +49,7 @@ type scripted struct {
 	cost    float64
 }
 
-func (s *scripted) Family() string { return s.family }
+func (s *scripted) ModelFamily() string { return s.family }
 func (s *scripted) Complete(_ context.Context, task string, in llm.Input, name string, sch []byte) (llm.Completion, error) {
 	s.inputs = append(s.inputs, in)
 	if len(s.errs) > 0 {
