@@ -10,3 +10,6 @@ web/dist/
 playwright/.auth/
 .DS_Store
 .ai/runs/*/scratch/
+/docs/demo/.bin/
+/docs/demo/red.json
+/docs/demo/green.json

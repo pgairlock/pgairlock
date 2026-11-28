@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 
+	"github.com/pgairlock/pgairlock/internal/engineadapter"
 	"github.com/pgairlock/pgairlock/internal/envelope"
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
@@ -161,6 +162,7 @@ func sarifFindings(p plan.Plan, fs []lint.Finding) []render.Finding {
 // labOptions are the flags shared by commands that touch the lab.
 type labOptions struct {
 	dsn, template, queries string
+	labConfig              string
 	port, pgVersion        int
 	budgets                []string
 	holdMS                 int
@@ -171,6 +173,7 @@ func (o *labOptions) register(c *cobra.Command) {
 	c.Flags().StringVar(&o.dsn, "lab-dsn", "", "lab admin DSN: maintenance database postgres on 127.0.0.1/localhost (default $"+EnvLabDSN+")")
 	c.Flags().IntVar(&o.port, "lab-port", 0, "allowed lab port (default $"+golden.LabPortEnv+" or 55432)")
 	c.Flags().StringVar(&o.template, "template", "", "lab template database (default $"+EnvTemplate+" or "+defaultTemplate+")")
+	c.Flags().StringVar(&o.labConfig, "lab-config", "", "lab config with the least-privilege role credentials (default $"+golden.EnvLabConfig+" or ~/.config/pgairlock/lab.json)")
 	c.Flags().StringVar(&o.queries, "queries", "", "previous-version query catalog directory for ATK-001 (default $"+EnvQueries+")")
 	c.Flags().StringArrayVar(&o.budgets, "budget", nil, "stall budget in ms: N, or table=N (v0.1 applies one budget to every table)")
 	c.Flags().IntVar(&o.pgVersion, "pg-version", 0, "expected Postgres major version of the lab (0: any)")
@@ -287,12 +290,23 @@ func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *r
 	if err != nil {
 		return rehearse.Result{}, &labError{envelope.CodeUsage, fmt.Errorf("query catalog: %v", err)}
 	}
-	admin, err := connectLab(ctx, o)
+	admin, err := connectLab(ctx, o) // refuses non-lab targets before anything else
 	if err != nil {
 		return rehearse.Result{}, err
 	}
 	defer admin.Close(context.Background())
+	// Migrations never run as the lab admin: the least-privilege lab roles come
+	// from the lab config written by `pgairlock lab init`.
+	labCfgPath := o.labConfig
+	if labCfgPath == "" {
+		labCfgPath = golden.DefaultLabConfigPath()
+	}
+	lc, err := golden.LoadLabConfig(labCfgPath)
+	if err != nil {
+		return rehearse.Result{}, &labError{envelope.CodeEnvironment, fmt.Errorf("lab roles not configured (%s): run pgairlock lab init: %v", labCfgPath, err)}
+	}
 	res, err := rehearse.Run(ctx, rehearse.Options{
+		Roles: engineadapter.RolesFrom(lc),
 		Admin: admin, Template: o.template, ChangeID: o.changeID, Forward: fwd, Undo: undo,
 		BudgetMS: budget, HoldMS: o.holdMS, OldQueries: queries,
 	})
