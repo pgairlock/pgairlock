@@ -57,9 +57,13 @@ func contains(xs []string, x string) bool {
 // observed in pg_stat_progress_create_index. Broke: any write stall over
 // budget. Held: the window overlapped write slots with complete coverage and
 // the stall stayed within budget. Otherwise inconclusive.
-func (atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
+func (atk) Params(_ attack.Env, table string) proof.AttackParams {
+	return proof.AttackParams{"table": table}
+}
+
+func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: proof.AttackParams{"table": table}, Invariant: "write_stall_budget." + table}
+		Params: a.Params(env, table), Invariant: "write_stall_budget." + table}
 	fail := func(why string) proof.Attack {
 		res.Report = fmt.Sprintf("Tried to write to %s during the index build, expected to observe the build, got: %s", table, why)
 		return res
@@ -74,7 +78,7 @@ func (atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 		return fail(err.Error())
 	}
 	defer mig.Close(ctx)
-	r, err := probe.StartWith(ctx, cfg, attack.Targets([]string{table}, probe.Write), env.Probe)
+	r, err := probe.StartWith(ctx, env.ProbeConfig(cfg), attack.Targets([]string{table}, probe.Write), env.Probe)
 	if err != nil {
 		return fail("probes: " + err.Error())
 	}
@@ -124,11 +128,12 @@ func (atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA([]any{first, last, overlap})})
 	res.Evidence = append(ids.Evidence(), w)
 
-	budget := float64(env.BudgetMS)
+	budgetMS := env.Budget(res.Invariant)
+	budget := float64(budgetMS)
 	switch {
 	case ids.Max > budget:
 		res.Status = proof.AttackBroke
-		res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build, expected write stalls at most %d ms, got %.0f ms.", table, window, env.BudgetMS, ids.Max)
+		res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build, expected write stalls at most %d ms, got %.0f ms.", table, window, budgetMS, ids.Max)
 	case !m.Completed:
 		res.Report = fmt.Sprintf("Tried writes on %s during the index build, got a failed migration (%s).", table, m.SQLState)
 	case first.IsZero() || overlap == 0:
@@ -137,7 +142,7 @@ func (atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 		res.Report = fmt.Sprintf("Tried writes on %s during the index build, got incomplete_probe_coverage (%d errors, %d gaps).", table, ids.Errors, ids.Gaps)
 	default:
 		res.Status = proof.AttackHeld
-		res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d overlapping slots), expected write stalls at most %d ms, got %.0f ms.", table, window, overlap, env.BudgetMS, ids.Max)
+		res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d overlapping slots), expected write stalls at most %d ms, got %.0f ms.", table, window, overlap, budgetMS, ids.Max)
 	}
 	return res
 }

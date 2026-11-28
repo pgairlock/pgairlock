@@ -35,8 +35,22 @@ type File struct {
 	SQL  string
 }
 
+// Credential is a lab role and its password.
+type Credential struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// Roles are the least-privilege lab roles: Rehearse owns the clone and runs
+// migrations, attacks and the correctness trial; Probe runs the probes.
+type Roles struct {
+	Rehearse Credential
+	Probe    Credential
+}
+
 // Options configures one rehearsal.
 type Options struct {
+	Roles       *Roles    // required: user SQL never runs as the admin
 	Admin       *pgx.Conn // maintenance database of the lab server (postgres); holds the clone lease
 	Template    string    // lab template (datistemplate, no connections)
 	ChangeID    string    // CR-<n>
@@ -49,6 +63,25 @@ type Options struct {
 	HoldMS      int // ATK-005a reader hold
 	Probe       probe.Options
 	OldQueries  []attack.Query
+	// Budgets overrides BudgetMS per invariant id.
+	Budgets map[string]int64
+	// Manifest, when set, is the manifest this rehearsal must run under
+	// (from Manifest, possibly with budgets overlaid by the state store). Its
+	// files and golden schema must match; its sha is the proof's manifest_sha.
+	Manifest *proof.Manifest
+}
+
+// ErrNoRoles is returned when the least-privilege lab roles are not configured.
+var ErrNoRoles = errors.New("rehearse: lab roles not configured: migrations never run as the admin (run lab init)")
+
+func (o *Options) checkRoles() error {
+	if o.Roles == nil || o.Roles.Rehearse.User == "" || o.Roles.Probe.User == "" {
+		return ErrNoRoles
+	}
+	if o.Admin != nil && (o.Roles.Rehearse.User == o.Admin.Config().User || o.Roles.Probe.User == o.Admin.Config().User) {
+		return errors.New("rehearse: the lab roles must differ from the admin role")
+	}
+	return nil
 }
 
 func (o *Options) defaults() {
@@ -98,6 +131,9 @@ func (b *book) since(n int) []string {
 // a time. The verdict is computed by proof.ComputeVerdict.
 func Run(ctx context.Context, o Options) (Result, error) {
 	o.defaults()
+	if err := o.checkRoles(); err != nil {
+		return Result{}, err
+	}
 	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
 	r := &run{o: o, plan: pl, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
@@ -146,34 +182,18 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	p.Trials = []proof.Trial{perf, corr}
 
-	env := attack.Env{Plan: pl, BudgetMS: o.BudgetMS, Probe: o.Probe, Observer: o.Admin, Add: r.b.add,
-		Migrate: func(ctx context.Context, c *pgx.Conn) attack.Migration { return migrate(ctx, c, pl) },
-		NewClone: func(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, error) {
-			cfg, drop, _, err := r.newClone(ctx, purpose)
-			return cfg, drop, err
-		},
-		OldQueries: o.OldQueries, Undo: undo}
-	if o.HoldMS > 0 {
-		env.Params = proof.AttackParams{"hold_ms": float64(o.HoldMS)}
+	if o.Manifest != nil {
+		if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA); err != nil {
+			return Result{}, err
+		}
 	}
-	var ran []proof.ComponentRef
-	params := map[string]proof.AttackParams{}
-	for _, id := range requiredAttacks(pl) {
-		a, ok := attack.Get(id)
-		if !ok {
-			p.NotChecked = append(p.NotChecked, proof.NotChecked{What: id, Why: "required by the plan but not implemented in this engine version; the proof cannot be green"})
-			continue
-		}
-		for _, subject := range a.Subjects(pl) {
-			res := a.Run(ctx, env, subject)
-			p.Attacks = append(p.Attacks, res)
-			key := id
-			if subject != "" {
-				key += "." + subject
-			}
-			params[key] = res.Params
-		}
-		ran = append(ran, proof.ComponentRef{ID: id, Version: "1"})
+	env := r.env(undo, true)
+	planned := planAttacks(pl, env)
+	for _, pa := range planned.runs {
+		p.Attacks = append(p.Attacks, pa.attack.Run(ctx, env, pa.subject))
+	}
+	for _, id := range planned.missing {
+		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: id, Why: "required by the plan but not implemented in this engine version; the proof cannot be green"})
 	}
 
 	p.Invariants = r.invariants(p.Attacks)
@@ -186,17 +206,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	)
 	p.Warnings, p.AINotes, p.Runs = []proof.Warning{}, []proof.AINote{}, []proof.Run{}
 
-	m := proof.Manifest{Schema: proof.SchemaManifestV1, GoldenSchemaSHA: r.goldenSHA, FixtureSeed: o.FixtureSeed,
-		WorkloadSHA: probesOnlyWorkload, Attacks: ran, AttackParams: params, Budgets: map[string]int64{},
-		ServerVersionNum: r.serverVersion, EngineVersion: EngineVersion, Rules: []proof.ComponentRef{},
-		Files: []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}
-	if undo != nil {
-		m.Files = append(m.Files, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
-	}
-	for _, inv := range p.Invariants {
-		if inv.BudgetMS != nil {
-			m.Budgets[inv.ID] = *inv.BudgetMS
-		}
+	m := buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planned)
+	if o.Manifest != nil {
+		m = *o.Manifest
 	}
 	sha, err := m.ManifestSHA()
 	if err != nil {
@@ -257,6 +269,171 @@ func (w workloadStats) completed() *proof.Number {
 	return &n
 }
 
+// env builds the attack environment. withRun wires the clone and migration hooks.
+func (r *run) env(undo *plan.Plan, withRun bool) attack.Env {
+	env := attack.Env{Plan: r.plan, BudgetMS: r.o.BudgetMS, Budgets: r.budgets(), Probe: r.o.Probe, Observer: r.o.Admin,
+		Add: r.b.add, OldQueries: r.o.OldQueries, Undo: undo}
+	if r.o.HoldMS > 0 {
+		env.Params = proof.AttackParams{"hold_ms": float64(r.o.HoldMS)}
+	}
+	if withRun {
+		env.Migrate = func(ctx context.Context, c *pgx.Conn) attack.Migration { return migrate(ctx, c, r.plan) }
+		env.NewClone = func(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, error) {
+			cfg, drop, _, err := r.newClone(ctx, purpose)
+			return cfg, drop, err
+		}
+		env.ProbeConfig = r.probeConfig
+	}
+	return env
+}
+
+// budgets merges the manifest's budgets (when bound) with explicit overrides.
+func (r *run) budgets() map[string]int64 {
+	out := map[string]int64{}
+	if r.o.Manifest != nil {
+		for k, v := range r.o.Manifest.Budgets {
+			out[k] = v
+		}
+	}
+	for k, v := range r.o.Budgets {
+		out[k] = v
+	}
+	return out
+}
+
+func (r *run) budget(id string) int64 {
+	if v, ok := r.budgets()[id]; ok {
+		return v
+	}
+	return r.o.BudgetMS
+}
+
+type plannedRun struct {
+	attack  attack.Attack
+	subject string
+}
+
+type planned struct {
+	runs    []plannedRun
+	refs    []proof.ComponentRef
+	params  map[string]proof.AttackParams
+	missing []string
+}
+
+// planAttacks lists the required catalog attacks with the parameters they will use.
+func planAttacks(pl plan.Plan, env attack.Env) planned {
+	out := planned{params: map[string]proof.AttackParams{}, refs: []proof.ComponentRef{}}
+	for _, id := range requiredAttacks(pl) {
+		a, ok := attack.Get(id)
+		if !ok {
+			out.missing = append(out.missing, id)
+			continue
+		}
+		for _, subject := range a.Subjects(pl) {
+			out.runs = append(out.runs, plannedRun{attack: a, subject: subject})
+			key := id
+			if subject != "" {
+				key += "." + subject
+			}
+			out.params[key] = a.Params(env, subject)
+		}
+		out.refs = append(out.refs, proof.ComponentRef{ID: id, Version: "1"})
+	}
+	return out
+}
+
+// budgetInvariants lists the stall-budget invariant ids the plan requires.
+func budgetInvariants(pl plan.Plan) []string {
+	var out []string
+	for _, s := range pl.Statements {
+		for _, req := range s.Requires {
+			if req != plan.ReadStall && req != plan.WriteStall {
+				continue
+			}
+			for _, t := range s.Subjects {
+				if id := req + "." + t; !slices.Contains(out, id) {
+					out = append(out, id)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serverVersion int, pa planned) proof.Manifest {
+	r := &run{o: o}
+	m := proof.Manifest{Schema: proof.SchemaManifestV1, GoldenSchemaSHA: golden, FixtureSeed: o.FixtureSeed,
+		WorkloadSHA: probesOnlyWorkload, Attacks: pa.refs, AttackParams: pa.params, Budgets: map[string]int64{},
+		ServerVersionNum: serverVersion, EngineVersion: EngineVersion, Rules: []proof.ComponentRef{},
+		Files: []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}
+	if undo != nil {
+		m.Files = append(m.Files, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
+	}
+	for _, id := range budgetInvariants(pl) {
+		m.Budgets[id] = r.budget(id)
+	}
+	return m
+}
+
+// checkBinding refuses a bound manifest whose files or golden schema differ from what is rehearsed.
+func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string) error {
+	want := []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}
+	if undo != nil {
+		want = append(want, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
+	}
+	if !slices.Equal(m.Files, want) {
+		return fmt.Errorf("rehearse: manifest files %v do not match the rehearsed files %v", m.Files, want)
+	}
+	if m.GoldenSchemaSHA != golden {
+		return fmt.Errorf("rehearse: golden schema changed since the manifest was computed (%s, now %s)", m.GoldenSchemaSHA, golden)
+	}
+	return nil
+}
+
+// Manifest computes the manifest a rehearsal of o will run under, without
+// rehearsing: files, golden schema hash (from a short-lived clone), fixture
+// seed, workload, attacks with their parameters, budgets per invariant,
+// server and engine version.
+func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
+	o.defaults()
+	if err := o.checkRoles(); err != nil {
+		return proof.Manifest{}, err
+	}
+	o.Manifest = nil
+	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
+	var undo *plan.Plan
+	if o.Undo != nil {
+		u := plan.Build(parse.ParseFile(o.Undo.Name, o.Undo.SQL))
+		undo = &u
+	}
+	r := &run{o: o, plan: pl, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
+	// Leftover clones are reported, never dropped here (see Run).
+	if left, err := clone.Leftovers(ctx, o.Admin, r.prefix); err != nil {
+		return proof.Manifest{}, fmt.Errorf("rehearse: leftovers: %w", err)
+	} else if len(left) > 0 {
+		return proof.Manifest{}, fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, r.prefix, left)
+	}
+	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
+		return proof.Manifest{}, err
+	}
+	cfg, drop, _, err := r.newClone(ctx, "manifest")
+	if err != nil {
+		return proof.Manifest{}, fmt.Errorf("rehearse: manifest clone: %w", err)
+	}
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err == nil {
+		r.goldenSHA = schemaSHA(ctx, c)
+		_ = c.Close(ctx)
+	}
+	if derr := drop(); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return proof.Manifest{}, err
+	}
+	return buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planAttacks(pl, r.env(undo, false))), nil
+}
+
 // probesOnlyWorkload identifies the v0.1 workload (the probe series) in the manifest and trial.
 var probesOnlyWorkload = attack.SHA("pgairlock.workload/probes-only")
 
@@ -281,7 +458,10 @@ type run struct {
 	sumOK         map[string]bool
 }
 
-// newClone creates the next clone of the rehearsal and records clone_created_ms.
+// newClone creates the next clone of the rehearsal, records clone_created_ms,
+// hands the clone to the least-privilege roles (prepareClone) and returns a
+// config that connects as the rehearse role. The admin connection only
+// creates, prepares and drops the clone.
 func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, string, error) {
 	r.n++
 	name := fmt.Sprintf("%s%s_%d", r.prefix, purpose, r.n)
@@ -289,12 +469,24 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 	if err != nil {
 		return nil, nil, "", err
 	}
+	drop := func() error { return clone.Drop(context.Background(), r.o.Admin, name) }
 	now := time.Now()
 	r.b.add(proof.Observation{Type: "clone_created_ms", Subject: name, Value: attack.Num(float64(c.Duration.Microseconds()) / 1000),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{name, c.OID})})
+	if err := prepareClone(ctx, r.o.Admin, name, *r.o.Roles, r.plan.Subjects()); err != nil {
+		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
+	}
 	cfg := r.o.Admin.Config().Copy()
 	cfg.Database = name
-	return cfg, func() error { return clone.Drop(context.Background(), r.o.Admin, name) }, name, nil
+	cfg.User, cfg.Password = r.o.Roles.Rehearse.User, r.o.Roles.Rehearse.Password
+	return cfg, drop, name, nil
+}
+
+// probeConfig returns cfg with the probe role's credentials.
+func (r *run) probeConfig(cfg *pgx.ConnConfig) *pgx.ConnConfig {
+	c := cfg.Copy()
+	c.User, c.Password = r.o.Roles.Probe.User, r.o.Roles.Probe.Password
+	return c
 }
 
 func (r *run) performance(ctx context.Context) (proof.Trial, error) {
@@ -317,7 +509,7 @@ func (r *run) performance(ctx context.Context) (proof.Trial, error) {
 	subjects := r.plan.Subjects()
 	var pr *probe.Runner
 	if len(subjects) > 0 {
-		if pr, err = probe.StartWith(ctx, cfg, attack.Targets(subjects, probe.Read, probe.Write), r.o.Probe); err != nil {
+		if pr, err = probe.StartWith(ctx, r.probeConfig(cfg), attack.Targets(subjects, probe.Read, probe.Write), r.o.Probe); err != nil {
 			return t, fmt.Errorf("rehearse: probes: %w", err)
 		}
 		time.Sleep(r.o.Warmup) // warm-up window of the probes
@@ -456,7 +648,6 @@ func obsOrErr(typ, subject string, v float64, sha, ts string, err error) proof.O
 func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 	var out []proof.Invariant
 	seen := map[string]bool{}
-	budget := r.o.BudgetMS
 	add := func(inv proof.Invariant) {
 		if !seen[inv.ID] {
 			seen[inv.ID] = true
@@ -474,6 +665,7 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 						kind = "write"
 					}
 					ids, ok := r.perfProbes[kind+":"+tbl]
+					budget := r.budget(id)
 					inv := proof.Invariant{ID: id, Required: true, BudgetMS: &budget, Status: proof.StatusUnobserved}
 					if ok {
 						inv.Evidence = ids.Evidence()
@@ -608,6 +800,3 @@ func statementAt(p plan.Plan, off int) int {
 func ident(table string) string {
 	return pgx.Identifier(strings.SplitN(table, ".", 2)).Sanitize()
 }
-
-// budget is the stall budget of invariant id (one budget per run in this version).
-func (r *run) budget(id string) int64 { return r.o.BudgetMS }
