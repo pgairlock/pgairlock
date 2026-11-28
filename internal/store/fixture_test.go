@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -24,15 +25,15 @@ func shaOf(c byte) string { return "sha256:" + strings.Repeat(string(c), 64) }
 // fx is the shared fixture: team A (developer D, DBAs B and B2), team B (DBA BB),
 // projects PA and PA2 in team A, PB in team B, a lab_target environment per project.
 type fx struct {
-	s              *Store
-	ctx            context.Context
-	teamA, teamB   Team
-	D, B, B2, BB   User
-	PA, PA2, PB    Project
-	envA, envA2    Connection
-	envB, goldenA  Connection
-	agentOfB       Token // agent:propose token owned by DBA B, project PA
-	agentOfD       Token // agent:propose token owned by developer D, project PA
+	s             *Store
+	ctx           context.Context
+	teamA, teamB  Team
+	D, B, B2, BB  User
+	PA, PA2, PB   Project
+	envA, envA2   Connection
+	envB, goldenA Connection
+	agentOfB      Token // agent:propose token owned by DBA B, project PA
+	agentOfD      Token // agent:propose token owned by developer D, project PA
 }
 
 var admin = Actor{Kind: ActorAdminCLI, Name: "admin_cli:test"}
@@ -131,7 +132,7 @@ func baseManifest() proof.Manifest {
 }
 
 // makeProof builds a proof with the requested verdict for manifest m.
-func makeProof(t *testing.T, m proof.Manifest, v proof.Verdict) proof.Proof {
+func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proof.Proof {
 	t.Helper()
 	f64 := func(x float64) *float64 { return &x }
 	budget := m.Budgets[budgetKey]
@@ -150,7 +151,7 @@ func makeProof(t *testing.T, m proof.Manifest, v proof.Verdict) proof.Proof {
 	}
 	p := proof.Proof{
 		Schema: proof.SchemaProofV1, ManifestSHA: mSHA, Label: proof.Label,
-		Change: proof.Change{ID: "CR-1", Files: []proof.ChangeFile{{Name: vFile.Name, SHA: proof.FileSHA(vFile.Body)}},
+		Change: proof.Change{ID: fmt.Sprintf("CR-%d", crID), Files: []proof.ChangeFile{{Name: vFile.Name, SHA: proof.FileSHA(vFile.Body)}},
 			Statements: []proof.Statement{{N: 1, SQL: string(vFile.Body), Lock: "SHARE UPDATE EXCLUSIVE",
 				Operation: "create_index_concurrently", Subjects: []string{"public.t"},
 				Requires: []string{"write_stall_budget", "ATK-003"}}}},
@@ -193,7 +194,7 @@ func (f *fx) rehearsed(t *testing.T, author Actor, v proof.Verdict) (Change, pro
 func (f *fx) rehearse(t *testing.T, actor Actor, c Change, v proof.Verdict) (Change, proof.Proof) {
 	t.Helper()
 	m := f.manifestFor(t, c)
-	p := makeProof(t, m, v)
+	p := makeProof(t, c.ID, m, v)
 	c, err := f.s.RecordProof(f.ctx, actor, c.ID, c.Version, p, m)
 	if err != nil {
 		t.Fatal(err)

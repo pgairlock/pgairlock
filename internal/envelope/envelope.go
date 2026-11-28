@@ -3,6 +3,7 @@ package envelope
 import (
 	"encoding/json"
 
+	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -60,6 +61,16 @@ var exitByCode = map[string]int{
 	CodePolicyRefused: ExitPolicy,
 	CodeUnauthorized:  ExitPolicy,
 	CodeEnvironment:   ExitEnvironment,
+}
+
+// Every policy refusal (approval and authz specs) exits 4, except not_found,
+// which keeps the usage mapping above.
+func init() {
+	for _, c := range policy.Codes() {
+		if _, ok := exitByCode[c]; !ok {
+			exitByCode[c] = ExitPolicy
+		}
+	}
 }
 
 // OK wraps a successful payload.
