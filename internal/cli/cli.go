@@ -83,10 +83,15 @@ func Run(ctx context.Context, args []string, d Deps) int {
 			return err
 		}})
 	root.AddCommand(adminCommand(&d), serveCommand(&d))
+	root.AddCommand(productCommands(&d)...)
 
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return envelope.ExitOK
+	}
+	var ec exitCode
+	if errors.As(err, &ec) { // output already written by the command
+		return int(ec)
 	}
 	fmt.Fprintln(d.Stderr, "error:", err)
 	var ue usageError

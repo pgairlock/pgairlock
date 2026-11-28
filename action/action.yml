@@ -37,6 +37,10 @@ inputs:
     description: Upload SARIF to code scanning (skipped when the repository cannot accept uploads, e.g. fork pull requests).
     required: false
     default: "true"
+  artifact-name:
+    description: Name of the uploaded proof artifact (must be unique per workflow run).
+    required: false
+    default: pgairlock-proof
   github-token:
     description: Token used for the pull request comment and release download.
     required: false
@@ -82,7 +86,7 @@ runs:
       if: ${{ always() && steps.run.outputs.out-dir != '' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: pgairlock-proof
+        name: ${{ inputs.artifact-name }}
         path: ${{ steps.run.outputs.out-dir }}
         if-no-files-found: warn
 
