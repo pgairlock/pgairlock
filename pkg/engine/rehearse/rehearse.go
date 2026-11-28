@@ -204,7 +204,8 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		proof.NotChecked{What: "renamed and recreated columns", Why: "data comparison covers columns present before and after under the same name"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
-	p.Warnings, p.AINotes, p.Runs = []proof.Warning{}, []proof.AINote{}, []proof.Run{}
+	p.Warnings, p.AINotes, p.Runs = append([]proof.Warning{}, r.warnings...), []proof.AINote{}, []proof.Run{}
+	p.NotChecked = append(p.NotChecked, r.notChecked...)
 
 	m := buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planned)
 	if o.Manifest != nil {
@@ -283,6 +284,15 @@ func (r *run) env(undo *plan.Plan, withRun bool) attack.Env {
 			return cfg, drop, err
 		}
 		env.ProbeConfig = r.probeConfig
+		env.Twin = r.twin
+		env.CompareData = r.compareData
+		if undo != nil {
+			env.MigrateUndo = func(ctx context.Context, c *pgx.Conn) attack.Migration { return migrate(ctx, c, *undo) }
+		}
+		env.Warn = func(what string, ev []string) {
+			r.warnings = append(r.warnings, proof.Warning{What: what, Evidence: ev})
+		}
+		env.NotChecked = func(what, why string) { r.notChecked = append(r.notChecked, proof.NotChecked{What: what, Why: why}) }
 	}
 	return env
 }
@@ -450,8 +460,10 @@ type run struct {
 	serverVersion int
 	goldenSHA     string
 	perfProbes    map[string]attack.ProbeIDs // kind:table
-	counts        map[string][2]string       // table → row_count before/after ids
-	sums          map[string][2]string       // table → checksum before/after ids
+	warnings      []proof.Warning
+	notChecked    []proof.NotChecked
+	counts        map[string][2]string // table → row_count before/after ids
+	sums          map[string][2]string // table → checksum before/after ids
 	countOK       map[string]bool
 	countMeasured map[string]bool
 	sumMeasured   map[string]bool
@@ -480,6 +492,86 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 	cfg.Database = name
 	cfg.User, cfg.Password = r.o.Roles.Rehearse.User, r.o.Roles.Rehearse.Password
 	return cfg, drop, name, nil
+}
+
+// twin creates a pristine reference clone and a work copy of it (CREATE
+// DATABASE … TEMPLATE <reference>, under the same lease), both prepared for the
+// least-privilege roles. drop removes the work copy, then the reference.
+func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.ConnConfig, func() error, error) {
+	ref, dropRef, name, err := r.newClone(ctx, purpose)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	workName := name + "_w"
+	if _, err := r.o.Admin.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
+		pgx.Identifier{workName}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
+		return nil, nil, nil, errors.Join(fmt.Errorf("rehearse: twin %s: %w", workName, err), dropRef())
+	}
+	dropWork := func() error {
+		_, err := r.o.Admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{workName}.Sanitize())
+		return err
+	}
+	drop := func() error { return errors.Join(dropWork(), dropRef()) }
+	if err := prepareClone(ctx, r.o.Admin, workName, *r.o.Roles, r.plan.Subjects()); err != nil {
+		return nil, nil, nil, errors.Join(err, drop())
+	}
+	work := ref.Copy()
+	work.Database = workName
+	return ref, work, drop, nil
+}
+
+// compareData compares row counts, checksums and column order of tables in ref and work.
+func (r *run) compareData(ctx context.Context, refCfg, workCfg *pgx.ConnConfig, tables []string) []attack.TableData {
+	var out []attack.TableData
+	rc, err1 := pgx.ConnectConfig(ctx, refCfg)
+	wc, err2 := pgx.ConnectConfig(ctx, workCfg)
+	if err := errors.Join(err1, err2); err != nil {
+		for _, t := range tables {
+			out = append(out, attack.TableData{Table: t, Err: err})
+		}
+		if rc != nil {
+			_ = rc.Close(ctx)
+		}
+		if wc != nil {
+			_ = wc.Close(ctx)
+		}
+		return out
+	}
+	defer rc.Close(ctx)
+	defer wc.Close(ctx)
+	for _, t := range tables {
+		d := attack.TableData{Table: t}
+		refCols, pk, err := columns(ctx, rc, t)
+		var workCols []string
+		if err == nil {
+			workCols, _, err = columns(ctx, wc, t)
+		}
+		if err == nil {
+			cmp := intersect(refCols, workCols)
+			d.RowsRef, d.SHARef, err = checksum(ctx, rc, ident(t), cmp, pk)
+			if err == nil {
+				d.RowsWork, d.SHAWork, err = checksum(ctx, wc, ident(t), cmp, pk)
+			}
+		}
+		if err == nil {
+			ro, e1 := physicalOrder(ctx, rc, t)
+			wo, e2 := physicalOrder(ctx, wc, t)
+			err = errors.Join(e1, e2)
+			d.ColumnOrderDiffers = err == nil && !slices.Equal(ro, wo)
+		}
+		d.Err = err
+		out = append(out, d)
+	}
+	return out
+}
+
+// physicalOrder returns the live columns of table in attnum order.
+func physicalOrder(ctx context.Context, c *pgx.Conn, table string) ([]string, error) {
+	rows, err := c.Query(ctx, `SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, table)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // probeConfig returns cfg with the probe role's credentials.
@@ -687,9 +779,41 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 			}
 		}
 	}
+	obs := map[string]proof.Observation{}
+	for _, o := range r.b.obs {
+		obs[o.ID] = o
+	}
 	for _, a := range attacks {
-		if a.ID != "ATK-001" && a.ID != "ATK-003" {
+		if a.ID == "ATK-004" {
+			// Per touched table: rollback_restores_data.<table> over the attack's checksum pair.
+			byTable := map[string][]string{}
+			var tables []string
+			for _, id := range a.Evidence {
+				o := obs[id]
+				if o.Type == "table_checksum_before" || o.Type == "table_checksum_after" {
+					if _, ok := byTable[o.Subject]; !ok {
+						tables = append(tables, o.Subject)
+					}
+					byTable[o.Subject] = append(byTable[o.Subject], id)
+				}
+			}
+			for _, t := range tables {
+				ev := byTable[t]
+				inv := proof.Invariant{ID: "rollback_restores_data." + t, Required: true, Evidence: ev, Status: proof.StatusUnobserved}
+				if len(ev) == 2 && obs[ev[0]].Error == "" && obs[ev[1]].Error == "" {
+					inv.Status = proof.StatusBroken
+					if obs[ev[0]].SHA == obs[ev[1]].SHA {
+						inv.Status = proof.StatusHeld
+					}
+				}
+				add(inv)
+			}
+		}
+		if a.ID != "ATK-001" && a.ID != "ATK-003" && a.ID != "ATK-004" {
 			continue
+		}
+		if a.ID == "ATK-004" && len(a.Evidence) == 0 {
+			continue // inconclusive before measuring: the attack itself makes the proof amber
 		}
 		inv := proof.Invariant{ID: a.Invariant, Required: true, Evidence: slices.Clone(a.Evidence), Status: proof.StatusUnobserved}
 		switch a.Status {

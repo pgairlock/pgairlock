@@ -48,6 +48,26 @@ type Env struct {
 	OldQueries []Query
 	// Undo is the down migration (U file) for ATK-004, if any.
 	Undo *plan.Plan
+	// Twin creates two identical fresh clones from the template (a pristine
+	// reference and a work copy), both as the rehearse role, and one drop function.
+	Twin func(ctx context.Context, purpose string) (ref, work *pgx.ConnConfig, drop func() error, err error)
+	// MigrateUndo executes the undo file as authored on conn.
+	MigrateUndo func(ctx context.Context, conn *pgx.Conn) Migration
+	// CompareData computes row counts and checksums (rehearsal spec definition,
+	// columns present in both) of tables in ref and work.
+	CompareData func(ctx context.Context, ref, work *pgx.ConnConfig, tables []string) []TableData
+	// Warn records a proof warning; NotChecked records something outside the model.
+	Warn       func(what string, evidence []string)
+	NotChecked func(what, why string)
+}
+
+// TableData is the data comparison of one table between two clones.
+type TableData struct {
+	Table              string
+	RowsRef, RowsWork  int64
+	SHARef, SHAWork    string
+	ColumnOrderDiffers bool
+	Err                error
 }
 
 // Query is one previous-version application query.

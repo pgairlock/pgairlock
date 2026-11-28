@@ -22,6 +22,10 @@ var predicates = map[string]predicate{
 	"old_app_queries_ok": zeroCount("old_app_query_errors"),
 	"rows_preserved":     rowsPreserved,
 	"data_preserved":     dataPreserved,
+	// ATK-004: the schema after V then U has no difference from the reference
+	// within the comparison model, and every touched table's data is restored.
+	"rollback_restores_schema": zeroCount("schema_diff_statements"),
+	"rollback_restores_data":   dataPreserved,
 }
 
 // dataPreserved holds when every table_checksum_before has the same sha as

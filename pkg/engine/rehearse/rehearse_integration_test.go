@@ -51,10 +51,15 @@ func roles(t *testing.T, a *pgx.Conn) *rehearse.Roles {
 
 func rehearseFile(t *testing.T, opts golden.Options, name, sql string) proof.Proof {
 	t.Helper()
+	return rehearseWithUndo(t, opts, name, sql, nil)
+}
+
+func rehearseWithUndo(t *testing.T, opts golden.Options, name, sql string, undo *rehearse.File) proof.Proof {
+	t.Helper()
 	a := admin(t, opts)
 	res, err := rehearse.Run(context.Background(), rehearse.Options{
 		Admin: a, Roles: roles(t, a), Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
-		Forward:    rehearse.File{Name: name, SQL: sql},
+		Forward: rehearse.File{Name: name, SQL: sql}, Undo: undo,
 		HoldMS:     1500,
 		OldQueries: []attack.Query{{ID: "q001", SQL: "SELECT id, name FROM customers WHERE id = 0"}},
 	})
@@ -303,5 +308,82 @@ END $$`
 		if tr.Kind == proof.TrialPerformance && !tr.MigrationCompleted {
 			t.Fatalf("performance trial: %s", tr.MigrationError)
 		}
+	}
+}
+
+func attackReport(p proof.Proof, id string) string {
+	for _, a := range p.Attacks {
+		if a.ID == id {
+			return a.Report
+		}
+	}
+	return ""
+}
+
+const lt = "SET lock_timeout = '50ms';\n"
+
+// A-AC8: a rename undone by the reverse rename restores schema and data.
+func TestATK004_Restores(t *testing.T) {
+	p := rehearseWithUndo(t, golden.TestOptions, "V6__rename.sql", lt+"ALTER TABLE customers RENAME COLUMN name TO full_name;\n",
+		&rehearse.File{Name: "U6__rename.sql", SQL: lt + "ALTER TABLE customers RENAME COLUMN full_name TO name;\n"})
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackHeld {
+		t.Fatalf("ATK-004 = %s (%s), want held", s, attackReport(p, "ATK-004"))
+	}
+	for _, id := range []string{"rollback_restores_schema", "rollback_restores_data.public.customers"} {
+		if inv := invariant(p, id); inv.Status != proof.StatusHeld {
+			t.Fatalf("%s = %+v", id, inv)
+		}
+	}
+}
+
+// A-AC9: a column restored at a different position: held plus a column-order warning.
+func TestATK004_ColumnOrderWarning(t *testing.T) {
+	v := "-- pgairlock:no-transaction\n" + lt + "ALTER TABLE customers ADD COLUMN name2 text;\nUPDATE customers SET name2 = name;\nALTER TABLE customers DROP COLUMN name;\n"
+	u := lt + "ALTER TABLE customers RENAME COLUMN name2 TO name;\n"
+	p := rehearseWithUndo(t, golden.TestOptions, "V7__move.sql", v, &rehearse.File{Name: "U7__move.sql", SQL: u})
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackHeld {
+		t.Fatalf("ATK-004 = %s (%s), want held", s, attackReport(p, "ATK-004"))
+	}
+	found := false
+	for _, w := range p.Warnings {
+		found = found || strings.Contains(w.What, "column order of public.customers")
+	}
+	if !found {
+		t.Fatalf("no column-order warning: %+v", p.Warnings)
+	}
+}
+
+// A-AC10: a touched object outside the comparison model is inconclusive and listed in not_checked.
+func TestATK004_OutsideModelAmber(t *testing.T) {
+	v := lt + "ALTER TABLE customers RENAME COLUMN name TO full_name;\nCOMMENT ON COLUMN customers.full_name IS 'renamed';\n"
+	u := lt + "ALTER TABLE customers RENAME COLUMN full_name TO name;\n"
+	p := rehearseWithUndo(t, golden.TestOptions, "V8__comment.sql", v, &rehearse.File{Name: "U8__comment.sql", SQL: u})
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackInconclusive {
+		t.Fatalf("ATK-004 = %s, want inconclusive", s)
+	}
+	listed := false
+	for _, n := range p.NotChecked {
+		listed = listed || strings.Contains(n.What, "COMMENT ON")
+	}
+	if !listed || p.Verdict == proof.VerdictGreen {
+		t.Fatalf("not_checked %+v, verdict %s", p.NotChecked, p.Verdict)
+	}
+}
+
+// A-AC11: U that does not restore the schema is broke; values lost by a drop are broke; no U is inconclusive.
+func TestATK004_BrokenOrMissingDown(t *testing.T) {
+	p := rehearseWithUndo(t, golden.TestOptions, "V9__rename.sql", lt+"ALTER TABLE customers RENAME COLUMN name TO full_name;\n",
+		&rehearse.File{Name: "U9__noop.sql", SQL: "SELECT 1;\n"})
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackBroke || !strings.Contains(attackReport(p, "ATK-004"), "schema plan") {
+		t.Fatalf("U that leaves the rename: ATK-004 = %s (%s), want broke on the schema plan", s, attackReport(p, "ATK-004"))
+	}
+	p = rehearseWithUndo(t, golden.TestOptions, "V9__drop.sql", lt+"ALTER TABLE customers DROP COLUMN name;\n",
+		&rehearse.File{Name: "U9__readd.sql", SQL: lt + "ALTER TABLE customers ADD COLUMN name text;\n"})
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackBroke || !strings.Contains(attackReport(p, "ATK-004"), "data differs") {
+		t.Fatalf("re-added column without its values: ATK-004 = %s (%s), want broke on data", s, attackReport(p, "ATK-004"))
+	}
+	p = rehearseFile(t, golden.TestOptions, "V9__nodown.sql", lt+"ALTER TABLE customers RENAME COLUMN name TO full_name;\n")
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackInconclusive || !strings.Contains(attackReport(p, "ATK-004"), "no_down_migration") {
+		t.Fatalf("no U: ATK-004 = %s (%s), want inconclusive no_down_migration", s, attackReport(p, "ATK-004"))
 	}
 }

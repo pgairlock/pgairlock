@@ -1,16 +1,16 @@
 # ATK-004: rollback
 
-Invariants: `rollback_restores_schema`, `rollback_restores_data`.
+Invariants: `rollback_restores_schema` (observation `schema_diff_statements` = 0) and `rollback_restores_data.<table>` (`table_checksum_before` sha = `table_checksum_after` sha).
 
 ## Do
-Fresh clone; snapshot schema and checksums; apply V; apply U; compare with `pg-schema-diff` (supported object model only) and the rehearsal checksum definition.
+Twin fresh clones from the template: a pristine reference R and a work copy W (`CREATE DATABASE W TEMPLATE R`), both owned by the least-privilege rehearse role. Apply V then U to W, exactly as authored. Compare W with R:
+- schema: `pg-schema-diff` plan from W to R over schema `public` (supported object model; column order ignored);
+- data: per touched table, the rehearsal checksum definition over the columns present in both;
+- column order: `pg_attribute` order per touched table.
 
 ## Expect
-- Held: empty schema plan within the comparison model and equal data. Column order only → held plus a warning.
-- Broke: U fails, the plan is not empty, or data differs.
-- Inconclusive: no U file (`no_down_migration`), or a touched object outside the comparison model.
-
-## Status in this version
-**Stub.** The comparison is not implemented yet; the attack always returns `inconclusive`, so a change that requires ATK-004 is `amber`, never `green`.
+- Held: empty schema plan and equal data. A column order difference only → held plus a warning (never a color change).
+- Broke: U fails (SQLSTATE recorded), the plan is not empty, or data differs.
+- Inconclusive: no U file (`no_down_migration`), a statement touching an object outside the comparison model (`COMMENT ON`, domains, types, `GRANT` / `REVOKE`, security labels; listed in `not_checked`), or the comparison fails.
 
 Bad: `bad.sql` (drop a column; a down migration cannot restore its values). Good: `good.sql` (add a column; the down migration drops it).
