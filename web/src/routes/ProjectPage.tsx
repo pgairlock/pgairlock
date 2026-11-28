@@ -150,6 +150,11 @@ function ConnectionEditDialog({ conn, onCancel, onSave }: { conn: Connection; on
           <div className="space-y-1">
             <Label htmlFor={`${id}-dsn`}>New DSN (leave empty to keep the current one)</Label>
             <Input id={`${id}-dsn`} type="password" autoComplete="off" className="font-mono" value={dsn} onChange={(e) => setDsn(e.target.value)} />
+            {dsn !== "" && (
+              <p className="rounded-md border border-amber-border bg-amber-bg p-2 text-xs text-amber-fg">
+                A new DSN revokes the live approvals that use this environment.
+              </p>
+            )}
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${id}-sys`}>System identifier (empty clears it)</Label>
@@ -158,7 +163,7 @@ function ConnectionEditDialog({ conn, onCancel, onSave }: { conn: Connection; on
         </div>
       }
     >
-      The current DSN is {conn.dsn_masked}. Approvals already made keep the system identifier they recorded.
+      The current DSN is {conn.dsn_masked}. Renaming the environment keeps its approvals; a new DSN revokes the live ones.
     </ConfirmDialog>
   );
 }
@@ -175,6 +180,7 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
   const [sysId, setSysId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<{ kind: "edit" | "delete"; conn: Connection } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const refresh = () =>
     Promise.all([qc.invalidateQueries({ queryKey: ["connections", project.id] }), qc.invalidateQueries({ queryKey: ["change"] })]);
 
@@ -250,9 +256,11 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
           conn={dialog.conn}
           onCancel={() => setDialog(null)}
           onSave={async (patch) => {
-            await api.updateConnection(dialog.conn.id, patch);
+            const res = await api.updateConnection(dialog.conn.id, patch);
             setDialog(null);
-            await refresh();
+            const n = res.revoked_approvals;
+            setNotice(n > 0 ? `Connection saved. ${n} ${n === 1 ? "approval" : "approvals"} revoked.` : "Connection saved.");
+            await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ["project-changes", project.id] }), qc.invalidateQueries({ queryKey: ["changes"] })]);
           }}
         />
       )}
@@ -302,6 +310,11 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
           </div>
         )}
       </form>
+      {notice && (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      )}
     </Section>
   );
 }

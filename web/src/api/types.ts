@@ -142,7 +142,8 @@ export interface Api {
   updateChange(id: string, expectedVersion: number, meta: { title?: string; intent?: string }): Promise<ChangeStep>;
   /** Deletes a draft (author or DBA; draft or linted only). */
   deleteChange(id: string, expectedVersion: number): Promise<void>;
-  updateConnection(id: string, patch: ConnectionPatch): Promise<Connection>;
+  /** A new DSN revokes the live approvals bound to the environment; the result says how many. */
+  updateConnection(id: string, patch: ConnectionPatch): Promise<Connection & { revoked_approvals: number }>;
   deleteConnection(id: string): Promise<void>;
   /** Removes a budget (DBA); proofs of the project become stale. Returns the remaining budgets. */
   deleteBudget(projectId: string, invariant: string): Promise<Budget[]>;

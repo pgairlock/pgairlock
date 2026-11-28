@@ -157,7 +157,7 @@ export interface paths {
         delete: operations["delete-connection"];
         options?: never;
         head?: never;
-        /** Change an environment (DBA) */
+        /** Change an environment (DBA); a new DSN revokes its live approvals */
         patch: operations["update-connection"];
         trace?: never;
     };
@@ -441,6 +441,17 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        ConnectionUpdateView: {
+            /** @description masked; the secret is never returned */
+            dsn: string;
+            env: string;
+            /** Format: int64 */
+            id: number;
+            kind: string;
+            /** Format: int64 */
+            revoked_approvals: number;
+            system_identifier?: string;
+        };
         ConnectionView: {
             /** @description masked; the secret is never returned */
             dsn: string;
@@ -507,6 +518,15 @@ export interface components {
         };
         EnvChangeView: {
             data: components["schemas"]["ChangeView"];
+            diagnostics: components["schemas"]["Diagnostics"];
+            error: components["schemas"]["Error"];
+            hints: string[] | null;
+            next_action?: string;
+            ok: boolean;
+            recovery: string[] | null;
+        };
+        EnvConnectionUpdateView: {
+            data: components["schemas"]["ConnectionUpdateView"];
             diagnostics: components["schemas"]["Diagnostics"];
             error: components["schemas"]["Error"];
             hints: string[] | null;
@@ -1298,7 +1318,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EnvConnectionView"];
+                    "application/json": components["schemas"]["EnvConnectionUpdateView"];
                 };
             };
             /** @description Error */

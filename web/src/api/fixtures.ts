@@ -101,6 +101,8 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
   ];
   const budgets = new Map<string, number>([["write_stall_budget.public.customer_interactions", 200]]);
   const files = new Map<string, ChangeFileInput[]>();
+  /** change id → environment its live approval is bound to. */
+  const approvedOn = new Map<string, string>();
   let next = changes.length + 1;
   const isDba = () => viewer.kind === "session" && viewer.role === "dba";
   const listBudgets = () => [...budgets].map(([invariant, budget_ms]) => ({ invariant, budget_ms })).sort((a, b) => a.invariant.localeCompare(b.invariant));
@@ -136,7 +138,9 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
       return structuredClone(c);
     },
     async decide(req: DecisionRequest): Promise<DecisionResult> {
-      return decideFixture(viewer, find(req.change_id), req);
+      const res = decideFixture(viewer, find(req.change_id), req);
+      if (res.ok && req.action !== "reject" && req.environment_id) approvedOn.set(req.change_id, req.environment_id);
+      return res;
     },
     async listProjects() {
       return [project];
@@ -217,7 +221,19 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
       if (patch.env !== undefined) c.env = patch.env;
       if (patch.dsn !== undefined) c.dsn_masked = maskDSN(patch.dsn);
       if (patch.system_identifier !== undefined) c.system_identifier = patch.system_identifier || undefined;
-      return structuredClone(c);
+      let revoked = 0;
+      if (patch.dsn !== undefined) {
+        // A new DSN revokes the live approvals bound to this environment (the change goes stale).
+        for (const [changeId, envId] of [...approvedOn]) {
+          const ch = find(changeId);
+          if (envId !== id || !ch || !ch.request.status.startsWith("approved")) continue;
+          ch.request.status = "stale";
+          ch.version += 1;
+          approvedOn.delete(changeId);
+          revoked++;
+        }
+      }
+      return { ...structuredClone(c), revoked_approvals: revoked };
     },
     async deleteConnection(id) {
       if (!isDba()) refuse("role_required_dba");

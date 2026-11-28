@@ -36,6 +36,13 @@ type ConnectionView struct {
 	SystemIdentifier string `json:"system_identifier,omitempty"`
 }
 
+// ConnectionUpdateView is a connection after an edit and the number of live
+// approvals the edit revoked (a new DSN revokes those bound to the environment).
+type ConnectionUpdateView struct {
+	ConnectionView
+	RevokedApprovals int `json:"revoked_approvals"`
+}
+
 type ChangeView struct {
 	ID          int64         `json:"id"`
 	ProjectID   int64         `json:"project_id"`
@@ -394,11 +401,12 @@ func (s *Server) routes() {
 			SystemIdentifier *string `json:"system_identifier,omitempty" doc:"empty clears it"`
 		}
 	}
-	reg(s, http.MethodPatch, "/connections/{id}", "update-connection", "Change an environment (DBA)", 200,
-		func(ctx context.Context, in *patchConnIn) (*Resp[ConnectionView], error) {
-			c, err := s.app.UpdateConnection(ctx, principal(ctx), in.ID, store.ConnectionPatch{Env: in.Body.Env, DSN: in.Body.DSN,
+	reg(s, http.MethodPatch, "/connections/{id}", "update-connection", "Change an environment (DBA); a new DSN revokes its live approvals", 200,
+		func(ctx context.Context, in *patchConnIn) (*Resp[ConnectionUpdateView], error) {
+			c, revoked, err := s.app.UpdateConnection(ctx, principal(ctx), in.ID, store.ConnectionPatch{Env: in.Body.Env, DSN: in.Body.DSN,
 				SystemIdentifier: in.Body.SystemIdentifier})
-			return ok(ctx, ConnectionView{ID: c.ID, Env: c.Env, Kind: c.Kind, DSN: c.DSNMasked, SystemIdentifier: c.SystemIdentifier}, ""), err
+			return ok(ctx, ConnectionUpdateView{ConnectionView: ConnectionView{ID: c.ID, Env: c.Env, Kind: c.Kind, DSN: c.DSNMasked,
+				SystemIdentifier: c.SystemIdentifier}, RevokedApprovals: revoked}, ""), err
 		})
 	reg(s, http.MethodDelete, "/connections/{id}", "delete-connection", "Remove an environment no approval points at (DBA)", 200,
 		func(ctx context.Context, in *idPath) (*Resp[struct{}], error) {

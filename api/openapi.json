@@ -236,6 +236,40 @@
         ],
         "type": "object"
       },
+      "ConnectionUpdateView": {
+        "additionalProperties": false,
+        "properties": {
+          "dsn": {
+            "description": "masked; the secret is never returned",
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "revoked_approvals": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "system_identifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revoked_approvals",
+          "id",
+          "env",
+          "kind",
+          "dsn"
+        ],
+        "type": "object"
+      },
       "ConnectionView": {
         "additionalProperties": false,
         "properties": {
@@ -475,6 +509,53 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ChangeView"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/Diagnostics"
+          },
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "hints": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_action": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "recovery": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data",
+          "error",
+          "recovery",
+          "hints",
+          "diagnostics"
+        ],
+        "type": "object"
+      },
+      "EnvConnectionUpdateView": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConnectionUpdateView"
           },
           "diagnostics": {
             "$ref": "#/components/schemas/Diagnostics"
@@ -2578,7 +2659,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvConnectionView"
+                  "$ref": "#/components/schemas/EnvConnectionUpdateView"
                 }
               }
             },
@@ -2595,7 +2676,7 @@
             "description": "Error"
           }
         },
-        "summary": "Change an environment (DBA)"
+        "summary": "Change an environment (DBA); a new DSN revokes its live approvals"
       }
     },
     "/me": {

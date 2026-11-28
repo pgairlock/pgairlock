@@ -339,7 +339,8 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
     },
 
     async updateConnection(id, patch) {
-      return toConnection(await call<S["ConnectionView"]>("PATCH", `/connections/${Number(id)}`, patch));
+      const c = await call<S["ConnectionUpdateView"]>("PATCH", `/connections/${Number(id)}`, patch);
+      return { ...toConnection(c), revoked_approvals: c.revoked_approvals };
     },
 
     async deleteConnection(id) {

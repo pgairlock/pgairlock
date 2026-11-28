@@ -260,3 +260,18 @@ func Idempotency(stored *IdempotencyRecord, bodySHA string) (replay bool, err er
 		return false, Refuse(CodeIdempotencyKeyReused)
 	}
 }
+
+// ConnectionEditRevokesApprovals reports whether an environment edit revokes the
+// live approvals bound to it: only a new DSN does (it changes which database
+// the approval would apply to). A new display name or system identifier alone
+// does not; approvals keep the system identifier they recorded.
+func ConnectionEditRevokesApprovals(envChanged, dsnChanged, systemIdentifierChanged bool) bool {
+	_, _ = envChanged, systemIdentifierChanged
+	return dsnChanged
+}
+
+// ApprovalRevocable reports whether a change in status s holds a live approval
+// that has not been executed yet (approved or approved with exception; never deployed).
+func ApprovalRevocable(s Status) bool {
+	return s == Approved || s == ApprovedWithException
+}

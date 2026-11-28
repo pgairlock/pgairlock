@@ -355,18 +355,18 @@ func (a *App) authorizeConnection(ctx context.Context, p auth.Principal, connID 
 }
 
 // UpdateConnection changes an environment (DBA). The DSN is never returned.
-func (a *App) UpdateConnection(ctx context.Context, p auth.Principal, connID int64, patch store.ConnectionPatch) (store.Connection, error) {
+func (a *App) UpdateConnection(ctx context.Context, p auth.Principal, connID int64, patch store.ConnectionPatch) (store.Connection, int, error) {
 	if err := a.authorizeConnection(ctx, p, connID); err != nil {
-		return store.Connection{}, err
+		return store.Connection{}, 0, err
 	}
 	if (patch.Env != nil && *patch.Env == "") || (patch.DSN != nil && *patch.DSN == "") {
-		return store.Connection{}, invalid("env and dsn cannot be empty")
+		return store.Connection{}, 0, invalid("env and dsn cannot be empty")
 	}
-	c, err := a.st.UpdateConnection(ctx, a.actor(ctx, p), connID, patch)
+	c, revoked, err := a.st.UpdateConnection(ctx, a.actor(ctx, p), connID, patch)
 	if errors.Is(err, store.ErrDuplicateEnv) {
-		return c, invalid("an environment with this name already exists in the project")
+		return c, 0, invalid("an environment with this name already exists in the project")
 	}
-	return c, err
+	return c, revoked, err
 }
 
 // DeleteConnection removes an environment (DBA) that no approval points at.
