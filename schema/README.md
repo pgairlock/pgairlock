@@ -34,16 +34,18 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - a supported non-budget invariant fails its predicate over observations of its subject, whatever the stated status says: `no_invalid_index` needs `invalid_indexes_after_repair` = 0, `old_app_queries_ok` needs `old_app_query_errors` = 0, `rows_preserved` needs `row_count_before` = `row_count_after`, `data_preserved` needs every `table_checksum_before` sha to equal every `table_checksum_after` sha. A lower-bound count `v` means "at least `v`": `rows_preserved` is red as soon as the counts cannot be equal (before ≥ 1000, after 999), amber while they could be;
 - an attack `broke` a required invariant, or an invariant the proof does not declare;
 - a `held` attack's evidence fails the predicate (or the declared budget) of the invariant the attack names, when that invariant is required or not declared;
-- a `create_index_concurrently` statement runs in a file (`statements[].file`) that is `transactional`. JSON Schema cannot cross-reference files, so only code checks this.
+- a `create_index_concurrently` statement runs in a file (`statements[].file`) that is `transactional`, or names a repeated file name of which any copy is `transactional`. JSON Schema cannot cross-reference files, so only code checks this.
 
 **Amber** when the proof is not red and any of these holds:
 - a required invariant is `unobserved`, has no evidence, cites an observation that does not exist, or has no usable applicable measurement (wrong type, probe or subject);
-- cited evidence has a value that is negative or not a finite JSON number: counts and durations are never negative, so such a value is unusable, never "zero" or "within budget";
+- cited evidence has a value that is negative or not a JSON number (e.g. NaN): counts and durations are never negative, so such a value is unusable, never "zero" or "within budget". Values compare exactly on their decimal literal, whatever the exponent: `1e999999999` ms is over every budget and is a nonzero count (red), `1e-1000` is a nonzero count;
 - a required invariant rests on a lower-bound value that is within budget: the real stall could be longer;
 - a stall budget (`*_stall_budget`) has no `budget_ms` (the schema also rejects this), a `*_stall_budget` kind other than `read_stall_budget` / `write_stall_budget` has no probe in code, a supported predicate kind has no matching measurement for its subject, or a non-budget kind has no predicate in code (unverified);
 - a trial's `observation_ids` cites a missing or ambiguous observation;
 - any observation carries an `error`. A failed probe, sampler or connection is never read as a short stall;
 - two observations share an id (both are then ignored as ambiguous, whatever their order; `proof.ValidateObservations` names them);
+- two invariants share an id: each copy is still evaluated, but neither is used for lookups (statement coverage, an attack's budget), whatever their order;
+- two files share a name (`change.files[].name` must be unique);
 - a statement `requires` an invariant kind, and for some subject in its `subjects` there is no invariant `<kind>.<subject>`, or that invariant is marked optional, or the statement lists no subjects (the schema also requires at least one);
 - an attack is `inconclusive`, an attack that a statement `requires` was not run, or a `held` attack cites no evidence, a missing, failed or unusable observation, or evidence that does not measure the invariant it names (unrelated type, wrong subject). A contradiction on an invariant declared optional is amber, not red;
 - a statement names no file, or a file that is not in `change.files`;
