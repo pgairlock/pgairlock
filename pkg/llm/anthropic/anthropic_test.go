@@ -16,7 +16,7 @@ func TestProvider_StructuredOutputRequest(t *testing.T) {
 	var got map[string]any
 	var key string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key = r.Header.Get("X-Api-Key")
+		key = r.Header.Get("Authorization")
 		b, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(b, &got)
 		w.Header().Set("Content-Type", "application/json")
@@ -36,7 +36,7 @@ func TestProvider_StructuredOutputRequest(t *testing.T) {
 	if res.Text != `{"answer":"ok"}` || res.InputTokens != 80 || res.OutputTokens != 20 || res.ReportedCostUSD != nil {
 		t.Fatalf("response %+v", res)
 	}
-	if key != "sk-ant-test" {
+	if key != "Bearer sk-ant-test" {
 		t.Fatalf("api key header %q", key)
 	}
 	oc, _ := got["output_config"].(map[string]any)
