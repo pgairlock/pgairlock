@@ -46,4 +46,9 @@ pr '["change:new"]' "$checks_ok" "$two";                                        
 pr '["change:reuse","change:new"]' "$checks_ok" "$two";                                          expect refuse "two change labels"
 jq -n --argjson c "$checks_ok" --argjson m "$one" '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", body:"- [x] reuse", labels:[], statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; expect refuse "no change label (body checkbox ignored)"
 (unset PGAIRLOCK_REVIEW_AUTHOR; pr '[]' "$checks_ok" "$one"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; rc=$?; [[ $rc != 0 && ! -s "$FAKE_MERGE_LOG" ]]) && echo "ok   no trusted identity configured refuses" || { echo "FAIL missing trusted identity did not refuse"; fail=1; }
+pr '["change:reuse"]' "$checks_ok" "$one";                                                       expect merge  "change type reuse with one reviewer"
+pr '["change:combine"]' "$checks_ok" "$one";                                                     expect merge  "change type combine with one reviewer"
+pr '[]' "$(jq '. + [{"name":"extra lint","conclusion":"FAILURE"}]' <<<"$checks_ok")" "$one";      expect refuse "non-required check failed"
+pr '[]' "$checks_ok" "$one"; jq '.isDraft=true' "$FAKE_PR_JSON" > "$tmp/d.json" && mv "$tmp/d.json" "$FAKE_PR_JSON"; expect refuse "draft PR"
+pr '[]' "$checks_ok" "$one"; jq '.mergeable="CONFLICTING"' "$FAKE_PR_JSON" > "$tmp/d.json" && mv "$tmp/d.json" "$FAKE_PR_JSON"; expect refuse "not mergeable"
 exit $fail
