@@ -16,8 +16,8 @@ Issue: #57 (refinements)   Spec: `.ai/specs/2026-11-28-rehearsal.md`, `.ai/specs
 
 ## Phases
 - [x] 1. parse (tests first), plan (operation table test first), lint (registry test, RED by breaking a rule)
-- [ ] 2. rehearse + attacks (integration tests first)
-- [ ] 3. dev command, PRs
+- [x] 2. rehearse + attacks (integration tests first)
+- [x] 3. dev command, PRs
 
 ## Progress
 - parse adapter (f4379ba), plan (81fefd0), lint registry and P0 rules.
@@ -27,11 +27,29 @@ Issue: #57 (refinements)   Spec: `.ai/specs/2026-11-28-rehearsal.md`, `.ai/specs
   registry_test.go:61: PGA006: good.sql produced findings [{Rule:PGA006 … ACCESS EXCLUSIVE lock on public.customers without a lock_timeout set earlier in the file}]
   ```
 
+- `data_preserved` predicate in `pkg/proof` (42af881): RED `different checksums: amber` (the kind had no predicate, so a required data_preserved could never be green or red).
+- Attacks (d289088), rehearse (6411bad), dev command (02afc38).
+- Rehearse RED: ATK-005a replaced by a stub that always says held (reverted):
+  ```
+  V3__col.sql: verdict red
+    reason: attack ATK-005a (held, read_stall_budget.public.customer_interactions) broken: O-12 is 1496.512 ms, budget 200 ms
+  rehearse_integration_test.go:138: ATK-005a = held, want broke
+  ```
+  The stub cannot turn the proof green: ComputeVerdict re-checks the held attack's own evidence.
+- GREEN, pass^3 locally: plain index (1M) red, CIC (1M) amber (ATK-003 missing), ADD COLUMN red via ATK-005a, ADD COLUMN + `lock_timeout '50ms'` green.
+
 ## Decisions / open questions
 - The parser adapter exposes parser-neutral facts (`parse.Statement`); `plan` never imports the parser (AGENTS.md).
 - A parsed statement that the operation table does not model (e.g. `UPDATE`) is `unknown` like a parse error: the proof cannot be green.
 - Statements on a table created earlier in the same file require nothing (no existing data or traffic to protect).
 - Multiple ALTER TABLE subcommands: one plan statement, operations joined with `+`, strongest lock, union of requirements.
+- Index tests run on the 1M-row template: on the 100k fixture a plain build blocks writes for ~40 ms, under the 200 ms budget, so the budget alone cannot be red there (an honest result, but not the bar).
+- CIC is amber, not green, by the spec: ATK-003 is required and P1. A CIC change is never green until ATK-003 ships.
+- ADD COLUMN with `SET lock_timeout = '50ms'` is green: trial stalls ~4 ms, ATK-005a held (DDL gave up with 55P03 after ~42 ms of read stall), rows and data preserved.
+- No workload runs (workload track); the performance trial records `workload_sha` = probes-only, `offered_qps` = `completed_qps` = 0, and `not_checked` says so.
+- ATK-004 is a stub (inconclusive → amber). ATK-003 is not implemented (its requirement makes the proof amber).
+- Attack fixtures are `bad.sql` / `good.sql` at the package root, like lint rules; the guard hook blocks creating `fixtures/` or `invariant*` under `pkg/engine/attack/`, and CODEOWNERS covers the whole directory. Layout to confirm with a maintainer.
+- Helper sessions run as the lab admin, not `pgairlock_attack` (recorded in `not_checked`).
 - A `wip:` commit (7a1f595) exists before the spike merge; it is superseded by f4379ba and disappears with the planned squash merge.
 
 ## Friction log
