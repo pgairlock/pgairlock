@@ -110,18 +110,34 @@ func Evaluate(p Proof) (Verdict, []string) {
 		amber = append(amber, "no required invariant was checked")
 	}
 
+	// requiredAttacks are the attacks some statement requires. A required
+	// attack that broke is a failed requirement, whatever the optional flag
+	// of the invariant it names.
+	requiredAttacks := map[string]bool{}
+	for _, st := range p.Change.Statements {
+		for _, req := range st.Requires {
+			if isAttackID(req) {
+				requiredAttacks[req] = true
+			}
+		}
+	}
+
 	ran := map[string]bool{}
 	for _, atk := range p.Attacks {
 		ran[atk.ID] = true
 		switch atk.Status {
 		case AttackBroke:
-			if _, declared := byID[atk.Invariant]; required[atk.Invariant] || !declared {
+			// The evidence is checked on every path; a self-reported break is
+			// never downgraded below red when it matters (fail closed).
+			amber = append(amber, attackEvidenceGaps(atk, obs)...)
+			_, declared := byID[atk.Invariant]
+			if requiredAttacks[atk.ID] || required[atk.Invariant] || !declared {
 				red = append(red, fmt.Sprintf("attack %s broke %s", atk.ID, atk.Invariant))
 			}
 		case AttackInconclusive:
 			amber = append(amber, fmt.Sprintf("attack %s is inconclusive", atk.ID))
 		case AttackHeld:
-			r, a := heldAttackGaps(atk, byID, obs)
+			r, a := heldAttackGaps(atk, byID, obs, requiredAttacks[atk.ID])
 			red = append(red, r...)
 			amber = append(amber, a...)
 		default:
@@ -200,8 +216,8 @@ func indexObservations(list []Observation) (map[string]Observation, []string) {
 // satisfy the invariant the attack names, checked by kind with the declared
 // invariant's budget when it is declared. A contradiction is red, unusable or
 // unrelated evidence is amber. For an invariant declared optional, a
-// contradiction is only amber (optional invariants never make a proof red).
-func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation) (red, amber []string) {
+// contradiction is only amber, unless a statement requires the attack.
+func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation, requiredAttack bool) (red, amber []string) {
 	if len(atk.Evidence) == 0 {
 		return nil, []string{fmt.Sprintf("attack %s is held but cites no evidence", atk.ID)}
 	}
@@ -214,7 +230,7 @@ func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observ
 	ev, amber := collect(label, atk.Evidence, obs)
 	r, a := verify(label, check, ev)
 	amber = append(amber, a...)
-	if ok && !declared.Required {
+	if ok && !declared.Required && !requiredAttack {
 		return nil, append(amber, r...)
 	}
 	return r, amber
@@ -286,4 +302,15 @@ func concurrentGaps(st Statement, fs []ChangeFile) (red, amber []string) {
 		red = append(red, fmt.Sprintf("statement %d: %s takes %s, but the proof declares %s", st.N, st.Operation, form.lock, st.Lock))
 	}
 	return red, amber
+}
+
+// attackEvidenceGaps: an attack's status rests on its evidence, which must be
+// present, resolve to unique observations and be usable.
+func attackEvidenceGaps(atk Attack, obs map[string]Observation) []string {
+	label := fmt.Sprintf("attack %s (%s, %s)", atk.ID, atk.Status, atk.Invariant)
+	if len(atk.Evidence) == 0 {
+		return []string{label + " cites no evidence"}
+	}
+	_, gaps := collect(label, atk.Evidence, obs)
+	return gaps
 }
