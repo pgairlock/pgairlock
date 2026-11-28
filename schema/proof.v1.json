@@ -191,7 +191,9 @@
         },
         "status": { "enum": ["held", "broken", "unobserved"] },
         "evidence": { "$ref": "#/$defs/observationIds" }
-      }
+      },
+      "if": { "properties": { "id": { "pattern": "^[a-z0-9_]*_stall_budget(\\.|$)" } } },
+      "then": { "required": ["budget_ms"] }
     },
     "attack": {
       "type": "object",

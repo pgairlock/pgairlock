@@ -60,6 +60,11 @@ func Evaluate(p Proof) (Verdict, []string) {
 			}
 			red = append(red, msg)
 		}
+		for _, id := range t.ObservationIDs {
+			if _, ok := obs[id]; !ok {
+				amber = append(amber, fmt.Sprintf("trial %d cites missing or ambiguous observation %s", i+1, id))
+			}
+		}
 	}
 
 	byID := map[string]Invariant{}
@@ -153,57 +158,6 @@ func applies(inv Invariant, o Observation) bool {
 		return o.Type == k.obsType && o.Probe == k.probe
 	}
 	return strings.HasSuffix(o.Type, "_ms")
-}
-
-func evaluateInvariant(inv Invariant, obs map[string]Observation) (red, amber []string) {
-	switch inv.Status {
-	case StatusBroken:
-		red = append(red, fmt.Sprintf("required invariant %s is broken", inv.ID))
-	case StatusUnobserved:
-		amber = append(amber, fmt.Sprintf("required invariant %s is unobserved", inv.ID))
-	case StatusHeld:
-	default:
-		amber = append(amber, fmt.Sprintf("required invariant %s has unknown status %q", inv.ID, inv.Status))
-	}
-	if len(inv.Evidence) == 0 {
-		return red, append(amber, fmt.Sprintf("required invariant %s has no evidence", inv.ID))
-	}
-	measured := 0
-	for _, id := range inv.Evidence {
-		o, ok := obs[id]
-		if !ok {
-			amber = append(amber, fmt.Sprintf("required invariant %s cites missing or ambiguous observation %s", inv.ID, id))
-			continue
-		}
-		if !usable(o) {
-			continue // reported as an observation error; a failed probe is never a short stall
-		}
-		if inv.BudgetMS == nil {
-			measured++
-			continue
-		}
-		if !applies(inv, o) {
-			continue // supplementary evidence: allowed, never compared to the budget
-		}
-		measured++
-		budget := float64(*inv.BudgetMS)
-		switch {
-		case *o.Value > budget:
-			bound := ""
-			if o.LowerBound {
-				bound = "at least "
-			}
-			red = append(red, fmt.Sprintf("required invariant %s broken: %s is %s%g ms, budget %d ms",
-				inv.ID, id, bound, *o.Value, *inv.BudgetMS))
-		case o.LowerBound:
-			amber = append(amber, fmt.Sprintf("required invariant %s incomplete: %s is a lower bound (%g ms) within budget %d ms",
-				inv.ID, id, *o.Value, *inv.BudgetMS))
-		}
-	}
-	if measured == 0 {
-		amber = append(amber, fmt.Sprintf("required invariant %s has no usable applicable measurement", inv.ID))
-	}
-	return red, amber
 }
 
 // heldAttackGaps: a held attack must cite at least one observation, and every

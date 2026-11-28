@@ -31,11 +31,14 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - the migration did not complete in some trial (`migration_completed: false`);
 - a required invariant is `broken`;
 - an *applicable* evidence observation exceeds the invariant's `budget_ms`, whatever the stated status says. A lower-bound value counts here only if it already exceeds the budget. An observation applies to a budget invariant `<kind>.<subject>` when its subject matches and, for `read_stall_budget` / `write_stall_budget`, it is a `probe_stall_ms` from the `read` / `write` probe (other budget kinds accept any `*_ms` type). Other evidence is supplementary: allowed, never compared to the budget;
+- a supported non-budget invariant fails its predicate over observations of its subject, whatever the stated status says: `no_invalid_index` needs `invalid_indexes_after_repair` = 0, `old_app_queries_ok` needs `old_app_query_errors` = 0, `rows_preserved` needs `row_count_before` = `row_count_after`;
 - an attack `broke` a required invariant, or an invariant the proof does not declare.
 
 **Amber** when the proof is not red and any of these holds:
 - a required invariant is `unobserved`, has no evidence, cites an observation that does not exist, or has no usable applicable measurement (wrong type, probe or subject);
 - a required invariant rests on a lower-bound value that is within budget: the real stall could be longer;
+- a stall budget (`*_stall_budget`) has no `budget_ms` (the schema also rejects this), a supported predicate kind has no matching measurement for its subject, or a non-budget kind has no predicate in code (unverified);
+- a trial's `observation_ids` cites a missing or ambiguous observation;
 - any observation carries an `error`. A failed probe, sampler or connection is never read as a short stall;
 - two observations share an id (both are then ignored as ambiguous, whatever their order; `proof.ValidateObservations` names them);
 - a statement `requires` an invariant kind, and for some subject in its `subjects` there is no invariant `<kind>.<subject>`, or that invariant is marked optional, or the statement lists no subjects;
