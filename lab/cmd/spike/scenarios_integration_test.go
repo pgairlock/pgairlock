@@ -46,10 +46,16 @@ func adminConn(t *testing.T) *pgx.Conn {
 	if err := golden.EnsureTestTemplate(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := clone.CleanupStale(ctx, a, clone.Prefix+"it_spike_"); err != nil {
-		t.Fatal(err)
-	}
 	return a
+}
+
+// dropOwn removes a clone this test itself names, left over from an earlier
+// killed run (plain DROP: never forces, never sweeps by prefix).
+func dropOwn(t *testing.T, a *pgx.Conn, name string) {
+	t.Helper()
+	if _, err := a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()); err != nil {
+		t.Fatalf("drop leftover %s: %v", name, err)
+	}
 }
 
 // runSteps surfaces a failing statement as an error (and stops), and the run is incomplete.
@@ -59,6 +65,7 @@ func TestRunStepsSurfacesSQLError(t *testing.T) {
 		Run: func(ctx context.Context, e env) ([]Step, *Sync, error) {
 			return runSteps(ctx, e, "ALTER TABLE customers ADD COLUMN name text", "SELECT 1")
 		}}
+	dropOwn(t, a, clone.Prefix+"it_spike_tbad_1")
 	rep := Report{}
 	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+"it_spike_", bad, 1, env{}, itBaseline, itTail, &rep)
 	if !strings.Contains(rr.Error, "42701") {
@@ -94,6 +101,7 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 			_, err = c.Exec(ctx, "CREATE DATABASE "+ident)
 			return nil, nil, err
 		}}
+	dropOwn(t, a, clone.Prefix+"spike_tblock_1")
 	scenarios = append(scenarios, replacing)
 	t.Cleanup(func() {
 		scenarios = scenarios[:len(scenarios)-1]
@@ -135,6 +143,7 @@ func TestOpenConnectionDoesNotBlockDrop(t *testing.T) {
 			blocker = c
 			return nil, nil, err
 		}}
+	dropOwn(t, a, clone.Prefix+"spike_topen_1")
 	scenarios = append(scenarios, blocking)
 	t.Cleanup(func() {
 		scenarios = scenarios[:len(scenarios)-1]
@@ -156,6 +165,7 @@ func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
 	a := adminConn(t)
 	ctx := context.Background()
 	name := clone.Prefix + "it_spike_convoy_early"
+	dropOwn(t, a, name)
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name); err != nil {
 		t.Fatal(err)
 	}

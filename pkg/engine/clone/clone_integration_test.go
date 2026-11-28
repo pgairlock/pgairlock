@@ -5,6 +5,7 @@ package clone_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -13,6 +14,15 @@ import (
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 )
+
+// dropOwn removes a database this test itself names, left over from an earlier
+// killed run (plain DROP by exact name: never forces, never sweeps by prefix).
+func dropOwn(t *testing.T, a *pgx.Conn, name string) {
+	t.Helper()
+	if _, err := a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()); err != nil {
+		t.Fatalf("drop leftover %s: %v", name, err)
+	}
+}
 
 func admin(t *testing.T) *pgx.Conn {
 	t.Helper()
@@ -37,7 +47,7 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
 	name := clone.Prefix + "it_create"
-	_, _ = clone.CleanupStale(ctx, a, name)
+	dropOwn(t, a, name)
 
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
@@ -144,8 +154,9 @@ func exists(t *testing.T, a *pgx.Conn, name string) bool {
 	return ok
 }
 
-// Finding 1: cleanup takes the same lease, so it can never drop the clone of an active rehearsal.
-func TestCleanupStaleDoesNotDropActiveClone(t *testing.T) {
+// Finding 1: listing leftovers takes the same lease, so an active rehearsal's
+// clone is never reported as a leftover.
+func TestLeftoversBusyWhileCloneActive(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
 	active := clone.Prefix + "it_active_a"
@@ -159,19 +170,19 @@ func TestCleanupStaleDoesNotDropActiveClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close(ctx)
-	dropped, err := clone.CleanupStale(ctx, b, clone.Prefix+"it_active_")
+	left, err := clone.Leftovers(ctx, b, clone.Prefix+"it_active_")
 	if !errors.Is(err, clone.ErrLeaseBusy) {
-		t.Fatalf("cleanup from a second session while the lease is held: err = %v, want clone_lease_busy", err)
+		t.Fatalf("leftovers from a second session while the lease is held: err = %v, want clone_lease_busy", err)
 	}
-	if len(dropped) != 0 || !exists(t, a, active) {
-		t.Fatalf("cleanup dropped the active clone (dropped=%v)", dropped)
+	if len(left) != 0 || !exists(t, a, active) {
+		t.Fatalf("active clone reported or dropped (left=%v)", left)
 	}
-	// The holder itself must not clean up its own active clone either.
-	if _, err := clone.CleanupStale(ctx, a, clone.Prefix+"it_active_"); !errors.Is(err, clone.ErrLeaseBusy) {
-		t.Fatalf("cleanup by the lease holder: err = %v, want clone_lease_busy", err)
+	// The holder itself does not see its own active clone as a leftover either.
+	if _, err := clone.Leftovers(ctx, a, clone.Prefix+"it_active_"); !errors.Is(err, clone.ErrLeaseBusy) {
+		t.Fatalf("leftovers by the lease holder: err = %v, want clone_lease_busy", err)
 	}
 	if !exists(t, a, active) {
-		t.Fatal("active clone dropped by its own session's cleanup")
+		t.Fatal("active clone dropped")
 	}
 }
 
@@ -260,7 +271,7 @@ func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
 	name := clone.Prefix + "it_oid"
-	_, _ = clone.CleanupStale(ctx, a, name)
+	dropOwn(t, a, name)
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
 		t.Fatal(err)
@@ -288,46 +299,42 @@ func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
 	}
 }
 
-func TestCleanupStale(t *testing.T) {
+// Review #96 blocker (data loss): a name prefix does not establish ownership,
+// and without a lease table nothing records a database as ours. Leftovers
+// reports every prefix-matching database and drops none: an unrecorded,
+// populated, unconnected one; one with an open session (which keeps it); and
+// an abandoned clone whose creating session is gone.
+func TestLeftoversReportsAndDropsNothing(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	prefix := clone.Prefix + "it_stale_"
-	for _, n := range []string{prefix + "a", prefix + "b"} {
-		if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{n}.Sanitize()+" TEMPLATE "+golden.TestTemplate); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dropped, err := clone.CleanupStale(ctx, a, prefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(dropped) != 2 {
-		t.Fatalf("dropped = %v", dropped)
-	}
-	if _, err := clone.CleanupStale(ctx, a, "pgairlock_golden"); !errors.Is(err, clone.ErrBadName) {
-		t.Fatalf("prefix outside clone namespace must be refused: %v", err)
-	}
-}
-
-// Review #96 blocker: a name prefix does not establish ownership. A database
-// that matches the prefix but was not created through a lease, with a session
-// on it, survives cleanup with its session; an abandoned clone (its creating
-// session closed, nobody connected) is still removed.
-func TestCleanupStaleNeverForcesUnrecordedDatabase(t *testing.T) {
-	a := admin(t)
-	ctx := context.Background()
-	prefix := clone.Prefix + "it_unrec_"
-	unrelated, abandoned := prefix+"inuse", prefix+"abandoned"
-	for _, n := range []string{unrelated, abandoned} {
-		_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()+" WITH (FORCE)")
+	prefix := clone.Prefix + "it_left_"
+	populated, inuse, abandoned := prefix+"a_populated", prefix+"b_inuse", prefix+"c_abandoned"
+	all := []string{populated, inuse, abandoned}
+	for _, n := range all {
+		dropOwn(t, a, n)
 	}
 	t.Cleanup(func() {
-		for _, n := range []string{unrelated, abandoned} {
+		for _, n := range all {
 			_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()+" WITH (FORCE)")
 		}
 	})
 
-	// Abandoned clone: created through the lease by a session that then went away.
+	// Unrecorded and populated (a copy of the test template's rows), nobody connected.
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{populated}.Sanitize()+" TEMPLATE "+golden.TestTemplate); err != nil {
+		t.Fatal(err)
+	}
+	// Unrecorded, with an open session.
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{inuse}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := a.Config().Copy()
+	cfg.Database = inuse
+	user, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = user.Close(context.Background()) })
+	// Abandoned: created through the lease by a session that then went away.
 	creator, err := pgx.ConnectConfig(ctx, a.Config())
 	if err != nil {
 		t.Fatal(err)
@@ -337,31 +344,33 @@ func TestCleanupStaleNeverForcesUnrecordedDatabase(t *testing.T) {
 	}
 	_ = creator.Close(ctx)
 
-	// Unrelated database that only happens to match the prefix, with an open session.
-	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{unrelated}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	cfg := a.Config().Copy()
-	cfg.Database = unrelated
-	user, err := pgx.ConnectConfig(ctx, cfg)
+	left, err := clone.Leftovers(ctx, a, prefix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = user.Close(context.Background()) })
-
-	dropped, err := clone.CleanupStale(ctx, a, prefix)
-	if err == nil {
-		t.Fatal("cleanup must report the database it could not drop")
+	if fmt.Sprint(left) != fmt.Sprint(all) {
+		t.Fatalf("leftovers = %v, want %v", left, all)
 	}
-	t.Logf("cleanup reported: %v", err)
-	if len(dropped) != 1 || dropped[0] != abandoned {
-		t.Fatalf("dropped = %v, want only the abandoned clone %s", dropped, abandoned)
+	for _, n := range all {
+		if !exists(t, a, n) {
+			t.Fatalf("%s was dropped", n)
+		}
 	}
-	var exists bool
-	if err := a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, unrelated).Scan(&exists); err != nil || !exists {
-		t.Fatalf("unrecorded database %s was dropped (exists=%v, err=%v)", unrelated, exists, err)
+	var rows int64
+	pcfg := a.Config().Copy()
+	pcfg.Database = populated
+	pc, err := pgx.ConnectConfig(ctx, pcfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close(ctx)
+	if err := pc.QueryRow(ctx, `SELECT count(*) FROM customer_interactions`).Scan(&rows); err != nil || rows == 0 {
+		t.Fatalf("populated database lost its rows (rows=%d, err=%v)", rows, err)
 	}
 	if err := user.Ping(ctx); err != nil {
-		t.Fatalf("the session on the unrecorded database was terminated: %v", err)
+		t.Fatalf("the session on %s was terminated: %v", inuse, err)
+	}
+	if _, err := clone.Leftovers(ctx, a, "pgairlock_golden"); !errors.Is(err, clone.ErrBadName) {
+		t.Fatalf("prefix outside clone namespace must be refused: %v", err)
 	}
 }

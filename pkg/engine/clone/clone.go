@@ -137,19 +137,18 @@ func Drop(ctx context.Context, admin *pgx.Conn, name string) error {
 	return errors.Join(clearOwner(ctx, admin), releaseLease(ctx, admin))
 }
 
-// CleanupStale takes the lease, drops all non-template databases whose name
+// Leftovers takes the lease, lists the non-template databases whose name
 // starts with prefix (which itself must start with Prefix), and releases the
-// lease. While any session holds the lease (an active clone), it returns
-// ErrLeaseBusy and drops nothing.
+// lease. It drops nothing and ends no session. While any session holds the
+// lease (an active clone), it returns ErrLeaseBusy.
 //
-// A matching name does not establish ownership: nothing records which of these
-// databases this package created (ownership lives only in the creating
-// session, see Drop). So cleanup never uses WITH (FORCE) and never ends a
-// session: it plain-drops each match, and a database still in use (an
-// abandoned clone someone is connected to, or an unrelated database that only
-// shares the prefix) fails with 55006, is left in place with its sessions and
-// is reported in the returned error.
-func CleanupStale(ctx context.Context, admin *pgx.Conn, prefix string) (dropped []string, err error) {
+// A matching name does not establish ownership: nothing on this server records
+// which databases this package created (ownership lives only in the creating
+// session, which Drop checks by name and OID). A leftover may be an abandoned
+// clone or an unrelated database that only shares the prefix, so callers report
+// leftovers and a human removes them. Lease-recorded cleanup replaces this once
+// clones are recorded in a lease table.
+func Leftovers(ctx context.Context, admin *pgx.Conn, prefix string) (names []string, err error) {
 	if !strings.HasPrefix(prefix, Prefix) {
 		return nil, fmt.Errorf("%w: prefix %q must start with %q", ErrBadName, prefix, Prefix)
 	}
@@ -162,19 +161,7 @@ func CleanupStale(ctx context.Context, admin *pgx.Conn, prefix string) (dropped 
 	if err != nil {
 		return nil, err
 	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	var errs []error
-	for _, n := range names {
-		if _, err := admin.PgConn().Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()).ReadAll(); err != nil { // never FORCE: see above
-			errs = append(errs, fmt.Errorf("clone: drop stale %s: %w", n, err))
-			continue
-		}
-		dropped = append(dropped, n)
-	}
-	return dropped, errors.Join(errs...)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func checkName(name string) error {
