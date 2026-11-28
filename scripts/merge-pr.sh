@@ -1,22 +1,37 @@
 #!/usr/bin/env bash
 # Deterministic merge gate for the maintainer's orchestrator. Merges a PR only if:
-#   - all required checks are green,
-#   - label ai-review:passed is present and ai-review:changes is absent,
-#   - risk:high PRs carry two independent review comments (marker <!-- ai-review:* -->),
+#   - every required check is present and green (enforced here while branch rulesets are unavailable),
+#   - label ai-review:changes is absent and trusted approval markers exist for the CURRENT head commit,
+#   - risk:high PRs carry approvals from two distinct reviewers,
 #   - the PR is not a draft and is mergeable.
 # Agents never call this script; the deny rule in .claude/settings.json blocks direct `gh pr merge` for them.
 set -euo pipefail
 pr="$1"
-j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments)"
+j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
+head_sha="$(jq -r .headRefOid <<<"$j")"
 labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .isDraft <<<"$j")" == "false" ]] || { echo "refuse: draft"; exit 1; }
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
 bad="$(jq -r '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
-[[ ",$labels," == *",ai-review:passed,"* ]] || { echo "refuse: missing ai-review:passed"; exit 1; }
+# Branch rulesets are unavailable for private repositories on the free plan, so required checks are enforced here.
+required=("build + unit" "integration (postgres 17)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
+for c in "${required[@]}"; do
+  ok="$(jq --arg c "$c" '[.statusCheckRollup[] | select((.name // .context) == $c) | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
+  (( ok >= 1 )) || { echo "refuse: required check missing or not green: $c"; exit 1; }
+done
 [[ ",$labels," != *",ai-review:changes,"* ]] || { echo "refuse: ai-review:changes present"; exit 1; }
-if [[ ",$labels," == *",risk:high,"* ]]; then
-  n="$(jq '[.comments[].body | select(test("<!-- ai-review:(codex|second) approve -->"))] | length' <<<"$j")"
-  (( n >= 2 )) || { echo "refuse: risk:high needs two independent approvals (have $n)"; exit 1; }
-fi
-gh pr merge "$pr" --squash --delete-branch
+# Approvals are comment markers posted by the trusted maintainer identity and bound to the reviewed head commit:
+#   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
+# A push after review invalidates them. risk:high (and change type `new`) needs two distinct reviewers.
+trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
+n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
+      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha) | .r] | unique | length' <<<"$j")"
+need=1; [[ ",$labels," == *",risk:high,"* ]] && need=2
+# Change type comes from exactly one maintainer-set label change:{reuse,combine,expand,new}; `new` needs two reviewers.
+ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$j")"
+[[ "$ct" =~ ^change:(reuse|combine|expand|new)$ ]] || { echo "refuse: exactly one change:* label required (have '${ct}')"; exit 1; }
+[[ "$ct" == "change:new" ]] && need=2
+(( n >= need )) || { echo "refuse: needs $need approval(s) from distinct trusted reviewers for head $head_sha (have $n)"; exit 1; }
+# Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
+gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"

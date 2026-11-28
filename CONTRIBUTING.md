@@ -8,7 +8,8 @@
 5. **Pull request** using the template (evidence card, change type, merge danger). Conventional Commit title.
 6. **Checks**: build, unit, integration (Postgres 17), private-check, gitleaks, govulncheck, harness, CodeQL.
 7. **Independent review** in a fresh context against the spec and `.ai/review-checklist.md`. `risk:high` and `new` changes need two independent reviewers. Review notes are suggestions to verify, not orders.
-8. **Squash merge** by a maintainer once checks and reviews pass.
+8. **Converge.** Review rounds 1–3: accepted findings are fixed. From round 4 only **blockers** block the merge (exploitable security flaw, data loss, or a verdict or gate that can report success when it should not); remaining majors are filed as follow-up issues by the maintainer. Maintainer decisions (accepted / rejected with evidence / follow-up issue) are posted as a trusted comment bound to the head commit and passed to the reviewer as data. Claims about PostgreSQL behaviour are verified against a real server before acting on them.
+9. **Squash merge** by a maintainer through `scripts/merge-pr.sh` once checks and reviews pass.
 
 ## Local setup
 ```
