@@ -32,10 +32,10 @@ func (p *Provider) Name() string { return "anthropic" }
 
 func (p *Provider) Complete(ctx context.Context, r llm.ProviderRequest) (llm.ProviderResponse, error) {
 	params := sdk.MessageNewParams{
-		Model:     sdk.Model(r.Model),
-		MaxTokens: r.MaxTokens,
-		System:    []sdk.TextBlockParam{{Text: r.System}},
-		Messages:  []sdk.MessageParam{sdk.NewUserMessage(sdk.NewTextBlock(r.User))},
+		Model:        sdk.Model(r.Model),
+		MaxTokens:    r.MaxTokens,
+		System:       []sdk.TextBlockParam{{Text: r.System}},
+		Messages:     []sdk.MessageParam{sdk.NewUserMessage(sdk.NewTextBlock(r.User))},
 		OutputConfig: sdk.OutputConfigParam{Format: sdk.JSONOutputFormatParam{Schema: r.Schema}},
 	}
 	// Sampling temperature is not set: the v2 Messages params have no temperature field;

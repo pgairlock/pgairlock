@@ -18,6 +18,9 @@ var files embed.FS
 //go:embed examples/*.json
 var exampleFS embed.FS
 
+// Raw returns a schema file's bytes, e.g. Raw("adversary-output.v1.json").
+func Raw(name string) ([]byte, error) { return files.ReadFile(name) }
+
 // Example returns a valid example document, e.g. Example("proof-green.json").
 func Example(name string) ([]byte, error) { return exampleFS.ReadFile("examples/" + name) }
 

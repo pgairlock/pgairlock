@@ -32,7 +32,7 @@ func TestProvider_StrictJSONSchemaRequestAndCost(t *testing.T) {
 	p := New(Config{Name: "openrouter", BaseURL: srv.URL + "/api/v1", APIKey: "sk-or-test"})
 	res, err := p.Complete(context.Background(), llm.ProviderRequest{
 		Model: "openai/gpt-x", System: "# system", User: "data", SchemaName: "answer",
-		Schema: map[string]any{"type": "object", "additionalProperties": false, "required": []any{"answer"}, "properties": map[string]any{"answer": map[string]any{"type": "string"}}},
+		Schema:    map[string]any{"type": "object", "additionalProperties": false, "required": []any{"answer"}, "properties": map[string]any{"answer": map[string]any{"type": "string"}}},
 		MaxTokens: 300, Temperature: 0,
 	})
 	if err != nil {
