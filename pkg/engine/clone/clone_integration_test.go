@@ -308,3 +308,60 @@ func TestCleanupStale(t *testing.T) {
 		t.Fatalf("prefix outside clone namespace must be refused: %v", err)
 	}
 }
+
+// Review #96 blocker: a name prefix does not establish ownership. A database
+// that matches the prefix but was not created through a lease, with a session
+// on it, survives cleanup with its session; an abandoned clone (its creating
+// session closed, nobody connected) is still removed.
+func TestCleanupStaleNeverForcesUnrecordedDatabase(t *testing.T) {
+	a := admin(t)
+	ctx := context.Background()
+	prefix := clone.Prefix + "it_unrec_"
+	unrelated, abandoned := prefix+"inuse", prefix+"abandoned"
+	for _, n := range []string{unrelated, abandoned} {
+		_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()+" WITH (FORCE)")
+	}
+	t.Cleanup(func() {
+		for _, n := range []string{unrelated, abandoned} {
+			_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()+" WITH (FORCE)")
+		}
+	})
+
+	// Abandoned clone: created through the lease by a session that then went away.
+	creator, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clone.CreateFromTemplate(ctx, creator, golden.TestTemplate, abandoned); err != nil {
+		t.Fatal(err)
+	}
+	_ = creator.Close(ctx)
+
+	// Unrelated database that only happens to match the prefix, with an open session.
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{unrelated}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := a.Config().Copy()
+	cfg.Database = unrelated
+	user, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = user.Close(context.Background()) })
+
+	dropped, err := clone.CleanupStale(ctx, a, prefix)
+	if err == nil {
+		t.Fatal("cleanup must report the database it could not drop")
+	}
+	t.Logf("cleanup reported: %v", err)
+	if len(dropped) != 1 || dropped[0] != abandoned {
+		t.Fatalf("dropped = %v, want only the abandoned clone %s", dropped, abandoned)
+	}
+	var exists bool
+	if err := a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, unrelated).Scan(&exists); err != nil || !exists {
+		t.Fatalf("unrecorded database %s was dropped (exists=%v, err=%v)", unrelated, exists, err)
+	}
+	if err := user.Ping(ctx); err != nil {
+		t.Fatalf("the session on the unrecorded database was terminated: %v", err)
+	}
+}
