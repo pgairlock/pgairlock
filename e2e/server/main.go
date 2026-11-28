@@ -154,11 +154,19 @@ func seedDB(ctx context.Context, st *store.Store, pw string) (Seed, error) {
 	if err != nil {
 		return s, err
 	}
-	s.Projects["a"], s.Projects["b"] = pa.ID, pb.ID
-	// The fake engine's proofs check this budget; a proof's budgets must be the
-	// project's (manifest) budgets, so the project needs it configured.
-	if err := st.SetBudget(ctx, admin, pa.ID, fakeBudgetKey, fakeBudgetMS); err != nil {
+	// A second team A project for tests that change manifest inputs (a budget change stales every
+	// proof of its project, so it must not run against the project the approval tests use).
+	pa2, err := st.CreateProject(ctx, admin, teamA.ID, "ledger")
+	if err != nil {
 		return s, err
+	}
+	s.Projects["a"], s.Projects["a2"], s.Projects["b"] = pa.ID, pa2.ID, pb.ID
+	// The fake engine's proofs check this budget; a proof's budgets must be the
+	// project's (manifest) budgets, so the projects need it configured.
+	for _, id := range []int64{pa.ID, pa2.ID} {
+		if err := st.SetBudget(ctx, admin, id, fakeBudgetKey, fakeBudgetMS); err != nil {
+			return s, err
+		}
 	}
 	env, err := st.CreateConnection(ctx, admin, store.ConnectionInput{ProjectID: pa.ID, Env: "staging", Kind: store.KindLabTarget,
 		DSN: "postgres://app:not-a-real-password@staging.invalid/orders", SystemIdentifier: "7300000000000000001"})

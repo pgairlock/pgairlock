@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 export const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8081';
 
 export interface Seed {
-  projects: { a: number; b: number };
+  projects: { a: number; a2: number; b: number };
   users: { developer: string; dba: string; dbaB: string };
   foreign_change: string;
   environment_a: number;
