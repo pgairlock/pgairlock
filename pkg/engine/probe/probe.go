@@ -58,25 +58,68 @@ type Runner struct {
 type running struct {
 	target  Target
 	cfg     *pgx.ConnConfig
+	opts    Options
 	conn    *pgx.Conn // nil after the connection was found broken
 	sql     string
 	mu      sync.Mutex
 	samples []Sample
 }
 
+// Options configures a Runner. Zero values take the defaults.
+type Options struct {
+	Interval         time.Duration // DefaultInterval
+	StatementTimeout time.Duration // server-side bound per probe, DefaultStatementTimeout
+	// ConnectTimeout bounds each (re)connect, DefaultConnectTimeout.
+	ConnectTimeout time.Duration
+	// ClientMargin is added to StatementTimeout for the client-side deadline
+	// of one execution, so a server or network that stops responding still
+	// ends the sample (as an error) instead of hanging; DefaultClientMargin.
+	ClientMargin time.Duration
+}
+
+// Client-side defaults. ClientMargin also bounds a rollback recovery and a close.
+const (
+	DefaultConnectTimeout = 5 * time.Second
+	DefaultClientMargin   = 2 * time.Second
+)
+
+func (o Options) withDefaults() Options {
+	if o.Interval <= 0 {
+		o.Interval = DefaultInterval
+	}
+	if o.StatementTimeout <= 0 {
+		o.StatementTimeout = DefaultStatementTimeout
+	}
+	if o.ConnectTimeout <= 0 {
+		o.ConnectTimeout = DefaultConnectTimeout
+	}
+	if o.ClientMargin <= 0 {
+		o.ClientMargin = DefaultClientMargin
+	}
+	return o
+}
+
+// MaxSample bounds one sample: a close and reconnect, one execution with its
+// client deadline, and a rollback recovery or close. Stop returns within
+// about this bound.
+func (o Options) MaxSample() time.Duration {
+	o = o.withDefaults()
+	return o.ConnectTimeout + o.StatementTimeout + 4*o.ClientMargin
+}
+
 // Start opens one connection per target (with statement_timeout set),
 // runs one warm-up execution per probe and starts sampling every interval.
 // Warm-up failures (for example, a missing sentinel row) abort Start.
 func Start(ctx context.Context, cfg *pgx.ConnConfig, targets []Target, interval, statementTimeout time.Duration) (*Runner, error) {
-	if interval <= 0 {
-		interval = DefaultInterval
-	}
-	if statementTimeout <= 0 {
-		statementTimeout = DefaultStatementTimeout
-	}
-	r := &Runner{interval: interval, stop: make(chan struct{})}
+	return StartWith(ctx, cfg, targets, Options{Interval: interval, StatementTimeout: statementTimeout})
+}
+
+// StartWith is Start with all options.
+func StartWith(ctx context.Context, cfg *pgx.ConnConfig, targets []Target, o Options) (*Runner, error) {
+	o = o.withDefaults()
+	r := &Runner{interval: o.Interval, stop: make(chan struct{})}
 	for _, t := range targets {
-		p, err := newRunning(ctx, cfg, t, statementTimeout)
+		p, err := newRunning(ctx, cfg, t, o)
 		if err != nil {
 			r.closeAll()
 			return nil, err
@@ -90,11 +133,13 @@ func Start(ctx context.Context, cfg *pgx.ConnConfig, targets []Target, interval,
 	return r, nil
 }
 
-func newRunning(ctx context.Context, cfg *pgx.ConnConfig, t Target, statementTimeout time.Duration) (*running, error) {
+func newRunning(ctx context.Context, cfg *pgx.ConnConfig, t Target, o Options) (*running, error) {
+	o = o.withDefaults()
 	c := cfg.Copy()
-	c.RuntimeParams["statement_timeout"] = fmt.Sprint(statementTimeout.Milliseconds())
+	c.RuntimeParams["statement_timeout"] = fmt.Sprint(o.StatementTimeout.Milliseconds())
 	c.RuntimeParams["application_name"] = "pgairlock_probe_" + string(t.Kind)
-	p := &running{target: t, cfg: c, sql: probeSQL(t)}
+	c.ConnectTimeout = o.ConnectTimeout
+	p := &running{target: t, cfg: c, opts: o, sql: probeSQL(t)}
 	if err := p.connect(ctx); err != nil {
 		return nil, fmt.Errorf("probe %s: connect: %w", t, err)
 	}
@@ -167,8 +212,9 @@ func (r *Runner) loop(p *running) {
 // this sample, and a failed reconnect is recorded as this sample's error.
 func (p *running) sampleOnce(sched time.Time) Sample {
 	started := time.Now()
-	// No caller context: a probe is never cancelled mid-flight by the
-	// runner; statement_timeout bounds it.
+	// No caller context: a probe is never cancelled by the runner. The
+	// server bounds it with statement_timeout, and the client-side deadlines
+	// below bound it when the server or network stops responding.
 	ctx := context.Background()
 	var lowerBound bool
 	var err error
@@ -185,6 +231,8 @@ func (p *running) sampleOnce(sched time.Time) Sample {
 }
 
 func (p *running) connect(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, p.opts.ConnectTimeout)
+	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, p.cfg)
 	if err != nil {
 		return err
@@ -195,15 +243,35 @@ func (p *running) connect(ctx context.Context) error {
 
 func (p *running) close() {
 	if p.conn != nil {
-		_ = p.conn.Close(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), p.opts.ClientMargin)
+		_ = p.conn.Close(ctx)
+		cancel()
 		p.conn = nil
 	}
 }
 
-// exec runs the probe once. It returns lowerBound=true when statement_timeout fired.
-// After an error the connection must be idle (no open transaction) before the
-// next sample: see restoreIdle.
-func (p *running) exec(ctx context.Context) (bool, error) {
+// exec runs the probe once under a client-side deadline of statement_timeout
+// plus ClientMargin. It returns lowerBound=true when statement_timeout fired.
+// A client deadline means the connection stopped responding: the sample is an
+// error and the connection is dropped, so the next sample replaces it.
+// After any other error the connection must be idle before the next sample:
+// see restoreIdle.
+func (p *running) exec(parent context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(parent, p.opts.StatementTimeout+p.opts.ClientMargin)
+	defer cancel()
+	lowerBound, err := p.execOnce(ctx)
+	if err != nil && ctx.Err() != nil {
+		p.close()
+		return false, fmt.Errorf("probe %s: no response within the client deadline %v, connection will be replaced: %w",
+			p.target, p.opts.StatementTimeout+p.opts.ClientMargin, err)
+	}
+	if err != nil {
+		err = p.restoreIdle(err)
+	}
+	return lowerBound, err
+}
+
+func (p *running) execOnce(ctx context.Context) (bool, error) {
 	var err error
 	switch p.target.Kind {
 	case Read:
@@ -223,9 +291,6 @@ func (p *running) exec(ctx context.Context) (bool, error) {
 	}
 	var pgErr *pgconn.PgError
 	lowerBound := errors.As(err, &pgErr) && pgErr.Code == "57014" // query_canceled by statement_timeout
-	if err != nil {
-		err = p.restoreIdle(err)
-	}
 	return lowerBound, err
 }
 
@@ -238,7 +303,10 @@ func (p *running) restoreIdle(err error) error {
 		return err
 	}
 	if p.conn.PgConn().TxStatus() != 'I' {
-		if _, rerr := p.conn.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll(); rerr != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), p.opts.ClientMargin)
+		_, rerr := p.conn.PgConn().Exec(ctx, "ROLLBACK").ReadAll()
+		cancel()
+		if rerr != nil {
 			p.close()
 			return errors.Join(err, fmt.Errorf("probe %s: rollback failed, connection will be replaced: %w", p.target, rerr))
 		}

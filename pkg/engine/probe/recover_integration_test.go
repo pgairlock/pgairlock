@@ -48,7 +48,7 @@ func TestBrokenConnectionIsReplacedBeforeNextSample(t *testing.T) {
 	cfg := cloneCfg(t, "it_probe_broken")
 	ctx := context.Background()
 	for _, k := range []Kind{Read, Write} {
-		p, err := newRunning(ctx, cfg, Target{Kind: k, Table: "customer_interactions", Key: golden.SentinelID, Column: "kind"}, DefaultStatementTimeout)
+		p, err := newRunning(ctx, cfg, Target{Kind: k, Table: "customer_interactions", Key: golden.SentinelID, Column: "kind"}, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
