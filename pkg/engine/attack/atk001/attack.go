@@ -58,8 +58,7 @@ func references(sql, table string) bool {
 // Run applies the migration on a fresh clone, then runs every catalog query
 // that references a touched table, each inside BEGIN … ROLLBACK. Held: 0
 // errors. Broke: any error; the report names query id and SQLSTATE.
-func (atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: proof.AttackParams{}, Invariant: Invariant}
+func selectQueries(env attack.Env) []attack.Query {
 	var selected []attack.Query
 	for _, q := range env.OldQueries {
 		for _, t := range env.Plan.Subjects() {
@@ -69,11 +68,20 @@ func (atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 			}
 		}
 	}
-	ids := make([]any, 0, len(selected))
-	for _, q := range selected {
+	return selected
+}
+
+func (atk) Params(env attack.Env, _ string) proof.AttackParams {
+	ids := []any{}
+	for _, q := range selectQueries(env) {
 		ids = append(ids, q.ID)
 	}
-	res.Params["query_ids"] = ids
+	return proof.AttackParams{"query_ids": ids}
+}
+
+func (a atk) Run(ctx context.Context, env attack.Env, subject string) proof.Attack {
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, subject), Invariant: Invariant}
+	selected := selectQueries(env)
 	if len(selected) == 0 {
 		res.Report = "Tried the previous-version queries, expected at least one to reference a touched table, got none (catalog empty or unrelated)."
 		return res

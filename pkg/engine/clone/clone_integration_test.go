@@ -291,6 +291,9 @@ func TestCleanupStale(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
 	prefix := clone.Prefix + "it_stale_"
+	if _, err := clone.CleanupStale(ctx, a, prefix); err != nil { // leftovers of an interrupted run
+		t.Fatalf("pre-clean: %v", err)
+	}
 	for _, n := range []string{prefix + "a", prefix + "b"} {
 		if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{n}.Sanitize()+" TEMPLATE "+golden.TestTemplate); err != nil {
 			t.Fatal(err)

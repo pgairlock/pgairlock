@@ -27,10 +27,15 @@ type Migration struct {
 // Env is what the rehearsal gives an attack. Every attack gets its own clone.
 type Env struct {
 	Plan     plan.Plan
-	BudgetMS int64
-	Probe    probe.Options
-	// NewClone creates a fresh clone for this attack and returns its config and a drop function.
+	BudgetMS int64 // default budget
+	// Budgets overrides the budget per invariant id (e.g. read_stall_budget.public.t).
+	Budgets map[string]int64
+	Probe   probe.Options
+	// NewClone creates a fresh clone for this attack and returns its config
+	// (as the least-privilege rehearse role) and a drop function.
 	NewClone func(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, error)
+	// ProbeConfig returns cfg with the probe role's credentials.
+	ProbeConfig func(cfg *pgx.ConnConfig) *pgx.ConnConfig
 	// Observer is a connection outside the clone, for pg_stat_activity.
 	Observer *pgx.Conn
 	// Migrate executes the forward file as authored on conn.
@@ -51,6 +56,14 @@ type Query struct {
 	SQL string
 }
 
+// Budget returns the budget for an invariant id.
+func (e Env) Budget(invariant string) int64 {
+	if v, ok := e.Budgets[invariant]; ok {
+		return v
+	}
+	return e.BudgetMS
+}
+
 // Fixtures are an attack's documentation and its bad and good migrations.
 type Fixtures struct {
 	Doc, Bad, Good string
@@ -61,6 +74,9 @@ type Attack interface {
 	ID() string
 	// Subjects returns the tables of the plan the attack runs on (empty: not applicable).
 	Subjects(p plan.Plan) []string
+	// Params returns the parameters a run on subject uses (catalog defaults,
+	// with env.Params overrides); they are recorded in the manifest before the run.
+	Params(env Env, subject string) proof.AttackParams
 	Run(ctx context.Context, env Env, subject string) proof.Attack
 	Fixtures() Fixtures
 }

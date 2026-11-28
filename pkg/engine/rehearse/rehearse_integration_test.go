@@ -39,11 +39,21 @@ func admin(t *testing.T, opts golden.Options) *pgx.Conn {
 	return a
 }
 
+// roles ensures the least-privilege lab roles; the config file lives outside the repository.
+func roles(t *testing.T, a *pgx.Conn) *rehearse.Roles {
+	t.Helper()
+	cfg, err := golden.EnsureRoles(context.Background(), a, labtest.RolesConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &rehearse.Roles{Rehearse: rehearse.Credential(cfg.Rehearse), Probe: rehearse.Credential(cfg.Probe)}
+}
+
 func rehearseFile(t *testing.T, opts golden.Options, name, sql string) proof.Proof {
 	t.Helper()
 	a := admin(t, opts)
 	res, err := rehearse.Run(context.Background(), rehearse.Options{
-		Admin: a, Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
+		Admin: a, Roles: roles(t, a), Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
 		Forward:    rehearse.File{Name: name, SQL: sql},
 		HoldMS:     1500,
 		OldQueries: []attack.Query{{ID: "q001", SQL: "SELECT id, name FROM customers WHERE id = 0"}},
@@ -110,19 +120,33 @@ func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	}
 }
 
-// R-AC7: CONCURRENTLY in a no-transaction file holds the write budget. The
-// proof is amber, not green: ATK-003 is required for CIC and not shipped yet
-// (spec: its absence makes a CIC change amber, never green).
-func TestRehearse_ConcurrentIndexNotRed(t *testing.T) {
+// R-AC7 + ATK-003: CONCURRENTLY in a no-transaction file holds the write
+// budget, and ATK-003 interrupts the build, finds the invalid index and
+// recovers (DROP INDEX CONCURRENTLY + retry): the proof is green.
+func TestRehearse_ConcurrentIndexIsGreenWhenItRecovers(t *testing.T) {
 	p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
-	if p.Verdict != proof.VerdictAmber {
-		t.Fatalf("verdict %s, want amber:\n%s", p.Verdict, reasonsOf(p))
+	if p.Verdict != proof.VerdictGreen {
+		t.Fatalf("verdict %s, want green:\n%s", p.Verdict, reasonsOf(p))
 	}
-	if r := reasonsOf(p); !strings.Contains(r, "requires attack ATK-003, which was not run") {
-		t.Fatalf("amber must come from the missing ATK-003, got:\n%s", r)
+	if attackStatus(p, "ATK-003") != proof.AttackHeld {
+		t.Fatalf("ATK-003 = %s, want held", attackStatus(p, "ATK-003"))
+	}
+	if inv := invariant(p, "no_invalid_index.public.customer_interactions"); inv.Status != proof.StatusHeld || len(inv.Evidence) < 2 {
+		t.Fatalf("no_invalid_index %+v, want held with cancel and repair evidence", inv)
 	}
 	if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
 		t.Fatalf("write budget %+v, want held", inv)
+	}
+}
+
+// ATK-003 bad fixture: a unique index over duplicates cannot be recovered by a retry.
+func TestRehearse_ConcurrentUniqueIndexOnDuplicatesIsRed(t *testing.T) {
+	p := rehearseFile(t, golden.TestOptions, "V2__uniq.sql", "-- pgairlock:no-transaction\nCREATE UNIQUE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
+	if p.Verdict != proof.VerdictRed {
+		t.Fatalf("verdict %s, want red", p.Verdict)
+	}
+	if s := attackStatus(p, "ATK-003"); s == proof.AttackHeld {
+		t.Fatal("ATK-003 must not hold for an index that cannot be rebuilt")
 	}
 }
 
@@ -177,5 +201,72 @@ func TestRehearse_UnknownStatementIsNotGreen(t *testing.T) {
 	p := rehearseFile(t, golden.TestOptions, "V5__x.sql", "SET lock_timeout = '50ms';\nUPDATE customers SET name = name WHERE id = 0;\n")
 	if p.Verdict == proof.VerdictGreen {
 		t.Fatal("a statement the plan does not model must not be green")
+	}
+}
+
+// Security regression: the migration runs as pgairlock_rehearse, so statements
+// that need superuser or a dangerous predefined role fail with a permission
+// error (42501), the migration is red, and nothing happens outside the clone.
+func TestRehearse_MigrationRunsWithLeastPrivilege(t *testing.T) {
+	a := admin(t, golden.TestOptions)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = a.Exec(ctx, "ALTER SYSTEM RESET log_min_duration_statement")
+		_, _ = a.Exec(ctx, "SELECT pg_reload_conf()")
+	})
+	cases := map[string]string{
+		"copy_to_program":  "COPY (SELECT 1) TO PROGRAM 'id'",
+		"create_extension": "CREATE EXTENSION dblink",
+		"alter_system":     "ALTER SYSTEM SET log_min_duration_statement = 12345",
+		"drop_golden":      "DROP DATABASE " + golden.TestTemplate,
+		"set_role":         "SET ROLE postgres",
+		"read_file":        "SELECT pg_read_file('/etc/passwd')",
+	}
+	for name, stmt := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := rehearseFile(t, golden.TestOptions, "V9__"+name+".sql", "-- pgairlock:no-transaction\n"+stmt+";\n")
+			if p.Verdict != proof.VerdictRed {
+				t.Fatalf("verdict %s, want red", p.Verdict)
+			}
+			for _, tr := range p.Trials {
+				if tr.MigrationCompleted || !strings.Contains(tr.MigrationError, "SQLSTATE 42501") {
+					t.Fatalf("%s trial: completed=%v error=%q, want a 42501 permission error", tr.Kind, tr.MigrationCompleted, tr.MigrationError)
+				}
+			}
+		})
+	}
+	// Nothing changed outside the clones.
+	var tmpl bool
+	if err := a.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, golden.TestTemplate).Scan(&tmpl); err != nil || !tmpl {
+		t.Fatalf("golden template damaged: %v %v", tmpl, err)
+	}
+	var auto int
+	_ = a.QueryRow(ctx, `SELECT count(*) FROM pg_file_settings WHERE name = 'log_min_duration_statement' AND setting = '12345'`).Scan(&auto)
+	if auto != 0 {
+		t.Fatal("ALTER SYSTEM reached the server configuration")
+	}
+	var ext int
+	_ = a.QueryRow(ctx, `SELECT count(*) FROM pg_extension WHERE extname = 'dblink'`).Scan(&ext)
+	if ext != 0 {
+		t.Fatal("dblink installed in the maintenance database")
+	}
+}
+
+// Probes connect as pgairlock_probe and migrations as pgairlock_rehearse, never as the admin.
+func TestRehearse_SessionsUseLabRoles(t *testing.T) {
+	check := `DO $$ BEGIN
+  IF current_user <> 'pgairlock_rehearse' OR session_user <> 'pgairlock_rehearse' THEN
+    RAISE EXCEPTION 'migration runs as %/%', current_user, session_user; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pgairlock_probe_%') THEN
+    RAISE EXCEPTION 'no probe session'; END IF;
+  IF EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pgairlock_probe_%' AND usename <> 'pgairlock_probe') THEN
+    RAISE EXCEPTION 'a probe runs as another role'; END IF;
+END $$`
+	sql := "-- pgairlock:no-transaction\nSET lock_timeout = '50ms';\n" + check + ";\nALTER TABLE customers ADD COLUMN segment text;\n"
+	p := rehearseFile(t, golden.TestOptions, "V8__who.sql", sql)
+	for _, tr := range p.Trials {
+		if tr.Kind == proof.TrialPerformance && !tr.MigrationCompleted {
+			t.Fatalf("performance trial: %s", tr.MigrationError)
+		}
 	}
 }
