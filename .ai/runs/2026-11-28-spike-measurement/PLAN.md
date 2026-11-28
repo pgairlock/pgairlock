@@ -19,15 +19,24 @@ Issue: n.a. (spike)   Spec: technical contract sections 3, 4.3, 4.5, 4.6   Branc
 - Proof that will be captured: `results.json` + Markdown table from `lab/cmd/spike`, test output.
 
 ## Phases
-- [ ] 1. failing tests (RED): stats unit tests, clone + probe integration tests
-- [ ] 2. implementation (GREEN): labgen, clone, probe, spike
-- [ ] 3. run the spike (2M, then 5M if time allows), REPORT.md
+- [x] 1. failing tests (RED): stats unit tests, clone + probe integration tests
+- [x] 2. implementation (GREEN): labgen, clone, probe, spike
+- [x] 3. run the spike (2M, then 5M if time allows), REPORT.md
 
 ## Progress
 <!-- one line per step: time, what, commit sha -->
+- plan committed (1d44c1d)
+- labgen + golden package, determinism integration test (b90c836)
+- clone package: FILE_COPY clone, advisory-lock lease, stale cleanup, refusal of non-templates (4919f3c)
+- probe package: stats unit tests first (RED: build failed), then runner + integration tests (5d7105b)
+- spike command S1-S5 (0c10fa3)
+- spike run at 2M and 5M rows, 3 runs each; REPORT.md
 
 ## Decisions / open questions
 - The lab Postgres for this spike is the Docker container on 127.0.0.1:55432 (as instructed for this task), not native Homebrew PG as the contract prefers. Docker VM noise is recorded in the report.
 - Lease: `pg_try_advisory_lock` on the admin connection (the contract says "lease in the state DB"; the state DB does not exist yet).
 
 ## Friction log
+- The pre-commit gitleaks Docker fallback scans 0 commits in a worktree (the container cannot resolve the worktree's .git file) and does not fail. Local secret scanning is silently skipped in worktrees.
+- `go mod tidy` resolved pgx v5.13.0; the contract lists v5.11.
+- Integration tests share the cluster-wide clone lease and the `pgairlock_golden_it` template, so they need `-p 1`.
