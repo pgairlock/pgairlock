@@ -1,0 +1,88 @@
+package proof
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestCanonicalJSON(t *testing.T) {
+	in := map[string]any{"b": 1, "a": []any{map[string]any{"z": true, "y": "<&>"}}, "c": nil}
+	got, err := CanonicalJSON(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"a":[{"y":"<&>","z":true}],"b":1,"c":null}`
+	if string(got) != want {
+		t.Fatalf("CanonicalJSON = %s, want %s", got, want)
+	}
+	// Raw JSON with whitespace and unsorted keys canonicalizes the same way.
+	raw := json.RawMessage("{ \"c\" : null,\n \"b\": 1, \"a\": [ {\"z\": true, \"y\": \"<&>\"} ] }")
+	got2, err := CanonicalJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got2) != want {
+		t.Fatalf("CanonicalJSON(raw) = %s, want %s", got2, want)
+	}
+}
+
+func TestDigestExcludesItsOwnField(t *testing.T) {
+	p := greenProof()
+	d1, err := Digest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ProofDigest = d1
+	d2, _ := Digest(p)
+	if d1 != d2 {
+		t.Fatalf("digest depends on proof_digest: %s vs %s", d1, d2)
+	}
+}
+
+func TestDigestChangesWithContent(t *testing.T) {
+	base, _ := Digest(greenProof())
+	mutations := map[string]func(p *Proof){
+		"observation value": func(p *Proof) { p.Observations[0].Value = f64(41) },
+		"verdict":           func(p *Proof) { p.Verdict = VerdictAmber },
+		"manifest sha":      func(p *Proof) { p.ManifestSHA = sha('9') },
+		"ai note":           func(p *Proof) { p.AINotes = []AINote{{Text: "x", Cites: []string{"O-1"}}} },
+		"not checked":       func(p *Proof) { p.NotChecked = []NotChecked{{What: "a", Why: "b"}} },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			p := greenProof()
+			mutate(&p)
+			if d, _ := Digest(p); d == base {
+				t.Fatalf("changing %s did not change the digest", name)
+			}
+		})
+	}
+}
+
+// A proof built in Go with nil slices and the same proof decoded from JSON
+// must have the same digest and serialize lists as [] (never null).
+func TestDigestNilSlicesEqualEmpty(t *testing.T) {
+	p := greenProof()
+	p.Warnings, p.NotChecked, p.AINotes, p.Runs = nil, nil, nil, nil
+	p.Invariants[0].Evidence = nil
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Proof
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	d1, _ := Digest(p)
+	d2, _ := Digest(back)
+	if d1 != d2 {
+		t.Fatal("nil vs empty slices change the digest")
+	}
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	for _, k := range []string{"warnings", "not_checked", "ai_notes", "runs"} {
+		if _, ok := m[k].([]any); !ok {
+			t.Errorf("%s serialized as %v, want []", k, m[k])
+		}
+	}
+}
