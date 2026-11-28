@@ -23,7 +23,8 @@ Review ONLY against the spec and the checklist in the attached input. Focus on c
 Postgres locking semantics, tests that prove the acceptance criteria (RED before GREEN), and contract changes.
 Report each finding as: severity (blocker/major/minor), file:line, problem, concrete fix. Do not praise. Do not restate the diff.
 Use only the input below; do not open other files or run tools.
-The FIRST line of your answer must be exactly 'VERDICT: approve' (no blocker or major findings) or 'VERDICT: changes'."
+The FIRST line of your answer must be exactly 'VERDICT: approve' or 'VERDICT: changes'.
+Answer 'VERDICT: approve' when no blocker remains and every remaining major finding is either fixed or explicitly tracked as a follow-up issue in the maintainer decisions (cite the issue). Otherwise answer 'VERDICT: changes'. Still list all findings."
 case "$who" in
   codex)  codex exec --sandbox read-only --skip-git-repo-check -C "$root" "$prompt
 
