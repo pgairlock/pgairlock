@@ -28,6 +28,8 @@ Out of scope (v0.1):
 1. `pgairlock lab init` builds `golden` from the seeded generator, then runs `ALTER DATABASE golden IS_TEMPLATE true ALLOW_CONNECTIONS false`.
 2. Before cloning, the engine verifies the source is the registered lab template: connection kind `lab_golden`, `pg_database.datistemplate = true` and `datallowconn = false`. Any other source fails with `source_not_lab_template`. The engine never calls `pg_terminate_backend` (or `DROP DATABASE … WITH (FORCE)`) on a source database.
 3. A lease row in the state database grants one clone at a time per lab server. A second rehearsal waits for the lease (bounded by `lease_wait_timeout`, placeholder 10 min, then `environment_error`, exit 5). The lease has a heartbeat; an expired lease may be taken over.
+   - **Fencing**: every grant (first acquisition or takeover) assigns a new `fencing_token` from a monotonically increasing sequence. The holder passes its token to every clone operation (create, apply settings, run migration, start trial, attack, drop, heartbeat). Each operation first runs, in the state database, `UPDATE clone_leases SET heartbeat_at=now() WHERE server=$1 AND fencing_token=$2 AND expires_at>now()`; 0 rows → the operation is refused with `lease_lost` and the worker stops without touching any database.
+   - **Takeover**: a new holder may take an expired lease only after reconciling it: it drops the previous holder's recorded clone (`DROP DATABASE … WITH (FORCE)`, allowed because the clone is ours and recorded in the lease) and confirms it no longer exists in `pg_database`. Only then is the new `fencing_token` written and ownership granted. A stale holder that resumes later fails its next fenced check and cannot act on the new clone.
 4. The clone is created from database `postgres` with a dedicated credential holding only `CREATEDB` (`pgairlock_clone`): `CREATE DATABASE pgairlock_clone_<cr>_<n> TEMPLATE golden STRATEGY FILE_COPY`. Then clone settings and grants are applied (`pgairlock_rehearse` owns the clone; optional `log_lock_waits=on`, `deadlock_timeout=10ms`). Clone creation time is recorded as an observation.
 5. Cleanup runs on success, failure and interrupt (signal handler), and dropping is limited to names with the `pgairlock_clone_` prefix that are recorded in the lease table. On startup, abandoned clones from expired leases are dropped.
 6. Cloning and measuring are serialized, because the `FILE_COPY` checkpoint disturbs measurement.
@@ -70,7 +72,11 @@ Out of scope (v0.1):
 | `CREATE INDEX CONCURRENTLY` | SHARE UPDATE EXCLUSIVE | `write_stall_budget`, ATK-003, non-transactional file |
 | `ADD COLUMN` (nullable or constant default) | ACCESS EXCLUSIVE (short) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
 | `ADD COLUMN … NOT NULL` without default, `SET NOT NULL` | ACCESS EXCLUSIVE (+ scan) | as above + ATK-001 (old application INSERT) |
-| `ADD CONSTRAINT` FK / CHECK without `NOT VALID` | SHARE ROW EXCLUSIVE on both tables (FK) | `write_stall_budget` of both tables, ATK-005a |
+| `ADD CONSTRAINT … CHECK` without `NOT VALID` | ACCESS EXCLUSIVE on the table (+ full scan; blocks reads and writes) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
+| `ADD CONSTRAINT … CHECK … NOT VALID` | ACCESS EXCLUSIVE on the table (short, no scan) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
+| `ADD CONSTRAINT … FOREIGN KEY` without `NOT VALID` | SHARE ROW EXCLUSIVE on both tables (+ scan; blocks writes, not reads) | `write_stall_budget` of both tables |
+| `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` | SHARE ROW EXCLUSIVE on both tables (short, no scan) | `write_stall_budget` of both tables |
+| `VALIDATE CONSTRAINT` (CHECK or FK) | SHARE UPDATE EXCLUSIVE on the table; FK also ROW SHARE on the referenced table | `read_stall_budget`, `write_stall_budget` of the table (both tables for FK) |
 | `RENAME`, `DROP COLUMN/TABLE`, type change | ACCESS EXCLUSIVE (type change may rewrite) | one-way: ATK-001, ATK-004, or DBA exception |
 | unknown to the parser | — | proof is `amber` |
 
@@ -80,11 +86,11 @@ Every statement of every touched table also requires `rows_preserved` and `data_
 - `schema/proof.json`: `trials[]` (`kind: performance|correctness`, `clone`, `workload_sha`, `offered_qps`, `completed_qps`, `fixture_seed`, `observation_ids`), `observations[]` (`id`, `type`, `probe`, `subject`, `value`, `lower_bound`, `scheduled_at`, `started_at`, `sha`), `invariants[]` (`id`, `required`, `budget_ms`, `status: held|broken|amber`, `evidence`).
 - Observation types introduced: `clone_created_ms`, `probe_stall_ms`, `probe_error`, `probe_gap`, `workload_stats`, `row_count`, `table_checksum`, `migration_statement`, `migration_failed`, `sampler_wait` (attribution).
 - CLI: `pgairlock lab init`, `pgairlock rehearse <cr> [--json]`; exit 0 green, 1 red, 3 amber, 5 environment error.
-- Error codes: `source_not_lab_template`, `lease_timeout`, `migration_failed`.
+- Error codes: `source_not_lab_template`, `lease_timeout`, `lease_lost`, `migration_failed`.
 - Manifest adds: workload sha, QPS, concurrency, fixture seed, budgets, `gap_tolerance_ms`, `server_version_num`, engine version.
 
 ## Data model
-- `clone_leases(server, holder_run, clone_name, acquired_at, heartbeat_at, expires_at)`.
+- `clone_leases(server, holder_run, fencing_token bigint, clone_name, acquired_at, heartbeat_at, expires_at)`; `fencing_token` from a sequence, never reused.
 - `observations(run_id, id, type, subject, value, lower_bound, scheduled_at, started_at, sha, json)`.
 - `lock_budgets(project, table, read_ms, write_ms)`.
 
@@ -93,6 +99,7 @@ Clone
 - **R-AC1** Given `golden` prepared by `lab init`, When a rehearsal starts, Then a clone `pgairlock_clone_<cr>_<n>` is created via `TEMPLATE golden` from database `postgres`, and `clone_created_ms` is an observation.
 - **R-AC2** (invariant) Given a rehearsal that ends with success, an error, or SIGINT, When the server is inspected, Then the clone no longer exists.
 - **R-AC3** Given two rehearsals started at the same time, When the second requests a clone, Then it waits for the lease and starts only after the first released it; at no moment do two clones exist.
+- **R-AC3b** (negative, invariant) Given worker W1 holding the lease with token 7 and paused until the lease expires, When W2 takes over, Then W1's clone is dropped before W2 receives token 8; When W1 resumes and attempts any clone operation, Then it is refused with `lease_lost`, W2's clone is untouched, and W1 drops nothing.
 - **R-AC4** Given an abandoned clone with an expired lease, When pgairlock starts, Then the clone is dropped; a clone with a live lease is not touched.
 - **R-AC5** (negative) Given a source that is not the registered lab template (a regular database, or a template that allows connections), When cloning is requested, Then the call fails with `source_not_lab_template`, no database is created, and no backend on the source is terminated.
 
@@ -103,6 +110,7 @@ Performance trial
 - **R-AC9** (negative) Given a probe error (connection reset, unexpected SQLSTATE) and no stall over budget, When the verdict is computed, Then the invariant is `amber` and the error is an observation; it is never treated as a short stall.
 - **R-AC10** (negative) Given a scheduling gap or an uncovered slot in the migration window, When the verdict is computed, Then the invariant is `amber` (or `broken` if another sample is over budget), never `held`.
 - **R-AC11** Given `ADD CONSTRAINT … FOREIGN KEY` from `orders` to `users`, When the trial runs, Then both tables are probed and both `write_stall_budget` invariants are required.
+- **R-AC11b** Given `ADD CONSTRAINT … CHECK` without `NOT VALID` on a hot table under load, When the trial runs, Then read and write probes both stall during the scan, and `read_stall_budget`, `write_stall_budget` and ATK-005a are required; the `NOT VALID` + `VALIDATE` variant is planned with the weaker locks of its rows.
 - **R-AC12** Given any finished performance trial, When the proof is built, Then it records seed, mix, offered and completed QPS and concurrency, and `not_checked` lists the synthetic-workload limitation.
 
 Correctness trial
@@ -128,10 +136,11 @@ RED first for every row. Unit tests run without a database; integration tests us
 |---|---|---|
 | R-AC1, R-AC2, R-AC4 | `TestClone_CreateAndCleanup`, `TestClone_CleanupOnSignal`, `TestClone_StartupSweep` (`pkg/engine/clone`) | integration |
 | R-AC3 | `TestClone_LeaseSerializes` | integration |
+| R-AC3b | `TestClone_LeaseExpiryOldWorkerRefused` (pause W1 past expiry, W2 takes over, resume W1) | integration |
 | R-AC5 | `TestClone_RefusesNonTemplateSource` (a session held open on the source is still alive afterwards; no new database exists) | integration |
 | R-AC6, R-AC7 | `TestRehearse_PlainIndexBreaksWriteStall`, `TestRehearse_ConcurrentIndexHolds` (pass^3 in CI) (`pkg/engine/rehearse`) | integration |
 | R-AC8–R-AC10 | `TestStallVerdict_*` table test: timeout, error, gap, uncovered slot, all-ok (`pkg/engine/probe`) | unit |
-| R-AC11 | `TestRehearse_ForeignKeyProbesBothTables` | integration |
+| R-AC11, R-AC11b | `TestRehearse_ForeignKeyProbesBothTables`, `TestRehearse_CheckConstraintBlocksReadsAndWrites` | integration |
 | R-AC12 | `TestProof_WorkloadRecordedAndNotChecked` | unit |
 | R-AC13–R-AC16 | `TestCorrectness_ChecksumStableAndNullSafe`, `TestCorrectness_DeclaredBackfill`, `TestCorrectness_LostRowsBreaks`, `TestCorrectness_UndeclaredChangeBreaks` | integration |
 | R-AC17, R-AC18 | `TestExecute_NoInjection` (statement log on clone), `TestExecute_NoTransactionHeader` | integration |
@@ -142,3 +151,4 @@ Evidence from this workload on this clone: not production traffic, data volume, 
 
 ## Changelog
 - 2026-11-28: first draft.
+- 2026-11-28: review round 1: lease fencing token and takeover reconciliation; CHECK, FK, NOT VALID and VALIDATE rows split with their locks.

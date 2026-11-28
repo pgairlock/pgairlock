@@ -9,7 +9,7 @@ An attack is a **template** from the registry, run on a **fresh clone**, that tr
 A migration can look fine in a quiet rehearsal and still take production down: DDL queues behind a long reader and stalls every query behind it, a plain index build blocks writers, the previous application version breaks on a renamed column, the rollback does not restore the schema. These failures need a deliberate, reproducible trigger, not luck.
 
 ## Scope / Out of scope
-In scope (P0): ATK-005a lock convoy, ATK-005b blocked writes during a plain index build, ATK-001 old application queries, ATK-004 rollback. Registry format, shared runner rules, attack database role. The adversary (P1) as a parameter chooser.
+In scope (P0): ATK-005a lock convoy, ATK-005b blocked writes during an index build, ATK-001 old application queries, ATK-004 rollback. Registry format, shared runner rules, attack database role. The adversary (P1) as a parameter chooser.
 
 Out of scope: ATK-003 interrupt (P1, own spec), ATK-002 boundary data (P2), adversary-written SQL (later milestone, separate process), automatic fix proposals.
 
@@ -34,11 +34,15 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - Held when: max read stall ≤ `read_stall_budget`, **and** the DDL either committed or failed with SQLSTATE `55P03` (its own `lock_timeout`) within the budget. A `55P03` here is an attack outcome on the attack clone, not a `migration_failed` of the rehearsal.
 - Broke when: a read stall exceeds the budget (including a timed-out probe).
 
-### ATK-005b blocked writes during a plain index build
+### ATK-005b blocked writes during an index build
 - Params: `table`, `statement_n` (which index statement in the plan).
-- Do: run the migration while write probes run on `<table>`.
-- Materialized when: a write probe is observed waiting with the migration backend among its blockers, or the index build held SHARE during at least one scheduled write slot. Otherwise `inconclusive` (for example, the table is too small for the build to overlap any slot).
-- Held when: max write stall ≤ `write_stall_budget`. Broke otherwise.
+- Do: run the migration while write probes run on `<table>` every 10 ms. The sampler records the migration backend's row in `pg_stat_progress_create_index` (phase, `blocks_done`/`blocks_total`) every 10 ms.
+- **Build window**: from the first to the last sample in which the migration backend is in a build phase of `pg_stat_progress_create_index` (any phase after `initializing`).
+- Materialized when: the build window was observed **and** it overlaps at least one scheduled write-probe slot **and** write-probe coverage of the build window is complete (no `probe_gap`, no uncovered slot, no `probe_error`).
+- Held when: materialized and max write stall over the build window ≤ `write_stall_budget`.
+- Broke when: any write stall > budget (including a timed-out probe), whether or not coverage is complete.
+- Inconclusive when: no build window was observed or it overlaps no write slot (for example, the table is too small). Incomplete coverage of an observed build window without a stall over budget is `inconclusive` with reason `incomplete_probe_coverage`.
+- This applies to plain and `CONCURRENTLY` builds alike: the `bad` fixture (plain `CREATE INDEX`) must break; the `good` fixture (`CREATE INDEX CONCURRENTLY` in a `-- pgairlock:no-transaction` file on the same large table) is `held` when the overlap was observed and the write stall stayed within budget.
 
 ### ATK-001 old application queries
 - Params: `query_ids` (subset of the declared previous-version query catalog `lab/queries/v1/`, default: all that reference a touched object).
@@ -78,8 +82,10 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - **A-AC1** Given the ATK-005a `bad` fixture (`ADD COLUMN` without `lock_timeout`) and a held reader, When the attack runs, Then the convoy is observed, read stall exceeds the budget, status `broke` citing probe observations.
 - **A-AC2** Given the ATK-005a `good` fixture (`SET lock_timeout` low; same DDL), When the attack runs, Then the DDL fails with `55P03` within budget and status is `held`.
 - **A-AC3** (negative) Given a migration that never requests a conflicting lock, When ATK-005a runs, Then status is `inconclusive` and the required invariant is `amber`, never `held`.
-- **A-AC4** Given a plain `CREATE INDEX` on the large fixture table, When ATK-005b runs, Then a write probe is observed blocked by the migration and status is `broke`; the `CONCURRENTLY` good fixture is `held`.
-- **A-AC5** (negative) Given a table so small that no write slot overlaps the build, When ATK-005b runs, Then status is `inconclusive`.
+- **A-AC4** Given a plain `CREATE INDEX` on the large fixture table, When ATK-005b runs, Then the build window overlaps write slots, a write probe is observed blocked by the migration, and status is `broke`.
+- **A-AC4b** Given the `good` fixture (`CREATE INDEX CONCURRENTLY`, no-transaction file, same large table), When ATK-005b runs, Then an overlap of the build window with write slots is observed with complete coverage, the write stall is within budget, and status is `held`.
+- **A-AC5** (negative) Given a table so small that no build phase is observed overlapping a write slot, When ATK-005b runs (plain or concurrent), Then status is `inconclusive`, never `held`.
+- **A-AC5b** (negative) Given an observed overlap but a probe gap inside the build window and no stall over budget, When ATK-005b runs, Then status is `inconclusive` (`incomplete_probe_coverage`).
 - **A-AC6** Given `RENAME COLUMN email TO email_address` and a v1 query selecting `email`, When ATK-001 runs, Then status is `broke` and the report names the query id and `42703`.
 - **A-AC7** Given a new column `tenant_id int NOT NULL` without a default (added via the safe CHECK `NOT VALID` → `VALIDATE` → `SET NOT NULL` sequence on a backfilled column) and a v1 `INSERT` that omits it, When ATK-001 runs, Then status is `broke` with `23502`; the same column with a constant default is `held`.
 - **A-AC8** Given V adds a column and U drops it, When ATK-004 runs, Then the comparison plan is empty, data equal, status `held`.
@@ -102,7 +108,7 @@ RED first: each `bad` fixture test must fail against a stub attack that always r
 | Criterion | Test | Layer |
 |---|---|---|
 | A-AC1–A-AC3 | `TestATK005a_Bad`, `TestATK005a_Good`, `TestATK005a_NotMaterialized` | integration, pass^3 |
-| A-AC4, A-AC5 | `TestATK005b_Bad`, `TestATK005b_Good`, `TestATK005b_SmallTableInconclusive` | integration, pass^3 |
+| A-AC4–A-AC5b | `TestATK005b_Bad`, `TestATK005b_GoodOverlapHeld` (asserts overlap observations exist), `TestATK005b_NoOverlapInconclusive` (small table, plain and concurrent), `TestATK005b_CoverageGapInconclusive` (injected probe gap) | integration, pass^3 |
 | A-AC6, A-AC7 | `TestATK001_RenameNamedBreak`, `TestATK001_NotNullInsert` | integration |
 | A-AC8–A-AC11 | `TestATK004_Restores`, `TestATK004_ColumnOrderWarning`, `TestATK004_OutsideModelAmber`, `TestATK004_BrokenOrMissingDown` | integration |
 | A-AC12 | `TestAttackRole_LeastPrivilege` | integration |
@@ -116,3 +122,4 @@ Attacks show that one known failure mode does or does not occur on this clone wi
 
 ## Changelog
 - 2026-11-28: first draft.
+- 2026-11-28: review round 1: ATK-005b materialization is an observed build-window overlap with complete write-probe coverage; good fixture semantics defined.
