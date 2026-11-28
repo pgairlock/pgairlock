@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
@@ -398,4 +400,38 @@ func TestDraft_HadProofCannotBeEditedOrDeleted(t *testing.T) {
 		t.Fatalf("status %s, want draft", draft.Status)
 	}
 	refused("rejected then edited", draft)
+}
+
+// R08 and the authz matrix: an agent:propose token may edit the title or
+// intent of a draft only when its owner is the author, whatever the owner's
+// role; a human token acts as its owner, so a DBA's human token keeps the DBA
+// exception.
+func TestChange_MetadataEditByTokens(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	dev, agent := w.login("dev@a.test"), w.token(w.agentA) // agentA: agent:propose, owner dbaA, project pa
+	patch := func(c *client, ch changeOut) reply {
+		return c.do("PATCH", fmt.Sprintf("/changes/%d", ch.ID), map[string]any{"expected_version": ch.Version, "title": "renamed"})
+	}
+
+	devDraft := dev.createChange(w.pa.ID)
+	if r := patch(agent, devDraft); r.Status != 403 || r.code() != "author_or_dba_required" {
+		t.Fatalf("DBA-owned agent on another author's draft: %d %s", r.Status, r.Raw)
+	}
+	own := agent.createChange(w.pa.ID) // author_owner = dbaA, the token's owner
+	if r := patch(agent, own); r.Status != 200 {
+		t.Fatalf("agent on its owner's draft: %d %s", r.Status, r.Raw)
+	}
+
+	value, h, err := auth.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.CreateToken(ctx, store.Actor{Kind: store.ActorAdminCLI, Name: "t"}, store.TokenInput{OwnerID: w.dbaA.ID,
+		ProjectID: w.pa.ID, Scope: store.ScopeHuman, Name: "dba human", Hash: h, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := patch(w.token(value), devDraft); r.Status != 200 {
+		t.Fatalf("DBA's human token on a developer's draft: %d %s", r.Status, r.Raw)
+	}
 }
