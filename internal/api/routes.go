@@ -46,12 +46,14 @@ type ChangeView struct {
 	ProofDigest string        `json:"proof_digest,omitempty"`
 	AuthorUser  *int64        `json:"author_user,omitempty"`
 	AuthorToken *int64        `json:"author_token,omitempty"`
+	AuthorOwner int64         `json:"author_owner" doc:"the author, or the owner of the token that authored it (R02)"`
+	UpdatedAt   time.Time     `json:"updated_at"`
 	Findings    []app.Finding `json:"findings,omitempty"`
 }
 
 func changeView(c store.Change) ChangeView {
 	return ChangeView{ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Status: string(c.Status), Version: c.Version,
-		ManifestSHA: c.ManifestSHA, ProofDigest: c.ProofDigest, AuthorUser: c.AuthorUser, AuthorToken: c.AuthorToken}
+		ManifestSHA: c.ManifestSHA, ProofDigest: c.ProofDigest, AuthorUser: c.AuthorUser, AuthorToken: c.AuthorToken, AuthorOwner: c.AuthorOwner, UpdatedAt: c.UpdatedAt}
 }
 
 type FileBody struct {
@@ -69,10 +71,16 @@ func toFiles(in []FileBody) []store.File {
 	return out
 }
 
-func fileViews(in []store.File) []FileBody {
-	out := make([]FileBody, len(in))
+// FileView is a stored migration file with the sha its manifest records.
+type FileView struct {
+	FileBody
+	SHA string `json:"sha"`
+}
+
+func fileViews(in []store.File) []FileView {
+	out := make([]FileView, len(in))
 	for i, f := range in {
-		out[i] = FileBody{Kind: f.Kind, Name: f.Name, SQL: string(f.Body), Transactional: f.Transactional}
+		out[i] = FileView{FileBody: FileBody{Kind: f.Kind, Name: f.Name, SQL: string(f.Body), Transactional: f.Transactional}, SHA: proof.FileSHA(f.Body)}
 	}
 	return out
 }
@@ -295,7 +303,7 @@ func (s *Server) routes() {
 		c, err := s.app.GetChange(ctx, principal(ctx), in.ID)
 		return ok(ctx, changeView(c), ""), err
 	})
-	reg(s, http.MethodGet, "/changes/{id}/files", "get-change-files", "Migration files of a change", 200, func(ctx context.Context, in *idPath) (*Resp[[]FileBody], error) {
+	reg(s, http.MethodGet, "/changes/{id}/files", "get-change-files", "Migration files of a change", 200, func(ctx context.Context, in *idPath) (*Resp[[]FileView], error) {
 		fs, err := s.app.ChangeFiles(ctx, principal(ctx), in.ID)
 		return ok(ctx, fileViews(fs), ""), err
 	})
