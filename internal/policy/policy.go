@@ -120,22 +120,26 @@ func Next(from Status, a Action, verdict proof.Verdict) (Status, error) {
 	return from, Refuse(CodeInvalidTransition)
 }
 
-// isDraft reports whether a change in status s has no proof yet (draft or linted).
-func isDraft(s Status) bool { return s == Draft || s == Linted }
+// isDraft reports whether a change is a draft that never had a proof: status
+// draft or linted, and no proof recorded. The status alone is not enough: a
+// rehearsed change can come back to linted (stale, then lint) or to draft
+// (rejected, then edited) and keeps its proofs.
+func isDraft(s Status, hadProof bool) bool { return (s == Draft || s == Linted) && !hadProof }
 
 // CanDeleteDraft allows deleting a change request only while it is a draft
-// (draft or linted: no proof, no approval). Everything else is invalid_transition.
-func CanDeleteDraft(s Status) error {
-	if isDraft(s) {
+// that never had a proof. Everything else is invalid_transition.
+func CanDeleteDraft(s Status, hadProof bool) error {
+	if isDraft(s, hadProof) {
 		return nil
 	}
 	return Refuse(CodeInvalidTransition)
 }
 
 // CanEditMetadata allows changing the title and intent only while the change is
-// a draft. Title and intent are not manifest inputs, so the status is unchanged.
-func CanEditMetadata(s Status) error {
-	if isDraft(s) {
+// a draft that never had a proof. Title and intent are not manifest inputs, so
+// the status is unchanged.
+func CanEditMetadata(s Status, hadProof bool) error {
+	if isDraft(s, hadProof) {
 		return nil
 	}
 	return Refuse(CodeInvalidTransition)

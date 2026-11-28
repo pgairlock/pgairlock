@@ -30,7 +30,8 @@ type ChangeMeta struct {
 // draftWrite locks the project row (shared) and the change row, checks the
 // version (proof_changed) and the drafts-only rule, runs fn, bumps the version
 // and writes the audit row. Lock order: project, then change (approval spec).
-func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion int64, action string, allowed func(policy.Status) error,
+// A change that ever had a proof is not a draft, whatever its status.
+func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion int64, action string, allowed func(policy.Status, bool) error,
 	fn func(tx pgx.Tx, c Change) error) (Change, error) {
 	var out Change
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -44,7 +45,11 @@ func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion i
 		if c.Version != expectedVersion {
 			return policy.Refuse(policy.CodeProofChanged)
 		}
-		if err := allowed(c.Status); err != nil {
+		var hadProof bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM proofs WHERE cr_id = $1)`, crID).Scan(&hadProof); err != nil {
+			return err
+		}
+		if err := allowed(c.Status, hadProof); err != nil {
 			return err
 		}
 		if err := fn(tx, c); err != nil {

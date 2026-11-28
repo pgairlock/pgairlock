@@ -202,7 +202,7 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
     },
     async updateChange(id, expectedVersion, meta) {
       const c = casLoad(id, expectedVersion);
-      if (c.request.status !== "draft" && c.request.status !== "linted") refuse("invalid_transition");
+      if ((c.request.status !== "draft" && c.request.status !== "linted") || c.request.proof_digest) refuse("invalid_transition");
       if (viewer.user_id !== c.author_owner && !isDba()) refuse("author_or_dba_required");
       if (meta.title !== undefined) c.request.title = meta.title;
       if (meta.intent !== undefined) c.request.intent = meta.intent;
@@ -211,7 +211,7 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
     },
     async deleteChange(id, expectedVersion) {
       const c = casLoad(id, expectedVersion);
-      if (c.request.status !== "draft" && c.request.status !== "linted") refuse("invalid_transition");
+      if ((c.request.status !== "draft" && c.request.status !== "linted") || c.request.proof_digest) refuse("invalid_transition");
       if (viewer.user_id !== c.author_owner && !isDba()) refuse("author_or_dba_required");
       changes.splice(changes.indexOf(c), 1);
     },

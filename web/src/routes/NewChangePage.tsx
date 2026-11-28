@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/form";
 import { GuardedButton } from "@/components/GuardedButton";
 import { ErrorState } from "@/components/proof";
-import { editChange, rehearseAction } from "@/lib/permissions";
+import { editChange, metadataEdit, rehearseAction } from "@/lib/permissions";
 import { inferTransactional, migrationName } from "@/lib/sqlfile";
 
 function FileField({ kind, sql, name, onSql, onName, disabled }: {
@@ -63,7 +63,7 @@ export interface ChangeFormProps {
   /** Called with the change id once its rehearsal finished (the route then opens the proof page). */
   onRehearsed: (id: string) => void;
   /** Edit an existing draft instead of creating one. */
-  edit?: { id: string; version: number; title: string; intent: string; files: ChangeFileInput[] };
+  edit?: { id: string; version: number; title: string; intent: string; files: ChangeFileInput[]; had_proof?: boolean };
 }
 
 /** New (or edited) change request → lint (findings shown) → rehearse (progress) → proof page. */
@@ -135,12 +135,18 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
   }
 
   const locked = step !== null || busy !== null;
+  const meta = edit ? metadataEdit({ status: "draft", had_proof: edit.had_proof }) : { enabled: true };
   return (
     <div className="space-y-6">
       <form className="space-y-4" onSubmit={(e) => void submit(e)} noValidate>
         <div className="space-y-1">
           <Label htmlFor={titleId}>Title</Label>
-          <Input id={titleId} value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} />
+          <Input id={titleId} value={title} disabled={locked || !meta.enabled} aria-describedby={meta.enabled ? undefined : `${titleId}-meta`} onChange={(e) => setTitle(e.target.value)} />
+          {!meta.enabled && (
+            <p id={`${titleId}-meta`} className="text-xs text-muted-foreground">
+              {meta.reason}
+            </p>
+          )}
         </div>
         <div className="space-y-1">
           <Label htmlFor={`${titleId}-intent`}>Intent (optional)</Label>
@@ -148,7 +154,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
             id={`${titleId}-intent`}
             maxLength={2000}
             value={intent}
-            disabled={locked}
+            disabled={locked || !meta.enabled}
             aria-describedby={`${titleId}-intent-help`}
             onChange={(e) => setIntent(e.target.value)}
           />
@@ -269,7 +275,7 @@ export function EditChangePage({ id }: { id: string }) {
         Edit <span className="font-mono">{d.request.id}</span> {d.request.title}
       </h1>
       {allowed.enabled ? (
-        <ChangeForm projectId={d.project_id} onRehearsed={openProof} edit={{ id: d.request.id, version: d.version, title: d.request.title ?? "", intent: d.request.intent ?? "", files }} />
+        <ChangeForm projectId={d.project_id} onRehearsed={openProof} edit={{ id: d.request.id, version: d.version, title: d.request.title ?? "", intent: d.request.intent ?? "", files, had_proof: Boolean(d.request.proof_digest) }} />
       ) : (
         <p role="note" className="text-sm">
           {allowed.reason}

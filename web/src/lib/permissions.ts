@@ -35,13 +35,26 @@ export function editChange(viewer: Viewer, teamId: string, change: { status: Cha
 }
 
 /** Deleting a draft (draft or linted): the author or a DBA of the team; never an agent token. */
-export function deleteChange(viewer: Viewer, teamId: string, change: { status: ChangeStatus; author_owner: string }): ActionState {
+export function deleteChange(viewer: Viewer, teamId: string, change: { status: ChangeStatus; author_owner: string; had_proof?: boolean }): ActionState {
   if (viewer.kind === "agent_token") return { enabled: false, reason: "Agent tokens cannot delete change requests." };
   if (!editable.includes(change.status)) {
     return { enabled: false, reason: `Only draft change requests can be deleted. This one is ${human(change.status)}.` };
   }
+  if (change.had_proof) return { enabled: false, reason: "This change was rehearsed before and has a proof, so it cannot be deleted." };
   if (viewer.user_id === change.author_owner || roleIn(viewer, teamId) === "dba") return { enabled: true };
   return { enabled: false, reason: "Only the author or a DBA of this team can delete this change request." };
+}
+
+/**
+ * Title and intent: only while the change is a draft that never had a proof (approval spec R08). A change
+ * back in draft or linted after a rehearsal keeps its proof history. Who may edit is checked by editChange.
+ */
+export function metadataEdit(change: { status: ChangeStatus; had_proof?: boolean }): ActionState {
+  if (!editable.includes(change.status)) {
+    return { enabled: false, reason: `Only draft change requests can change their title and intent. This one is ${human(change.status)}.` };
+  }
+  if (change.had_proof) return { enabled: false, reason: "This change was rehearsed before and has a proof, so its title and intent cannot change." };
+  return { enabled: true };
 }
 
 /** Lint: from draft or stale (state machine). */

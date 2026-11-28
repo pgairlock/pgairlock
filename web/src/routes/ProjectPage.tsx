@@ -60,7 +60,7 @@ function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer 
           <TableBody>
             {q.data.map((c) => {
               const edit = editChange(viewer, project.team_id, { status: c.request.status, author_owner: c.author_owner });
-              const del = deleteChange(viewer, project.team_id, { status: c.request.status, author_owner: c.author_owner });
+              const del = deleteChange(viewer, project.team_id, { status: c.request.status, author_owner: c.author_owner, had_proof: Boolean(c.request.proof_digest) });
               return (
                 <TableRow key={c.request.id}>
                   <TableCell>

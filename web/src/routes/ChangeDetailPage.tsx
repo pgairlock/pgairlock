@@ -79,7 +79,7 @@ function ChangeSteps({ detail, viewer, onDeleted }: { detail: ChangeDetail; view
   const api = useApi();
   const qc = useQueryClient();
   const r = detail.request;
-  const del = deleteChange(viewer, detail.team_id, { status: r.status, author_owner: detail.author_owner });
+  const del = deleteChange(viewer, detail.team_id, { status: r.status, author_owner: detail.author_owner, had_proof: Boolean(r.proof_digest) });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState<"lint" | "rehearse" | null>(null);
   const [error, setError] = useState<string | null>(null);
