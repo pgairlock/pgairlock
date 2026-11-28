@@ -331,7 +331,16 @@ func labFail(err error) envelope.Envelope {
 	case envelope.CodeUsage:
 		return failEnv(le.code, le.err.Error(), "Fix the flags and retry.")
 	default:
-		return failEnv(le.code, le.err.Error(), "Start the lab Postgres and build the template, then retry.")
+		msg := le.err.Error()
+		switch {
+		case strings.Contains(msg, "sentinel row"):
+			return failEnv(le.code, msg, "Add a sentinel row with primary key id = 0 to every table the migration touches, in the template, then retry.",
+				"ALTER DATABASE <template> ALLOW_CONNECTIONS true; insert the row; ALTER DATABASE <template> ALLOW_CONNECTIONS false.")
+		case strings.Contains(msg, "lab roles not configured"):
+			return failEnv(le.code, msg, "Run pgairlock lab init once on this lab (it creates the least-privilege roles), then retry.")
+		default:
+			return failEnv(le.code, msg, "Start the lab Postgres and build the template (pgairlock lab init), then retry.")
+		}
 	}
 }
 
