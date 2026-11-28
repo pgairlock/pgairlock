@@ -75,6 +75,7 @@ func newWorld(t *testing.T) *world {
 		return u
 	}
 	w.devA, w.dbaA = user("dev@a.test", w.teamA, store.RoleDeveloper), user("dba@a.test", w.teamA, store.RoleDBA)
+	user("dev2@a.test", w.teamA, store.RoleDeveloper) // a second developer: not the author of devA's changes
 	w.devB, w.dbaB = user("dev@b.test", w.teamB, store.RoleDeveloper), user("dba@b.test", w.teamB, store.RoleDBA)
 	w.pa, err = st.CreateProject(ctx, admin, w.teamA.ID, "pa")
 	must(err)
