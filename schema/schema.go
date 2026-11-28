@@ -15,6 +15,12 @@ import (
 //go:embed *.v1.json
 var files embed.FS
 
+//go:embed examples/*.json
+var exampleFS embed.FS
+
+// Example returns a valid example document, e.g. Example("proof-green.json").
+func Example(name string) ([]byte, error) { return exampleFS.ReadFile("examples/" + name) }
+
 // BaseURL is the $id prefix shared by all schemas.
 const BaseURL = "https://pgairlock.dev/schema/"
 

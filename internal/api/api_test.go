@@ -194,7 +194,11 @@ func TestAgentToken_Denied(t *testing.T) {
 	}{
 		{"approve", "POST", fmt.Sprintf("/changes/%d/approve", ch.ID), approveBody(ch, p, w.envA), "agent_tokens_cannot_approve"},
 		{"approve with exception", "POST", fmt.Sprintf("/changes/%d/approve-with-exception", ch.ID),
-			func() map[string]any { b := approveBody(ch, p, w.envA); b["reason"] = strings.Repeat("r", 30); return b }(), "agent_tokens_cannot_approve"},
+			func() map[string]any {
+				b := approveBody(ch, p, w.envA)
+				b["reason"] = strings.Repeat("r", 30)
+				return b
+			}(), "agent_tokens_cannot_approve"},
 		{"reject", "POST", fmt.Sprintf("/changes/%d/reject", ch.ID), map[string]any{"expected_version": ch.Version, "reason": "no"}, "agent_tokens_cannot_approve"},
 		{"create token", "POST", fmt.Sprintf("/projects/%d/tokens", w.pa.ID), map[string]any{"scope": "human", "name": "x", "expires_in_hours": 1}, "scope_denied"},
 		{"set budget", "PUT", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey), map[string]any{"budget_ms": 1}, "scope_denied"},
