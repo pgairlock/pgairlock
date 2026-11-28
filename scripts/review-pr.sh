@@ -22,7 +22,9 @@ if [[ -n "$spec" ]]; then
   repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
   meta="$(gh api "repos/$repo/contents/$spec?ref=$head_after" 2>/dev/null || true)"
   [[ "$(jq -r '.type // empty' <<<"$meta")" == "file" ]] || { echo "spec not loadable as a regular file at $head_after: $spec" >&2; exit 5; }
-  spec_text="$(jq -r .content <<<"$meta" | base64 --decode)"
+  if ! spec_text="$(jq -r .content <<<"$meta" | base64 --decode)" || [[ -z "$spec_text" ]]; then
+    echo "spec named but could not be decoded or is empty: $spec" >&2; exit 5
+  fi
 fi
 # Maintainer decisions: trusted author, current head, passed as data. Round = number of trusted decision comments + 1.
 dec="$(jq -r --arg who "$trusted" --arg sha "$head_after" '[.comments[] | select(.author.login == $who) | .body | select(startswith("<!-- review-decisions sha=" + $sha + " -->"))] | last // empty' "$work/pr.json")"

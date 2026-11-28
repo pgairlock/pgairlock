@@ -7,10 +7,16 @@ root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
 mkdir -p "$HOME/.cache"; tmp="$(mktemp -d "$HOME/.cache/pgairlock-gitleaks.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 git diff --cached --name-only --diff-filter=ACMRT -z > "$tmp.list" || { echo "pre-commit: cannot list staged files" >&2; exit 1; }
 if [[ ! -s "$tmp.list" ]]; then rm -f "$tmp.list"; exit 0; fi   # nothing added or modified
-git checkout-index --stdin -z --prefix="$tmp/" < "$tmp.list" || { echo "pre-commit: cannot export staged content; refusing to commit unscanned" >&2; rm -f "$tmp.list"; exit 1; }
-rm -f "$tmp.list"
+git checkout-index --stdin -z --ignore-skip-worktree-bits --prefix="$tmp/" < "$tmp.list" || { echo "pre-commit: cannot export staged content; refusing to commit unscanned" >&2; rm -f "$tmp.list"; exit 1; }
+want=$(tr -cd '\0' < "$tmp.list" | wc -c | tr -d ' '); rm -f "$tmp.list"
+got=$(find "$tmp" -type f | wc -l | tr -d ' ')
+(( got >= want )) || { echo "pre-commit: exported $got of $want staged files; refusing to commit unscanned" >&2; exit 1; }
+# Sentinel: prove the scanner sees the exported files (an empty bind mount would scan nothing and pass).
+sentinel="pgairlock-sentinel-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"; printf '%s\n' "$sentinel" > "$tmp/.pgairlock-sentinel"
 img="zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+  seen="$(docker run --rm --network=none -v "$tmp:/scan:ro" --entrypoint cat "$img" /scan/.pgairlock-sentinel 2>/dev/null || true)"
+  [[ "$seen" == "$sentinel" ]] || { echo "pre-commit: the scanner container cannot see the staged export (bind mount empty?); refusing" >&2; exit 1; }
   docker run --rm --network=none -v "$tmp:/scan:ro" "$img" dir /scan --redact --no-banner --exit-code 1
 elif command -v gitleaks >/dev/null; then
   gitleaks dir "$tmp" --redact --no-banner --exit-code 1

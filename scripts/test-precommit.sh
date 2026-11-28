@@ -30,4 +30,8 @@ noscan_path="$tmp/noscan:$(dirname "$(command -v git)"):/usr/bin:/bin"
 (cd "$tmp" && PATH="$noscan_path" PGAIRLOCK_ALLOW_UNSCANNED=1 bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && echo "ok   explicit override allows unscanned commit" || { echo "FAIL override did not allow"; fail=1; }
 printf 'token = "%s"\n' "$tok2" > "$tmp/leak2.txt"; git -C "$tmp" add leak2.txt
 (cd "$tmp" && PGAIRLOCK_ALLOW_UNSCANNED=1 bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL override hid a scanner finding"; fail=1; } || echo "ok   override never hides a finding"
+# A docker whose bind mount is empty (sees nothing) must refuse.
+mkdir -p "$tmp/emptymount"; printf '#!/usr/bin/env bash\n[[ "$1" == info ]] && exit 0\n[[ " $* " == *" cat "* || " $* " == *"--entrypoint cat"* ]] && exit 1\nexit 0\n' > "$tmp/emptymount/docker"; chmod +x "$tmp/emptymount/docker"
+echo "y" > "$tmp/ok4.txt"; git -C "$tmp" add ok4.txt
+(cd "$tmp" && PATH="$tmp/emptymount:$(dirname "$(command -v git)"):/usr/bin:/bin" bash "$root/.githooks/pre-commit") >/dev/null 2>&1 && { echo "FAIL empty bind mount passed"; fail=1; } || echo "ok   empty bind mount refuses commit"
 exit $fail
