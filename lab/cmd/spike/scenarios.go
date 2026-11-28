@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,27 +39,49 @@ type scenario struct {
 	Run   func(ctx context.Context, e env) ([]Step, *Sync, error)
 }
 
+// scenarioSQL is the migration SQL of the step scenarios, as written.
+var scenarioSQL = map[string][]string{
+	"S1":  {"CREATE INDEX ON customer_interactions(kind)"},
+	"S2":  {"CREATE INDEX CONCURRENTLY ON customer_interactions(kind)"},
+	"S5a": {"ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id)"},
+	"S5b": {
+		"ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID",
+		"ALTER TABLE customer_interactions VALIDATE CONSTRAINT fk2",
+	},
+}
+
+// convoyPreamble is what S4 runs on the migration session before the DDL.
+const convoyPreamble = "SET lock_timeout = '100ms'"
+
+func steps(id string) func(ctx context.Context, e env) ([]Step, *Sync, error) {
+	return func(ctx context.Context, e env) ([]Step, *Sync, error) { return runSteps(ctx, e, scenarioSQL[id]...) }
+}
+
 var scenarios = []scenario{
-	{"S1", "CREATE INDEX (plain)", func(ctx context.Context, e env) ([]Step, *Sync, error) {
-		return runSteps(ctx, e, "CREATE INDEX ON customer_interactions(kind)")
-	}},
-	{"S2", "CREATE INDEX CONCURRENTLY", func(ctx context.Context, e env) ([]Step, *Sync, error) {
-		return runSteps(ctx, e, "CREATE INDEX CONCURRENTLY ON customer_interactions(kind)")
-	}},
-	{"S3", "convoy: ADD COLUMN behind a 5 s reader, no lock_timeout", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+	{"S1", "CREATE INDEX (plain)", steps("S1")},
+	{"S2", "CREATE INDEX CONCURRENTLY", steps("S2")},
+	{"S3", "convoy: ADD COLUMN behind a long reader, no lock_timeout", func(ctx context.Context, e env) ([]Step, *Sync, error) {
 		return convoy(ctx, e, "")
 	}},
-	{"S4", "convoy: ADD COLUMN behind a 5 s reader, lock_timeout 100ms", func(ctx context.Context, e env) ([]Step, *Sync, error) {
-		return convoy(ctx, e, "SET lock_timeout = '100ms'")
+	{"S4", "convoy: ADD COLUMN behind a long reader, lock_timeout 100ms", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return convoy(ctx, e, convoyPreamble)
 	}},
-	{"S5a", "ADD FOREIGN KEY (validating)", func(ctx context.Context, e env) ([]Step, *Sync, error) {
-		return runSteps(ctx, e, "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id)")
-	}},
-	{"S5b", "ADD FOREIGN KEY NOT VALID + VALIDATE", func(ctx context.Context, e env) ([]Step, *Sync, error) {
-		return runSteps(ctx, e,
-			"ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID",
-			"ALTER TABLE customer_interactions VALIDATE CONSTRAINT fk2")
-	}},
+	{"S5a", "ADD FOREIGN KEY (validating)", steps("S5a")},
+	{"S5b", "ADD FOREIGN KEY NOT VALID + VALIDATE", steps("S5b")},
+}
+
+// checkNonTransactional rejects a CONCURRENTLY statement that is combined with
+// other statements or transaction control: a multi-statement simple query runs
+// in one implicit transaction, and CONCURRENTLY must never run inside one.
+func checkNonTransactional(sql string) error {
+	u := strings.ToUpper(strings.TrimSpace(sql))
+	if !strings.Contains(u, "CONCURRENTLY") {
+		return nil
+	}
+	if strings.Contains(strings.TrimRight(u, "; \n\t"), ";") || strings.HasPrefix(u, "BEGIN") || strings.HasPrefix(u, "START TRANSACTION") {
+		return fmt.Errorf("CONCURRENTLY must be a single statement outside any transaction: %q", sql)
+	}
+	return nil
 }
 
 // runSteps executes each statement as written, outside any explicit transaction,
@@ -71,6 +94,12 @@ func runSteps(ctx context.Context, e env, sqls ...string) ([]Step, *Sync, error)
 	defer m.Close(ctx)
 	var steps []Step
 	for _, s := range sqls {
+		if err := checkNonTransactional(s); err != nil {
+			return steps, nil, err
+		}
+		if strings.Contains(strings.ToUpper(s), "CONCURRENTLY") && m.PgConn().TxStatus() != 'I' {
+			return steps, nil, fmt.Errorf("session is in a transaction before %q", s)
+		}
 		st := execStep(ctx, m, s)
 		steps = append(steps, st)
 		if st.Error != "" {

@@ -158,10 +158,11 @@ func run(ctx context.Context, admin *pgx.Conn, o options) error {
 	return nil
 }
 
-func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc scenario, i int, e env, baseline, tail time.Duration, rep *Report) (RunResult, []probe.Series) {
+func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc scenario, i int, e env, baseline, tail time.Duration, rep *Report) (rr RunResult, series []probe.Series) {
 	wall := time.Now()
 	name := fmt.Sprintf("%s%s_%d", prefix, strings.ToLower(sc.ID), i)
-	rr := RunResult{Scenario: sc.ID, Run: i, Clone: name}
+	rr = RunResult{Scenario: sc.ID, Run: i, Clone: name}
+	// Named results: the deferred validation must see the final rr that is returned.
 	defer func() { validate(&rr, expectedProbes(), minSamples(baseline, tail)) }()
 	c, err := clone.CreateFromTemplate(ctx, admin, template, name)
 	if err != nil {
@@ -193,7 +194,7 @@ func runOne(ctx context.Context, admin *pgx.Conn, template, prefix string, sc sc
 	time.Sleep(baseline) // baseline window for the probes, not synchronization
 	steps, sync, err := sc.Run(ctx, e)
 	time.Sleep(tail)
-	series := r.Stop()
+	series = r.Stop()
 	rr.Steps, rr.Sync = steps, sync
 	if err != nil {
 		rr.Error = err.Error()
