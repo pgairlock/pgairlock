@@ -40,9 +40,9 @@ scripts/check-agents.sh   # AGENTS.md size and router paths
 |---|---|---|
 | Lint rule | `.ai/specs/*lint*`, `pkg/engine/lint/` | `web/` |
 | Attack scenario | `.ai/specs/*attack*`, `pkg/engine/attack/` | `web/` |
-| Rehearsal / measurement | `.ai/specs/*rehearse*`, `pkg/engine/{clone,probe,rehearse}/` | `web/` |
+| Rehearsal / measurement | `.ai/specs/*rehears*`, `pkg/engine/{clone,probe,rehearse}/` | `web/` |
 | Proof contract | `schema/`, `pkg/proof/` | `web/` |
-| API / auth / policy | `.ai/specs/*approve*`, `.ai/specs/*authz*`, `internal/{api,auth,policy}/` | `pkg/engine/` |
+| API / auth / policy | `.ai/specs/*approv*`, `.ai/specs/*authz*`, `internal/{api,auth,policy}/` | `pkg/engine/` |
 | Console UI | `docs/design-system.md`, `web/` | `pkg/engine/` |
 | MCP / CLI | `internal/{mcp,cli,envelope}/` | `web/` |
 | CI / release | `.github/`, `scripts/` | — |
