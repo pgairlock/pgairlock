@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"encoding/json"
 	"sort"
 	"time"
 )
@@ -69,6 +70,21 @@ func Summarize(samples []Sample, interval time.Duration) Stats {
 	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
 	st.P95 = durs[nearestRank(len(durs), 0.95)]
 	return st
+}
+
+// MarshalJSON renders a sample with its error as text (an error value would otherwise encode as {}).
+func (s Sample) MarshalJSON() ([]byte, error) {
+	var msg string
+	if s.Err != nil {
+		msg = s.Err.Error()
+	}
+	return json.Marshal(struct {
+		ScheduledAt time.Time `json:"scheduled_at"`
+		StartedAt   time.Time `json:"started_at"`
+		DurationMs  float64   `json:"duration_ms"`
+		Error       string    `json:"error,omitempty"`
+		LowerBound  bool      `json:"lower_bound"`
+	}{s.ScheduledAt, s.StartedAt, float64(s.Duration.Microseconds()) / 1000, msg, s.LowerBound})
 }
 
 // nearestRank returns the 0-based index of percentile p by the nearest-rank method.

@@ -1,0 +1,170 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Step is one migration statement as executed by the spike.
+type Step struct {
+	SQL        string  `json:"sql"`
+	DurationMs float64 `json:"duration_ms"`
+	SQLState   string  `json:"sqlstate,omitempty"`
+	Error      string  `json:"error,omitempty"`
+}
+
+// Sync records how a convoy scenario was synchronized.
+type Sync struct {
+	LockWaitObserved   bool    `json:"lock_wait_observed"`
+	LockWaitObservedMs float64 `json:"lock_wait_observed_after_ms"` // since the DDL was sent
+	HoldMs             float64 `json:"hold_ms"`                     // how long session H held its transaction
+}
+
+// env is what a scenario gets: a config for the clone and an observer on the admin database.
+type env struct {
+	cfg      *pgx.ConnConfig
+	observer *pgx.Conn
+	hold     time.Duration
+}
+
+type scenario struct {
+	ID    string
+	Title string
+	Run   func(ctx context.Context, e env) ([]Step, *Sync, error)
+}
+
+var scenarios = []scenario{
+	{"S1", "CREATE INDEX (plain)", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return runSteps(ctx, e, "CREATE INDEX ON customer_interactions(kind)")
+	}},
+	{"S2", "CREATE INDEX CONCURRENTLY", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return runSteps(ctx, e, "CREATE INDEX CONCURRENTLY ON customer_interactions(kind)")
+	}},
+	{"S3", "convoy: ADD COLUMN behind a 5 s reader, no lock_timeout", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return convoy(ctx, e, "")
+	}},
+	{"S4", "convoy: ADD COLUMN behind a 5 s reader, lock_timeout 100ms", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return convoy(ctx, e, "SET lock_timeout = '100ms'")
+	}},
+	{"S5a", "ADD FOREIGN KEY (validating)", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return runSteps(ctx, e, "ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id)")
+	}},
+	{"S5b", "ADD FOREIGN KEY NOT VALID + VALIDATE", func(ctx context.Context, e env) ([]Step, *Sync, error) {
+		return runSteps(ctx, e,
+			"ALTER TABLE customer_interactions ADD CONSTRAINT fk2 FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID",
+			"ALTER TABLE customer_interactions VALIDATE CONSTRAINT fk2")
+	}},
+}
+
+// runSteps executes each statement as written, outside any explicit transaction,
+// on a dedicated migration session. It stops at the first failing statement.
+func runSteps(ctx context.Context, e env, sqls ...string) ([]Step, *Sync, error) {
+	m, err := pgx.ConnectConfig(ctx, e.cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer m.Close(ctx)
+	var steps []Step
+	for _, s := range sqls {
+		st := execStep(ctx, m, s)
+		steps = append(steps, st)
+		if st.Error != "" {
+			break
+		}
+	}
+	return steps, nil, nil
+}
+
+func execStep(ctx context.Context, c *pgx.Conn, sql string) Step {
+	start := time.Now()
+	_, err := c.PgConn().Exec(ctx, sql).ReadAll()
+	st := Step{SQL: sql, DurationMs: ms(time.Since(start))}
+	if err != nil {
+		st.Error = err.Error()
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			st.SQLState = pgErr.Code
+		}
+	}
+	return st
+}
+
+// convoy: session H opens a transaction holding ACCESS SHARE, the migration
+// session sends ADD COLUMN (ACCESS EXCLUSIVE), and once the migration is seen
+// waiting on a lock in pg_stat_activity, H keeps its transaction until the hold
+// time has passed and then commits.
+func convoy(ctx context.Context, e env, preamble string) ([]Step, *Sync, error) {
+	h, err := pgx.ConnectConfig(ctx, e.cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer h.Close(ctx)
+	m, err := pgx.ConnectConfig(ctx, e.cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer m.Close(ctx)
+
+	var steps []Step
+	if preamble != "" {
+		st := execStep(ctx, m, preamble)
+		steps = append(steps, st)
+		if st.Error != "" {
+			return steps, nil, fmt.Errorf("preamble: %s", st.Error)
+		}
+	}
+
+	if _, err := h.PgConn().Exec(ctx, "BEGIN; SELECT count(*) FROM customer_interactions WHERE id < 10;").ReadAll(); err != nil {
+		return nil, nil, fmt.Errorf("session H: %w", err)
+	}
+	holdStart := time.Now()
+
+	ddl := "ALTER TABLE customer_interactions ADD COLUMN note text"
+	done := make(chan Step, 1)
+	sent := time.Now()
+	go func() { done <- execStep(ctx, m, ddl) }()
+
+	sync := &Sync{}
+	pid := m.PgConn().PID()
+	var ddlStep *Step
+	// Observe the migration backend waiting on a lock; stop early if the DDL already returned.
+	for time.Since(sent) < 5*time.Second {
+		var waiting bool
+		if err := e.observer.QueryRow(ctx, `SELECT coalesce(wait_event_type = 'Lock', false) FROM pg_stat_activity WHERE pid = $1`, pid).Scan(&waiting); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, fmt.Errorf("observe: %w", err)
+		}
+		if waiting {
+			sync.LockWaitObserved = true
+			sync.LockWaitObservedMs = ms(time.Since(sent))
+			break
+		}
+		select {
+		case st := <-done:
+			ddlStep = &st
+		case <-time.After(2 * time.Millisecond):
+		}
+		if ddlStep != nil {
+			break
+		}
+	}
+	// The hold is the stimulus: a long-running reader. It is timed, not a synchronization sleep.
+	if d := e.hold - time.Since(holdStart); d > 0 {
+		time.Sleep(d)
+	}
+	if _, err := h.PgConn().Exec(ctx, "COMMIT").ReadAll(); err != nil {
+		return nil, nil, fmt.Errorf("session H commit: %w", err)
+	}
+	sync.HoldMs = ms(time.Since(holdStart))
+	if ddlStep == nil {
+		st := <-done
+		ddlStep = &st
+	}
+	return append(steps, *ddlStep), sync, nil
+}
+
+func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }

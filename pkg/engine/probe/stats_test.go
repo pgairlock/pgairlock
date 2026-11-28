@@ -2,6 +2,7 @@ package probe
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,6 +72,18 @@ func TestSummarizeGapIsLateStartBeyondTwoIntervals(t *testing.T) {
 	}
 	if st.Complete() {
 		t.Fatal("a series with sampling gaps is not complete evidence")
+	}
+}
+
+func TestSampleJSONKeepsError(t *testing.T) {
+	s := sample(0, 0, 5)
+	s.Err = errors.New("boom")
+	b, err := s.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"error":"boom"`) || !strings.Contains(string(b), `"duration_ms":5`) {
+		t.Fatalf("json = %s", b)
 	}
 }
 
