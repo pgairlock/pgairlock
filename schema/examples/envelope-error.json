@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "data": null,
+  "error": {
+    "code": "proof_red",
+    "message": "Proof for CR-1 is red: write_stall_budget.public.customer_interactions broken (O-7)."
+  },
+  "next_action": "pgairlock rehearse CR-1",
+  "recovery": ["Use CREATE INDEX CONCURRENTLY in a -- pgairlock:no-transaction file (PGA001, PGA007)"],
+  "hints": [],
+  "diagnostics": { "request_id": "req_01", "duration_ms": 4120 }
+}

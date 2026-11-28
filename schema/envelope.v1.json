@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/envelope.v1.json",
+  "title": "pgairlock Response envelope v1",
+  "description": "Shared response shape for CLI --json, REST and MCP. Exactly one of data / error is non-null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "data", "error", "recovery", "hints", "diagnostics"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "data": { "description": "Payload on success; null on error." },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+            "message": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "next_action": { "description": "The single most useful next command.", "type": "string", "minLength": 1 },
+    "recovery": { "description": "Concrete ways to fix the error.", "type": "array", "items": { "type": "string" } },
+    "hints": { "type": "array", "items": { "type": "string" } },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "duration_ms"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "duration_ms": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "if": { "properties": { "ok": { "const": true } } },
+  "then": { "properties": { "error": { "type": "null" } } },
+  "else": { "properties": { "data": { "type": "null" }, "error": { "type": "object" } } }
+}
