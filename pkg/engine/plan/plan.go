@@ -92,6 +92,9 @@ type Statement struct {
 	Requires   []string    // invariant kinds and attack ids
 	NewTable   bool        // the table was created earlier in the same file (nothing to protect)
 	Unknown    bool        // the statement is not understood: the proof cannot be green
+	// InTransaction reports that the statement runs inside a transaction
+	// block: the file's own, or an explicit BEGIN in a no-transaction file.
+	InTransaction bool
 }
 
 // Finding is a plan-level problem with the file itself.
@@ -140,28 +143,57 @@ func (p Plan) Requires(req string) bool {
 	return slices.ContainsFunc(p.Statements, func(s Statement) bool { return slices.Contains(s.Requires, req) })
 }
 
+// constraint is a constraint added earlier in the file, for VALIDATE CONSTRAINT.
+type constraint struct {
+	op  parse.AlterOp
+	ref string // add_fk: referenced table
+}
+
+// state is what earlier statements of the file established.
+type state struct {
+	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
+	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
+	searchPath  bool                  // search_path was changed: unqualified names are unresolved
+}
+
 // Build classifies every statement of the parsed file.
 func Build(f parse.File) Plan {
 	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
-	created := map[string]bool{}
+	st := state{created: map[string]bool{}, constraints: map[string]constraint{}}
+	explicit := false // inside an explicit BEGIN of a no-transaction file
 	for _, ps := range f.Statements {
-		s := classify(ps, created)
+		s := classify(ps, &st)
 		s.File = f.Name
-		if ps.Kind == parse.KindCreateTable {
-			created[ps.Table] = true
+		s.InTransaction = p.File.Transactional || explicit
+		if ps.Kind == parse.KindTransaction && !p.File.Transactional {
+			switch ps.Txn {
+			case "begin":
+				explicit = true
+			case "commit", "rollback":
+				explicit = false
+			}
 		}
-		if s.Operation == CreateIndexConcurrently && p.File.Transactional {
-			p.Findings = append(p.Findings, Finding{Code: "concurrently_in_transaction", Statement: s.N, Line: s.Line,
-				Message: "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader})
+		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" {
+			st.created[ps.Table] = true
+		}
+		if s.Operation == CreateIndexConcurrently && s.InTransaction {
+			msg := "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader
+			if !p.File.Transactional {
+				msg = "CREATE INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
+			}
+			p.Findings = append(p.Findings, Finding{Code: "concurrently_in_transaction", Statement: s.N, Line: s.Line, Message: msg})
 		}
 		p.Statements = append(p.Statements, s)
 	}
 	return p
 }
 
-func classify(ps parse.Statement, created map[string]bool) Statement {
+func constraintKey(table, name string) string { return table + "\x00" + name }
+
+func classify(ps parse.Statement, st *state) Statement {
 	s := Statement{Statement: ps}
 	var subjects []string
+	unresolved := false
 	switch ps.Kind {
 	case parse.KindIndex:
 		op := CreateIndex
@@ -172,10 +204,25 @@ func classify(ps parse.Statement, created map[string]bool) Statement {
 	case parse.KindAlterTable:
 		subjects = []string{ps.Table}
 		for _, c := range ps.Alter {
-			op := alterOp(c)
+			op := alterOp(c) // an inline constraint of an added column is its own entry
+			ref := c.RefTable
+			if c.Op == parse.ValidateConstraint {
+				k, ok := st.constraints[constraintKey(ps.Table, c.Name)]
+				switch {
+				case !ok:
+					unresolved = true // its kind, and so its locks, are not known
+				case k.op == parse.AddForeignKey:
+					ref = k.ref
+				}
+			}
 			s.Operations = append(s.Operations, op)
-			if c.Op == parse.AddForeignKey && c.RefTable != "" && !slices.Contains(subjects, c.RefTable) {
-				subjects = append(subjects, c.RefTable)
+			if ref != "" && !slices.Contains(subjects, ref) {
+				subjects = append(subjects, ref)
+			}
+		}
+		for _, c := range ps.Alter {
+			if (c.Op == parse.AddForeignKey || c.Op == parse.AddCheck || c.Op == parse.AddOtherConstraint) && c.Name != "" {
+				st.constraints[constraintKey(ps.Table, c.Name)] = constraint{op: c.Op, ref: c.RefTable}
 			}
 		}
 	case parse.KindRename:
@@ -192,14 +239,32 @@ func classify(ps parse.Statement, created map[string]bool) Statement {
 		}
 	case parse.KindSet:
 		s.Operations = []Operation{SetOp}
+		switch {
+		case ps.Set.Name == "search_path":
+			st.searchPath = ps.Set.Value != "DEFAULT"
+		case ps.Set.Name == "ALL":
+			st.searchPath = false
+		}
 	case parse.KindTransaction:
 		s.Operations = []Operation{TransactionOp}
 	case parse.KindCreateTable:
 		s.Operations = []Operation{CreateTableOp}
+		if ct := ps.Create; ct != nil {
+			if ct.Unsupported != "" {
+				s.Operations = append(s.Operations, Unknown)
+			}
+			if len(ct.Refs) > 0 { // a foreign key locks each referenced table
+				s.Operations = append(s.Operations, AddFK)
+				subjects = append(subjects, ct.Refs...)
+			}
+		}
 	default:
 		s.Operations = []Operation{Unknown}
 	}
 
+	if ps.Ambiguous != "" || (st.searchPath && ps.Unqualified) {
+		unresolved = true
+	}
 	var names []string
 	for _, op := range s.Operations {
 		names = append(names, string(op))
@@ -217,14 +282,18 @@ func classify(ps parse.Statement, created map[string]bool) Statement {
 		}
 	}
 	s.Operation = Operation(strings.Join(names, "+"))
+	if unresolved {
+		s.Unknown = true
+	}
 
 	for _, t := range subjects {
-		if created[t] {
-			s.NewTable = true
+		if st.created[t] && !s.Unknown {
 			continue
 		}
 		s.Subjects = append(s.Subjects, t)
 	}
+	// NewTable: every subject was created earlier in this file.
+	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
 	if len(s.Subjects) == 0 {
 		s.Requires = nil
 	} else if len(s.Requires) > 0 {

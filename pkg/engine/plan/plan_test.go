@@ -47,8 +47,7 @@ func TestPlan_OperationTable(t *testing.T) {
 			ci + ",public.customers", "write_stall_budget,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD CONSTRAINT f FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID", AddFKNotValid, LockShareRowExclusive,
 			ci + ",public.customers", "write_stall_budget,rows_preserved,data_preserved"},
-		{"ALTER TABLE customer_interactions VALIDATE CONSTRAINT f", ValidateConstraintOp, LockShareUpdateExclusive, ci,
-			"read_stall_budget,write_stall_budget,rows_preserved,data_preserved"},
+		// validate_constraint: TestPlan_ValidateConstraintResolvesItsKind (it needs the ADD CONSTRAINT before it).
 		{"ALTER TABLE customers RENAME COLUMN name TO full_name", RenameOp, LockAccessExclusive, "public.customers",
 			"ATK-001,ATK-004,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions DROP COLUMN body", DropColumnOp, LockAccessExclusive, ci,

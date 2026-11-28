@@ -3,6 +3,9 @@ package pga006
 
 import (
 	"embed"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
@@ -29,25 +32,66 @@ func (rule) Fixtures() lint.Fixtures {
 
 func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
-	set := false
+	var t timeouts
 	for _, s := range p.Statements {
-		if s.Set != nil && s.Set.Name == "lock_timeout" {
-			set = !isZero(s.Set.Value)
+		t.apply(s)
+		if len(s.Subjects) == 0 || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || t.inForce() {
 			continue
 		}
-		if len(s.Subjects) == 0 || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || set {
-			continue
-		}
-		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout set earlier in the file"))
+		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force"))
 	}
 	return out
 }
 
-func isZero(v string) bool {
-	v = strings.ToLower(strings.TrimSpace(v))
-	switch v {
-	case "", "0", "0ms", "0s", "default":
-		return true
+// timeouts tracks whether a non-zero lock_timeout is in force, statement by
+// statement: SET (session), SET LOCAL (until the end of the transaction, and
+// nothing outside one), RESET, RESET ALL, and an explicit COMMIT or ROLLBACK.
+// Anything uncertain counts as no timeout.
+type timeouts struct {
+	session, sessionAtBegin bool
+	local, localSet         bool
+}
+
+func (t *timeouts) inForce() bool {
+	if t.localSet {
+		return t.local
 	}
-	return false
+	return t.session
+}
+
+func (t *timeouts) apply(s plan.Statement) {
+	switch {
+	case s.Txn == "begin":
+		t.sessionAtBegin = t.session
+	case s.Txn == "commit":
+		t.localSet = false
+	case s.Txn == "rollback":
+		t.localSet, t.session = false, t.sessionAtBegin
+	case s.Set == nil:
+	case s.Set.Name == "ALL":
+		t.session, t.localSet = false, false
+	case s.Set.Name != "lock_timeout":
+	case s.Set.Local:
+		if s.InTransaction { // outside a transaction SET LOCAL has no effect
+			t.local, t.localSet = enabled(s.Set.Value), true
+		}
+	default:
+		t.session, t.localSet = enabled(s.Set.Value), false
+	}
+}
+
+var duration = regexp.MustCompile(`^([0-9]*\.?[0-9]+)\s*(us|ms|s|min|h|d)?$`)
+
+var unitMS = map[string]float64{"us": 0.001, "": 1, "ms": 1, "s": 1000, "min": 60000, "h": 3600000, "d": 86400000}
+
+// enabled reports whether a lock_timeout value is a timeout of at least 1 ms
+// (Postgres rounds to its unit, ms; 0 disables). DEFAULT, RESET and values
+// that do not parse count as disabled.
+func enabled(v string) bool {
+	m := duration.FindStringSubmatch(strings.ToLower(strings.TrimSpace(v)))
+	if m == nil {
+		return false
+	}
+	f, err := strconv.ParseFloat(m[1], 64)
+	return err == nil && math.Round(f*unitMS[m[2]]) >= 1
 }

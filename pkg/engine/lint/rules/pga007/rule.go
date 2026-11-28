@@ -28,12 +28,13 @@ func (rule) Fixtures() lint.Fixtures {
 
 func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
-	if !p.File.Transactional {
-		return nil
-	}
 	for _, s := range p.Statements {
-		if s.Operation == plan.CreateIndexConcurrently {
+		switch {
+		case s.Operation != plan.CreateIndexConcurrently || !s.InTransaction:
+		case p.File.Transactional:
 			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX CONCURRENTLY in a transactional file fails with 25001; add the header -- pgairlock:no-transaction"))
+		default:
+			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX CONCURRENTLY inside an explicit BEGIN fails with 25001; run it outside BEGIN … COMMIT"))
 		}
 	}
 	return out

@@ -9,6 +9,7 @@ package parse
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -60,12 +61,27 @@ type Statement struct {
 	Kind    Kind
 	Table   string // schema-qualified primary table, if any
 
+	// Ambiguous is set when a relation name cannot be written as schema.name
+	// (a component contains a dot); the plan treats the statement as unknown.
+	Ambiguous string
+	// Unqualified reports that some relation has no explicit schema; it is
+	// resolved as public, which holds only while search_path is unchanged.
+	Unqualified bool
+
 	Index  *Index
 	Alter  []AlterCmd
 	Rename *Rename
 	Drop   *Drop
 	Set    *Set
 	Txn    string // begin | commit | rollback
+	Create *CreateTable
+}
+
+// CreateTable describes CREATE TABLE.
+type CreateTable struct {
+	IfNotExists bool
+	Refs        []string // tables referenced by inline or table-level foreign keys (qualified)
+	Unsupported string   // a form the plan does not model (INHERITS, PARTITION OF, …)
 }
 
 // Index describes CREATE INDEX.
@@ -99,6 +115,7 @@ type AlterCmd struct {
 	DefaultConst bool   // add_column: DEFAULT is a constant
 	NotValid     bool   // add_check / add_fk: NOT VALID
 	RefTable     string // add_fk: referenced table (qualified)
+	Inline       bool   // add_check / add_fk / other: an inline constraint of an added column
 }
 
 func (c AlterCmd) String() string {
@@ -139,7 +156,7 @@ type Drop struct {
 	Concurrent bool
 }
 
-// Set describes SET / SET LOCAL / RESET.
+// Set describes SET / SET LOCAL / RESET. RESET ALL has Name "ALL".
 type Set struct {
 	Name  string
 	Value string // "DEFAULT" for SET … TO DEFAULT and RESET
@@ -265,9 +282,7 @@ func skipNoise(text string, start, end int) int {
 				return end
 			}
 		case strings.HasPrefix(text[start:end], "/*"):
-			if i := strings.Index(text[start:end], "*/"); i >= 0 {
-				start += i + 2
-			} else {
+			if start = blockCommentEnd(text, start, end); start < 0 {
 				return end
 			}
 		default:
@@ -275,6 +290,26 @@ func skipNoise(text string, start, end int) int {
 		}
 	}
 	return start
+}
+
+// blockCommentEnd returns the offset after the block comment at start;
+// block comments nest in Postgres. It returns -1 for an unterminated comment.
+func blockCommentEnd(text string, start, end int) int {
+	depth := 0
+	for i := start; i+1 < end; i++ {
+		switch {
+		case text[i] == '/' && text[i+1] == '*':
+			depth++
+			i++
+		case text[i] == '*' && text[i+1] == '/':
+			depth--
+			i++
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
 }
 
 func stripComments(s string) string { return s[skipNoise(s, 0, len(s)):] }
@@ -286,33 +321,58 @@ func lineOf(text string, off int) int {
 	return strings.Count(text[:off], "\n") + 1
 }
 
-// qualify returns schema.relname, defaulting the schema to public.
-func qualify(rv *pg.RangeVar) string {
+// qualify returns schema.relname, defaulting the schema to public. A name
+// that cannot be written unambiguously as schema.relname (a component with a
+// dot, or a catalog name) is recorded in s.Ambiguous; an unqualified name sets
+// s.Unqualified (it is public only while search_path is unchanged).
+func (s *Statement) qualify(rv *pg.RangeVar) string {
 	if rv == nil {
 		return ""
 	}
-	schema := rv.GetSchemaname()
-	if schema == "" {
-		schema = "public"
+	parts := []string{rv.GetRelname()}
+	if rv.GetSchemaname() != "" {
+		parts = []string{rv.GetSchemaname(), rv.GetRelname()}
 	}
-	return schema + "." + rv.GetRelname()
+	if rv.GetCatalogname() != "" {
+		parts = append([]string{rv.GetCatalogname()}, parts...)
+	}
+	return s.qualifyParts(parts)
+}
+
+func (s *Statement) qualifyParts(parts []string) string {
+	for _, p := range parts {
+		if strings.Contains(p, ".") && s.Ambiguous == "" {
+			s.Ambiguous = fmt.Sprintf("identifier %q contains a dot", p)
+		}
+	}
+	switch len(parts) {
+	case 1:
+		s.Unqualified = true
+		return "public." + parts[0]
+	case 2:
+	default:
+		if s.Ambiguous == "" {
+			s.Ambiguous = "catalog-qualified name " + strings.Join(parts, ".")
+		}
+	}
+	return strings.Join(parts, ".")
 }
 
 func facts(s *Statement, n *pg.Node) {
 	switch {
 	case n.GetIndexStmt() != nil:
 		x := n.GetIndexStmt()
-		s.Kind, s.Table = KindIndex, qualify(x.GetRelation())
+		s.Kind, s.Table = KindIndex, s.qualify(x.GetRelation())
 		s.Index = &Index{Name: x.GetIdxname(), Concurrent: x.GetConcurrent(), Unique: x.GetUnique()}
 	case n.GetAlterTableStmt() != nil:
 		x := n.GetAlterTableStmt()
-		s.Kind, s.Table = KindAlterTable, qualify(x.GetRelation())
+		s.Kind, s.Table = KindAlterTable, s.qualify(x.GetRelation())
 		for _, c := range x.GetCmds() {
-			s.Alter = append(s.Alter, alterCmd(c.GetAlterTableCmd()))
+			s.Alter = append(s.Alter, s.alterCmd(c.GetAlterTableCmd())...)
 		}
 	case n.GetRenameStmt() != nil:
 		x := n.GetRenameStmt()
-		r := &Rename{Table: qualify(x.GetRelation()), From: x.GetSubname(), To: x.GetNewname()}
+		r := &Rename{Table: s.qualify(x.GetRelation()), From: x.GetSubname(), To: x.GetNewname()}
 		switch x.GetRenameType() {
 		case pg.ObjectType_OBJECT_TABLE:
 			r.Object = "table"
@@ -342,10 +402,7 @@ func facts(s *Statement, n *pg.Node) {
 			for _, it := range o.GetList().GetItems() {
 				parts = append(parts, it.GetString_().GetSval())
 			}
-			if len(parts) == 1 {
-				parts = append([]string{"public"}, parts...)
-			}
-			d.Names = append(d.Names, strings.Join(parts, "."))
+			d.Names = append(d.Names, s.qualifyParts(parts))
 		}
 		s.Kind, s.Drop = KindDrop, d
 		if len(d.Names) > 0 {
@@ -354,6 +411,9 @@ func facts(s *Statement, n *pg.Node) {
 	case n.GetVariableSetStmt() != nil:
 		x := n.GetVariableSetStmt()
 		st := &Set{Name: x.GetName(), Local: x.GetIsLocal(), Value: "DEFAULT"}
+		if x.GetKind() == pg.VariableSetKind_VAR_RESET_ALL {
+			st.Name = "ALL"
+		}
 		if x.GetKind() == pg.VariableSetKind_VAR_SET_VALUE && len(x.GetArgs()) > 0 {
 			st.Value = constText(x.GetArgs()[0])
 		}
@@ -371,14 +431,51 @@ func facts(s *Statement, n *pg.Node) {
 			s.Txn = "other"
 		}
 	case n.GetCreateStmt() != nil:
-		s.Kind, s.Table = KindCreateTable, qualify(n.GetCreateStmt().GetRelation())
+		x := n.GetCreateStmt()
+		s.Kind, s.Table = KindCreateTable, s.qualify(x.GetRelation())
+		ct := &CreateTable{IfNotExists: x.GetIfNotExists()}
+		switch {
+		case len(x.GetInhRelations()) > 0 && x.GetPartbound() != nil:
+			ct.Unsupported = "PARTITION OF"
+		case len(x.GetInhRelations()) > 0:
+			ct.Unsupported = "INHERITS"
+		case x.GetOfTypename() != nil:
+			ct.Unsupported = "OF type"
+		}
+		addRef := func(k *pg.Constraint) {
+			if k.GetContype() == pg.ConstrType_CONSTR_FOREIGN {
+				if r := s.qualify(k.GetPktable()); r != "" && !slices.Contains(ct.Refs, r) {
+					ct.Refs = append(ct.Refs, r)
+				}
+			}
+		}
+		for _, e := range x.GetTableElts() {
+			if col := e.GetColumnDef(); col != nil {
+				for _, cn := range col.GetConstraints() {
+					addRef(cn.GetConstraint())
+				}
+			}
+			if k := e.GetConstraint(); k != nil {
+				addRef(k)
+			}
+			if e.GetTableLikeClause() != nil && ct.Unsupported == "" {
+				ct.Unsupported = "LIKE"
+			}
+		}
+		for _, k := range x.GetConstraints() {
+			addRef(k.GetConstraint())
+		}
+		s.Create = ct
 	default:
 		s.Kind = KindOther
 	}
 }
 
-func alterCmd(c *pg.AlterTableCmd) AlterCmd {
+// alterCmd returns the subcommand, followed by one entry per inline
+// constraint of an added column other than NULL, NOT NULL and DEFAULT.
+func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 	out := AlterCmd{Op: OtherAlter, Name: c.GetName()}
+	var inline []AlterCmd
 	switch c.GetSubtype() {
 	case pg.AlterTableType_AT_AddColumn:
 		col := c.GetDef().GetColumnDef()
@@ -393,6 +490,14 @@ func alterCmd(c *pg.AlterTableCmd) AlterCmd {
 				out.NotNull = true
 			case pg.ConstrType_CONSTR_DEFAULT:
 				out.HasDefault, out.DefaultConst = true, isConst(k.GetRawExpr())
+			case pg.ConstrType_CONSTR_NULL:
+			case pg.ConstrType_CONSTR_CHECK:
+				inline = append(inline, AlterCmd{Op: AddCheck, Name: k.GetConname(), NotValid: k.GetSkipValidation(), Inline: true})
+			case pg.ConstrType_CONSTR_FOREIGN:
+				inline = append(inline, AlterCmd{Op: AddForeignKey, Name: k.GetConname(), NotValid: k.GetSkipValidation(),
+					RefTable: s.qualify(k.GetPktable()), Inline: true})
+			default: // UNIQUE, PRIMARY KEY, GENERATED, IDENTITY, …: not modeled
+				inline = append(inline, AlterCmd{Op: OtherAlter, Name: strings.ToLower(strings.TrimPrefix(k.GetContype().String(), "CONSTR_")), Inline: true})
 			}
 		}
 	case pg.AlterTableType_AT_DropColumn:
@@ -410,10 +515,10 @@ func alterCmd(c *pg.AlterTableCmd) AlterCmd {
 		case pg.ConstrType_CONSTR_CHECK:
 			out.Op = AddCheck
 		case pg.ConstrType_CONSTR_FOREIGN:
-			out.Op, out.RefTable = AddForeignKey, qualify(k.GetPktable())
+			out.Op, out.RefTable = AddForeignKey, s.qualify(k.GetPktable())
 		}
 	}
-	return out
+	return append([]AlterCmd{out}, inline...)
 }
 
 // isConst reports whether a default expression is a literal (optionally cast).
