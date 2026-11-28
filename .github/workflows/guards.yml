@@ -59,6 +59,7 @@ jobs:
       - run: scripts/check-agents.sh
       - run: scripts/test-merge-gate.sh
       - run: scripts/test-review-pr.sh
+      - run: scripts/test-precommit.sh
 
   pr-title:
     name: conventional PR title

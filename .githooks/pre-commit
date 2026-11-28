@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Install: scripts/install-git-hooks.sh
-set -e
+set -euo pipefail
 root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
 "$root/scripts/check-private.sh"
 # Scan exactly the staged content, exported to a temp dir under $HOME (shared with Docker VMs such as Colima), so no git is needed inside the container (works in worktrees).
 mkdir -p "$HOME/.cache"; tmp="$(mktemp -d "$HOME/.cache/pgairlock-gitleaks.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
-git diff --cached --name-only --diff-filter=ACMR -z | git checkout-index --stdin -z --prefix="$tmp/" 2>/dev/null || true
-if [[ -z "$(ls -A "$tmp" 2>/dev/null)" ]]; then exit 0; fi
+git diff --cached --name-only --diff-filter=ACMR -z > "$tmp.list" || { echo "pre-commit: cannot list staged files" >&2; exit 1; }
+if [[ ! -s "$tmp.list" ]]; then rm -f "$tmp.list"; exit 0; fi   # nothing added or modified
+git checkout-index --stdin -z --prefix="$tmp/" < "$tmp.list" || { echo "pre-commit: cannot export staged content; refusing to commit unscanned" >&2; rm -f "$tmp.list"; exit 1; }
+rm -f "$tmp.list"
 img="zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
   docker run --rm --network=none -v "$tmp:/scan:ro" "$img" dir /scan --redact --no-banner --exit-code 1
 elif command -v gitleaks >/dev/null; then
   gitleaks dir "$tmp" --redact --no-banner --exit-code 1
 else
-  echo "pre-commit: gitleaks not available (run Docker or install gitleaks); CI will still scan" >&2
+  echo "pre-commit: gitleaks not available (start Docker/Colima or install gitleaks); refusing to commit unscanned. Set PGAIRLOCK_ALLOW_UNSCANNED=1 to override knowingly." >&2
+  [[ "${PGAIRLOCK_ALLOW_UNSCANNED:-0}" == "1" ]] || exit 1
 fi
