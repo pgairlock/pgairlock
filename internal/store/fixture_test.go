@@ -134,7 +134,7 @@ func baseManifest() proof.Manifest {
 // makeProof builds a proof with the requested verdict for manifest m.
 func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proof.Proof {
 	t.Helper()
-	f64 := func(x float64) *float64 { return &x }
+	f64 := func(x float64) *proof.Number { n := proof.NumberFromFloat(x); return &n } // lossless JSON numbers (#41)
 	budget := m.Budgets[budgetKey]
 	stall := 40.0
 	invStatus := proof.StatusHeld
@@ -152,7 +152,7 @@ func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proo
 	p := proof.Proof{
 		Schema: proof.SchemaProofV1, ManifestSHA: mSHA, Label: proof.Label,
 		Change: proof.Change{ID: fmt.Sprintf("CR-%d", crID), Files: []proof.ChangeFile{{Name: vFile.Name, SHA: proof.FileSHA(vFile.Body)}},
-			Statements: []proof.Statement{{N: 1, SQL: string(vFile.Body), Lock: "SHARE UPDATE EXCLUSIVE",
+			Statements: []proof.Statement{{File: vFile.Name, N: 1, SQL: string(vFile.Body), Lock: "SHARE UPDATE EXCLUSIVE",
 				Operation: "create_index_concurrently", Subjects: []string{"public.t"},
 				Requires: []string{"write_stall_budget", "ATK-003"}}}},
 		Trials: []proof.Trial{{Kind: proof.TrialPerformance, Clone: "pgairlock_clone_x", MigrationCompleted: true,
