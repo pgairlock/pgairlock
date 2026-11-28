@@ -8,7 +8,7 @@ import (
 // Regression tests for the second independent review of PR #41.
 
 func obsAt(id, typ, subject string, v float64) Observation {
-	return Observation{ID: id, Type: typ, Subject: subject, Value: f64(v),
+	return Observation{ID: id, Type: typ, Subject: subject, Value: num(v),
 		ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('8')}
 }
 
@@ -26,7 +26,7 @@ func TestVerdictStallBudgetRequiresBudget(t *testing.T) {
 		want   Verdict
 	}{
 		{"over-budget proof with budget removed is not green", func(p *Proof) {
-			p.Observations[0].Value = f64(1580)
+			p.Observations[0].Value = num(1580)
 			p.Invariants[0].BudgetMS = nil
 		}, VerdictAmber},
 	})
@@ -40,7 +40,7 @@ func TestVerdictNonBudgetPredicates(t *testing.T) {
 	}{
 		{"no_invalid_index held with zero count", withInvariant("no_invalid_index.public.t", []string{"O-2"}), VerdictGreen},
 		{"no_invalid_index held with nonzero count is red", func(p *Proof) {
-			p.Observations[1].Value = f64(1)
+			p.Observations[1].Value = num(1)
 			withInvariant("no_invalid_index.public.t", []string{"O-2"})(p)
 		}, VerdictRed},
 		{"no_invalid_index held with unrelated evidence is amber", withInvariant("no_invalid_index.public.t", []string{"O-1"}), VerdictAmber},

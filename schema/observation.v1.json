@@ -13,7 +13,7 @@
       "pattern": "^O-[1-9][0-9]*$"
     },
     "type": {
-      "description": "What was measured, snake_case. Types ending in _ms are durations in milliseconds and are compared against invariant budgets.",
+      "description": "What was measured, snake_case. Types ending in _ms are durations in milliseconds. Stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
     },
@@ -27,7 +27,7 @@
       "minLength": 1
     },
     "value": {
-      "description": "The measured value. Null only when error is set.",
+      "description": "The measured value, kept as its JSON literal (integers above 2^53 are exact). Null only when error is set. Counts and durations are never negative: a negative value is unusable evidence (amber).",
       "type": ["number", "null"]
     },
     "lower_bound": {

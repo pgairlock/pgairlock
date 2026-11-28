@@ -46,18 +46,18 @@ func TestVerdictRejectsNegativeAndNonFiniteValues(t *testing.T) {
 		want   Verdict
 	}{
 		{"no_invalid_index count -1", func(p *Proof) {
-			p.Observations[1].Value = f64(-1)
+			p.Observations[1].Value = num(-1)
 			withInvariant("no_invalid_index.public.t", []string{"O-2"})(p)
 		}, VerdictAmber},
 		{"old_app_queries_ok errors -1", withInvariant("old_app_queries_ok.public.t", []string{"O-3"},
 			obsAt("O-3", "old_app_query_errors", "public.t", -1)), VerdictAmber},
 		{"rows_preserved -1 before and after", withInvariant("rows_preserved.public.t", []string{"O-3", "O-4"},
 			obsAt("O-3", "row_count_before", "public.t", -1), obsAt("O-4", "row_count_after", "public.t", -1)), VerdictAmber},
-		{"stall -1 ms", func(p *Proof) { p.Observations[0].Value = f64(-1) }, VerdictAmber},
-		{"stall NaN", func(p *Proof) { p.Observations[0].Value = f64(math.NaN()) }, VerdictAmber},
-		{"stall +Inf", func(p *Proof) { p.Observations[0].Value = f64(math.Inf(1)) }, VerdictAmber},
+		{"stall -1 ms", func(p *Proof) { p.Observations[0].Value = num(-1) }, VerdictAmber},
+		{"stall NaN", func(p *Proof) { p.Observations[0].Value = num(math.NaN()) }, VerdictAmber},
+		{"stall +Inf", func(p *Proof) { p.Observations[0].Value = num(math.Inf(1)) }, VerdictAmber},
 		{"invalid index count NaN", func(p *Proof) {
-			p.Observations[1].Value = f64(math.NaN())
+			p.Observations[1].Value = num(math.NaN())
 			withInvariant("no_invalid_index.public.t", []string{"O-2"})(p)
 		}, VerdictAmber},
 	})
@@ -71,7 +71,7 @@ func TestVerdictDispatchesByKindNotBudget(t *testing.T) {
 		want   Verdict
 	}{
 		{"no_invalid_index with budget_ms and an in-budget _ms sample", func(p *Proof) {
-			p.Observations[1].Value = f64(1)
+			p.Observations[1].Value = num(1)
 			p.Invariants = append(p.Invariants, Invariant{ID: "no_invalid_index.public.t", Required: true,
 				BudgetMS: i64(200), Status: StatusHeld, Evidence: []string{"O-1", "O-2"}})
 		}, VerdictRed},
@@ -89,7 +89,7 @@ func TestVerdictHeldAttackEvaluatesItsInvariant(t *testing.T) {
 		mutate func(p *Proof)
 		want   Verdict
 	}{
-		{"contradictory evidence invalid_indexes=1", func(p *Proof) { p.Observations[1].Value = f64(1) }, VerdictRed},
+		{"contradictory evidence invalid_indexes=1", func(p *Proof) { p.Observations[1].Value = num(1) }, VerdictRed},
 		{"unrelated evidence type", func(p *Proof) { p.Attacks[0].Evidence = []string{"O-1"} }, VerdictAmber},
 		{"evidence for another subject", func(p *Proof) {
 			p.Observations = append(p.Observations, obsAt("O-3", "invalid_indexes_after_repair", "public.u", 0))
@@ -102,7 +102,7 @@ func TestVerdictHeldAttackEvaluatesItsInvariant(t *testing.T) {
 			p.Attacks[0].Invariant = "write_stall_budget.public.t"
 			p.Attacks[0].Evidence = []string{"O-3"}
 		}, VerdictRed},
-		{"negative attack evidence", func(p *Proof) { p.Observations[1].Value = f64(-1) }, VerdictAmber},
+		{"negative attack evidence", func(p *Proof) { p.Observations[1].Value = num(-1) }, VerdictAmber},
 	})
 }
 
