@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deterministic merge gate for the maintainer's orchestrator. Merges a PR only if:
-#   - all required checks are green,
+#   - every required check is present and green (enforced here while branch rulesets are unavailable),
 #   - label ai-review:passed is present and ai-review:changes is absent,
 #   - risk:high PRs carry two independent review comments (marker <!-- ai-review:* -->),
 #   - the PR is not a draft and is mergeable.
@@ -13,6 +13,12 @@ labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
 bad="$(jq -r '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
+# Branch rulesets are unavailable for private repositories on the free plan, so required checks are enforced here.
+required=("build + unit" "integration (postgres 17)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
+for c in "${required[@]}"; do
+  ok="$(jq --arg c "$c" '[.statusCheckRollup[] | select((.name // .context) == $c) | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
+  (( ok >= 1 )) || { echo "refuse: required check missing or not green: $c"; exit 1; }
+done
 [[ ",$labels," == *",ai-review:passed,"* ]] || { echo "refuse: missing ai-review:passed"; exit 1; }
 [[ ",$labels," != *",ai-review:changes,"* ]] || { echo "refuse: ai-review:changes present"; exit 1; }
 if [[ ",$labels," == *",risk:high,"* ]]; then
