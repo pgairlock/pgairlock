@@ -33,7 +33,7 @@ func greenProof() Proof {
 		Observations: []Observation{
 			{ID: "O-1", Type: "probe_stall_ms", Probe: ProbeWrite, Subject: "public.t", Value: f64(40),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00.002Z", SHA: sha('4')},
-			{ID: "O-2", Type: "index_valid", Subject: "public.i", Value: f64(1),
+			{ID: "O-2", Type: "invalid_indexes_after_repair", Subject: "public.t", Value: f64(0),
 				ScheduledAt: "2026-11-28T10:00:05Z", StartedAt: "2026-11-28T10:00:05Z", SHA: sha('5')},
 		},
 		Invariants: []Invariant{
@@ -41,7 +41,7 @@ func greenProof() Proof {
 		},
 		Attacks: []Attack{{
 			ID: "ATK-003", Origin: OriginCatalog, Params: AttackParams{"cancel_after_ms": 50.0},
-			Status: AttackHeld, Invariant: "index_valid.public.i", Evidence: []string{"O-2"},
+			Status: AttackHeld, Invariant: "no_invalid_index.public.t", Evidence: []string{"O-2"},
 			Report: "Cancelled the build after 50 ms, expected an invalid index to be detected and repaired, got a valid index.",
 		}},
 		Verdict:    VerdictGreen,
