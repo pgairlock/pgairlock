@@ -116,7 +116,8 @@ func TestStatementTimeoutIsLowerBoundAndError(t *testing.T) {
 		t.Fatal(err)
 	}
 	holdLock(t, cfg, "ACCESS EXCLUSIVE", 500*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
+	released := time.Now()
+	time.Sleep(200 * time.Millisecond)
 	series := r.Stop()
 	for _, k := range []probe.Kind{probe.Read, probe.Write} {
 		st := byKind(series, k)
@@ -125,6 +126,20 @@ func TestStatementTimeoutIsLowerBoundAndError(t *testing.T) {
 		}
 		if st.Complete() {
 			t.Fatalf("%s: a timed-out series must not be complete", k)
+		}
+	}
+	// After the lock is released, every probe (in particular the write probe,
+	// whose transaction was aborted by the timeout) must succeed again.
+	for _, s := range series {
+		ok := false
+		for _, smp := range s.Samples {
+			if smp.StartedAt.After(released) && smp.Err == nil {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			t.Fatalf("%s: no successful sample after the lock was released", s.Target)
 		}
 	}
 }

@@ -53,9 +53,12 @@ type Runner struct {
 	probes   []*running
 }
 
+// running is one probe with its dedicated connection. Only the probe's own
+// goroutine touches conn; mu guards samples.
 type running struct {
 	target  Target
-	conn    *pgx.Conn
+	cfg     *pgx.ConnConfig
+	conn    *pgx.Conn // nil after the connection was found broken
 	sql     string
 	mu      sync.Mutex
 	samples []Sample
@@ -73,20 +76,12 @@ func Start(ctx context.Context, cfg *pgx.ConnConfig, targets []Target, interval,
 	}
 	r := &Runner{interval: interval, stop: make(chan struct{})}
 	for _, t := range targets {
-		c := cfg.Copy()
-		c.RuntimeParams["statement_timeout"] = fmt.Sprint(statementTimeout.Milliseconds())
-		c.RuntimeParams["application_name"] = "pgairlock_probe_" + string(t.Kind)
-		conn, err := pgx.ConnectConfig(ctx, c)
+		p, err := newRunning(ctx, cfg, t, statementTimeout)
 		if err != nil {
 			r.closeAll()
-			return nil, fmt.Errorf("probe %s: connect: %w", t, err)
+			return nil, err
 		}
-		p := &running{target: t, conn: conn, sql: probeSQL(t)}
 		r.probes = append(r.probes, p)
-		if _, err := p.exec(ctx); err != nil {
-			r.closeAll()
-			return nil, fmt.Errorf("probe %s: warm-up: %w", t, err)
-		}
 	}
 	for _, p := range r.probes {
 		r.wg.Add(1)
@@ -95,13 +90,19 @@ func Start(ctx context.Context, cfg *pgx.ConnConfig, targets []Target, interval,
 	return r, nil
 }
 
-// PIDs returns the backend PIDs of the probe connections.
-func (r *Runner) PIDs() []uint32 {
-	out := make([]uint32, 0, len(r.probes))
-	for _, p := range r.probes {
-		out = append(out, p.conn.PgConn().PID())
+func newRunning(ctx context.Context, cfg *pgx.ConnConfig, t Target, statementTimeout time.Duration) (*running, error) {
+	c := cfg.Copy()
+	c.RuntimeParams["statement_timeout"] = fmt.Sprint(statementTimeout.Milliseconds())
+	c.RuntimeParams["application_name"] = "pgairlock_probe_" + string(t.Kind)
+	p := &running{target: t, cfg: c, sql: probeSQL(t)}
+	if err := p.connect(ctx); err != nil {
+		return nil, fmt.Errorf("probe %s: connect: %w", t, err)
 	}
-	return out
+	if _, err := p.exec(ctx); err != nil {
+		p.close()
+		return nil, fmt.Errorf("probe %s: warm-up: %w", t, err)
+	}
+	return p, nil
 }
 
 // Stop lets in-flight probes finish, stops sampling, closes the connections
@@ -121,7 +122,7 @@ func (r *Runner) Stop() []Series {
 
 func (r *Runner) closeAll() {
 	for _, p := range r.probes {
-		_ = p.conn.Close(context.Background())
+		p.close()
 	}
 }
 
@@ -149,23 +150,59 @@ func (r *Runner) loop(p *running) {
 			default:
 			}
 		}
-		sched := next
-		started := time.Now()
-		// No caller context: a probe is never cancelled mid-flight by the
-		// runner; statement_timeout bounds it.
-		lowerBound, err := p.exec(context.Background())
-		end := time.Now()
+		s := p.sampleOnce(next)
 		p.mu.Lock()
-		p.samples = append(p.samples, Sample{ScheduledAt: sched, StartedAt: started, Duration: end.Sub(started), Err: err, LowerBound: lowerBound})
+		p.samples = append(p.samples, s)
 		p.mu.Unlock()
-		next = sched.Add(r.interval)
+		end := s.StartedAt.Add(s.Duration)
+		next = s.ScheduledAt.Add(r.interval)
 		if next.Before(end) {
 			next = end
 		}
 	}
 }
 
+// sampleOnce takes one sample. If the previous sample found the connection
+// broken, the connection is replaced first; the reconnect time is part of
+// this sample, and a failed reconnect is recorded as this sample's error.
+func (p *running) sampleOnce(sched time.Time) Sample {
+	started := time.Now()
+	// No caller context: a probe is never cancelled mid-flight by the
+	// runner; statement_timeout bounds it.
+	ctx := context.Background()
+	var lowerBound bool
+	var err error
+	if p.conn == nil || p.conn.IsClosed() {
+		p.close()
+		if cerr := p.connect(ctx); cerr != nil {
+			err = fmt.Errorf("probe %s: reconnect: %w", p.target, cerr)
+		}
+	}
+	if err == nil {
+		lowerBound, err = p.exec(ctx)
+	}
+	return Sample{ScheduledAt: sched, StartedAt: started, Duration: time.Since(started), Err: err, LowerBound: lowerBound}
+}
+
+func (p *running) connect(ctx context.Context) error {
+	conn, err := pgx.ConnectConfig(ctx, p.cfg)
+	if err != nil {
+		return err
+	}
+	p.conn = conn
+	return nil
+}
+
+func (p *running) close() {
+	if p.conn != nil {
+		_ = p.conn.Close(context.Background())
+		p.conn = nil
+	}
+}
+
 // exec runs the probe once. It returns lowerBound=true when statement_timeout fired.
+// After an error the connection must be idle (no open transaction) before the
+// next sample: see restoreIdle.
 func (p *running) exec(ctx context.Context) (bool, error) {
 	var err error
 	switch p.target.Kind {
@@ -178,10 +215,7 @@ func (p *running) exec(ctx context.Context) (bool, error) {
 	case Write:
 		var res []*pgconn.Result
 		res, err = p.conn.PgConn().Exec(ctx, p.sql).ReadAll()
-		if err != nil {
-			// The explicit transaction is left aborted; end it so the next sample starts clean.
-			_, _ = p.conn.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll()
-		} else if len(res) != 3 || res[1].CommandTag.RowsAffected() != 1 {
+		if err == nil && (len(res) != 3 || res[1].CommandTag.RowsAffected() != 1) {
 			err = fmt.Errorf("sentinel row %d missing in %s", p.target.Key, p.target.Table)
 		}
 	default:
@@ -189,7 +223,31 @@ func (p *running) exec(ctx context.Context) (bool, error) {
 	}
 	var pgErr *pgconn.PgError
 	lowerBound := errors.As(err, &pgErr) && pgErr.Code == "57014" // query_canceled by statement_timeout
+	if err != nil {
+		err = p.restoreIdle(err)
+	}
 	return lowerBound, err
+}
+
+// restoreIdle ends a transaction left aborted by a failed probe. A failed
+// ROLLBACK, or a connection that is still not idle, is joined to the probe
+// error and the connection is dropped, so the next sample replaces it.
+func (p *running) restoreIdle(err error) error {
+	if p.conn.IsClosed() {
+		p.close()
+		return err
+	}
+	if p.conn.PgConn().TxStatus() != 'I' {
+		if _, rerr := p.conn.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll(); rerr != nil {
+			p.close()
+			return errors.Join(err, fmt.Errorf("probe %s: rollback failed, connection will be replaced: %w", p.target, rerr))
+		}
+		if p.conn.PgConn().TxStatus() != 'I' {
+			p.close()
+			return errors.Join(err, fmt.Errorf("probe %s: connection not idle after rollback, connection will be replaced", p.target))
+		}
+	}
+	return err
 }
 
 func probeSQL(t Target) string {
