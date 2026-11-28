@@ -6,6 +6,8 @@ package render
 import (
 	"fmt"
 	"math/big"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -39,11 +41,33 @@ func applicable(kind, subject string, o proof.Observation) bool {
 	}
 }
 
+var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE]([+-]?[0-9]+))?$`)
+
+// maxExponent bounds the decimal exponent rendered exactly, so a literal such as
+// 1e999999999 cannot make big.Rat allocate without limit. Larger values are shown as written.
+const maxExponent = 400
+
+// ratOf parses a JSON number literal exactly; ok is false for non-numbers and huge exponents.
+func ratOf(n proof.Number) (*big.Rat, bool) {
+	m := jsonNumber.FindStringSubmatch(string(n))
+	if m == nil {
+		return nil, false
+	}
+	if m[4] != "" {
+		e, err := strconv.Atoi(m[4])
+		if err != nil || e > maxExponent || e < -maxExponent {
+			return nil, false
+		}
+	}
+	r, ok := new(big.Rat).SetString(string(n))
+	return r, ok
+}
+
 func rat(n *proof.Number) (*big.Rat, bool) {
 	if n == nil {
 		return nil, false
 	}
-	return n.Rat()
+	return ratOf(*n)
 }
 
 // Concerns lists broken and at-risk required invariants in proof order.
@@ -120,8 +144,12 @@ func joinIDs(ids []string) string {
 func formatNumber(n proof.Number) string {
 	s := string(n)
 	if strings.ContainsAny(s, "eE") {
-		if r, ok := n.Rat(); ok {
-			s = r.FloatString(3)
+		r, ok := ratOf(n)
+		if !ok {
+			return s // not expanded: shown exactly as written
+		}
+		s = r.FloatString(3)
+		if strings.Contains(s, ".") {
 			s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 		}
 	}
