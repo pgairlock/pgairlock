@@ -303,7 +303,9 @@ func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int6
 
 // authorOrDBA applies the author-or-DBA rule to a loaded change, auditing a refusal.
 func (a *App) authorOrDBA(ctx context.Context, p auth.Principal, r auth.Route, c store.Change) error {
-	err := policy.AuthorOrDBA(c.AuthorOwner == p.UserID, p.Kind == auth.PrincipalSession && p.Roles[c.TeamID] == store.RoleDBA)
+	// An agent:propose token never uses its owner's DBA role (authz: owner must be the author); a human
+	// token acts as its owner, DBA role included.
+	err := policy.AuthorOrDBA(c.AuthorOwner == p.UserID, !p.IsAgent() && p.Roles[c.TeamID] == store.RoleDBA)
 	if err != nil {
 		crID := c.ID
 		if aerr := a.st.RecordAudit(ctx, a.actor(ctx, p), store.AuditEntry{Action: string(r), ResourceKind: "change", ResourceID: strconv.FormatInt(c.ID, 10),
