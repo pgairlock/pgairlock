@@ -9,7 +9,10 @@
         const t = localStorage.getItem("pgairlock-theme");
         const dark = t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
         document.documentElement.classList.toggle("dark", dark);
-      } catch {}
+      } catch (e) {
+        // Blocked storage (private mode, sandboxed frame) throws a DOMException: fall back to the default theme.
+        if (!(e instanceof DOMException)) throw e;
+      }
     </script>
   </head>
   <body>

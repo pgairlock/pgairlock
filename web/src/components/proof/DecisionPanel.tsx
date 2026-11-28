@@ -20,27 +20,89 @@ export interface DecisionPanelProps {
   onDecide: (req: DecisionRequest) => Promise<DecisionResult>;
 }
 
+/** What the confirmation was opened on. A decision may only be submitted while this still matches the props. */
+interface Snapshot {
+  action: DecisionAction;
+  key: string;
+  change_id: string;
+  version: number;
+  proof_digest: string;
+  manifest_sha: string;
+  verdict: Proof["verdict"];
+}
+
+const STALE_NOTICE =
+  "The change, its proof or the available actions changed while the confirmation was open. Review the updated content and start again.";
+
 export function DecisionPanel({ viewer, change, proof, environments, onDecide }: DecisionPanelProps) {
   const avail = decisionAvailability(viewer, change, proof?.verdict ?? null);
-  const [pending, setPending] = useState<DecisionAction | null>(null);
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const pending = snap?.action ?? null;
   const [env, setEnv] = useState(environments[0]?.id ?? "");
   const [reason, setReason] = useState("");
   const [typed, setTyped] = useState("");
   const [result, setResult] = useState<DecisionResult | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const confirmRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const baseId = useId();
+
+  // Everything the confirmation displays or relies on. Any change invalidates an open confirmation.
+  const contentKey = (a: DecisionAction) =>
+    JSON.stringify([
+      a,
+      change.id,
+      change.version,
+      change.status,
+      change.author_owner,
+      proof?.proof_digest ?? null,
+      proof?.manifest_sha ?? null,
+      proof?.verdict ?? null,
+      avail[a].enabled,
+      environments.map((e) => [e.id, e.name]),
+    ]);
+  const current = pending ? contentKey(pending) === snap?.key : false;
 
   useEffect(() => {
     if (pending) confirmRef.current?.focus();
   }, [pending]);
 
   const close = () => {
-    setPending(null);
+    setSnap(null);
     setTyped("");
     setReason("");
     triggerRef.current?.focus();
+  };
+
+  // While a submit is in flight the parent may refetch; the in-flight request already carries the snapshot.
+  useEffect(() => {
+    if (snap && !busy && !current) {
+      close();
+      setNotice(STALE_NOTICE);
+    }
+  });
+
+  if (!environments.some((e) => e.id === env) && environments[0] && env !== environments[0].id) {
+    setEnv(environments[0].id);
+  }
+
+  const open = (a: DecisionAction, trigger: HTMLButtonElement) => {
+    if (!proof) return;
+    triggerRef.current = trigger;
+    setResult(null);
+    setNotice(null);
+    setTyped("");
+    setReason("");
+    setSnap({
+      action: a,
+      key: contentKey(a),
+      change_id: change.id,
+      version: change.version,
+      proof_digest: proof.proof_digest,
+      manifest_sha: proof.manifest_sha,
+      verdict: proof.verdict,
+    });
   };
 
   const needsReason = pending === "approve_with_exception" || pending === "reject";
@@ -51,23 +113,33 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
         ? reason.trim().length > 0
         : true;
   const needsEnv = pending === "approve" || pending === "approve_with_exception";
-  const canConfirm = !!pending && !!proof && typed === change.id && reasonOk && (!needsEnv || !!env) && !busy;
+  const envOk = environments.some((e) => e.id === env);
+  const canConfirm =
+    !!snap && current && avail[snap.action].enabled && typed === snap.change_id && reasonOk && (!needsEnv || envOk) && !busy;
 
   async function confirm() {
-    if (!pending || !proof || !canConfirm) return;
+    if (!snap || !canConfirm) return;
     setBusy(true);
-    const res = await onDecide({
-      action: pending,
-      change_id: change.id,
-      proof_digest: proof.proof_digest,
-      manifest_sha: proof.manifest_sha,
-      environment_id: needsEnv ? env : undefined,
-      reason: needsReason ? reason.trim() : undefined,
-      expected_version: change.version,
-    });
-    setBusy(false);
-    setResult(res);
-    if (res.ok) close();
+    try {
+      const res = await onDecide({
+        action: snap.action,
+        change_id: snap.change_id,
+        proof_digest: snap.proof_digest,
+        manifest_sha: snap.manifest_sha,
+        environment_id: needsEnv ? env : undefined,
+        reason: needsReason ? reason.trim() : undefined,
+        expected_version: snap.version,
+      });
+      setResult(res);
+      if (res.ok) close();
+    } catch (err) {
+      setResult({
+        ok: false,
+        error: { code: "request_failed", message: err instanceof Error ? err.message : "The decision could not be sent." },
+      });
+    } finally {
+      setBusy(false);
+    }
   }
 
   const envName = environments.find((e) => e.id === env)?.name ?? "—";
@@ -89,10 +161,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
                 aria-describedby={s.enabled ? undefined : reasonId}
                 className="w-full"
                 onClick={(e) => {
-                  if (!s.enabled) return;
-                  triggerRef.current = e.currentTarget;
-                  setResult(null);
-                  setPending(a);
+                  if (s.enabled) open(a, e.currentTarget);
                 }}
               >
                 {actionLabel[a]}
@@ -107,33 +176,31 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
         })}
       </div>
 
-      {pending && proof && (
+      {snap && current && (
         <div
           ref={confirmRef}
           tabIndex={-1}
           role="group"
-          aria-label={`Confirm: ${actionLabel[pending]}`}
+          aria-label={`Confirm: ${actionLabel[snap.action]}`}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
           }}
           className="mt-4 space-y-3 rounded-md border border-border bg-muted p-3"
         >
-          <p className="text-sm font-semibold">You are about to: {actionLabel[pending]}</p>
+          <p className="text-sm font-semibold">You are about to: {actionLabel[snap.action]}</p>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
             <dt>Change</dt>
-            <dd className="font-mono">{change.id}</dd>
+            <dd className="font-mono">{snap.change_id}</dd>
+            <dt>Version</dt>
+            <dd>{snap.version}</dd>
             <dt>Verdict</dt>
-            <dd>{verdictStatus[proof.verdict].long}</dd>
+            <dd>{verdictStatus[snap.verdict].long}</dd>
             <dt>Proof digest</dt>
-            <dd className="font-mono break-all">{proof.proof_digest}</dd>
+            <dd className="font-mono break-all">{snap.proof_digest}</dd>
             <dt>Manifest</dt>
-            <dd className="font-mono break-all">{proof.manifest_sha}</dd>
-            {needsEnv && (
-              <>
-                <dt>Environment</dt>
-                <dd>{envName}</dd>
-              </>
-            )}
+            <dd className="font-mono break-all">{snap.manifest_sha}</dd>
+            <dt>Environment</dt>
+            <dd>{envName}</dd>
           </dl>
           {needsEnv && (
             <div className="space-y-1">
@@ -150,13 +217,13 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
           {needsReason && (
             <div className="space-y-1">
               <Label htmlFor={`${baseId}-why`}>
-                Reason{pending === "approve_with_exception" ? ` (at least ${EXCEPTION_REASON_MIN} characters)` : ""}
+                Reason{snap.action === "approve_with_exception" ? ` (at least ${EXCEPTION_REASON_MIN} characters)` : ""}
               </Label>
               <Textarea id={`${baseId}-why`} value={reason} onChange={(e) => setReason(e.target.value)} />
             </div>
           )}
           <div className="space-y-1">
-            <Label htmlFor={`${baseId}-typed`}>Type {change.id} to confirm</Label>
+            <Label htmlFor={`${baseId}-typed`}>Type {snap.change_id} to confirm</Label>
             <Input
               id={`${baseId}-typed`}
               value={typed}
@@ -166,7 +233,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
           </div>
           <div className="flex gap-2">
             <Button disabled={!canConfirm} onClick={confirm}>
-              Confirm {actionLabel[pending].toLowerCase()}
+              Confirm {actionLabel[snap.action].toLowerCase()}
             </Button>
             <Button variant="outline" onClick={close}>
               Cancel
@@ -176,6 +243,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
       )}
 
       <div role="status" className="mt-3 text-sm">
+        {notice && <p className="text-amber-fg">{notice}</p>}
         {result?.ok && <p>Decision recorded: {result.status?.replace(/_/g, " ")}.</p>}
         {result && !result.ok && (
           <p className="text-red-fg">

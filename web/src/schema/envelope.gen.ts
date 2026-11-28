@@ -9,9 +9,7 @@ export interface Envelope {
   /**
    * Payload on success; null on error.
    */
-  data: {
-    [k: string]: unknown | undefined;
-  };
+  data: unknown;
   error: null | {
     code: string;
     message: string;
