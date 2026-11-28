@@ -64,14 +64,15 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 		t.Fatalf("sentinel row missing: %q %v", sentinel, err)
 	}
 
-	// Drop must not terminate our session: it fails while the clone is in use.
-	if err := clone.Drop(ctx, a, name); err == nil {
-		t.Fatal("drop of an in-use clone must fail (no pg_terminate_backend)")
+	// Regression (spike CI flake, SQLSTATE 55006): a session still connected to
+	// the clone does not block the drop; WITH (FORCE) ends it.
+	if err := clone.Drop(ctx, a, name); err != nil {
+		t.Fatalf("drop of a clone with an open connection: %v", err)
+	}
+	if err := cc.Ping(ctx); err == nil {
+		t.Fatal("the connection to the dropped clone must have been terminated")
 	}
 	_ = cc.Close(ctx)
-	if err := clone.Drop(ctx, a, name); err != nil {
-		t.Fatal(err)
-	}
 	var exists bool
 	_ = a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists)
 	if exists {
