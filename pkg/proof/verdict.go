@@ -222,16 +222,20 @@ func indexObservations(list []Observation) (map[string]Observation, []string) {
 // unrelated evidence is amber. For an invariant declared optional, a
 // contradiction is only amber, unless a statement requires the attack.
 func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation, all []Observation, requiredAttack bool) (red, amber []string) {
-	if len(atk.Evidence) == 0 {
-		return nil, []string{fmt.Sprintf("attack %s is held but cites no evidence", atk.ID)}
-	}
 	label := fmt.Sprintf("attack %s (held, %s)", atk.ID, atk.Invariant)
+	var noEvidence []string
+	if len(atk.Evidence) == 0 {
+		// Still checked against the applicable measurements below: a recorded
+		// contradiction is red even without cited evidence.
+		noEvidence = []string{fmt.Sprintf("attack %s is held but cites no evidence", atk.ID)}
+	}
 	check := Invariant{ID: atk.Invariant, Required: true, Status: StatusHeld, Evidence: atk.Evidence}
 	declared, ok := byID[atk.Invariant]
 	if ok {
 		check.BudgetMS = declared.BudgetMS
 	}
 	ev, amber := collect(label, atk.Evidence, obs)
+	amber = append(noEvidence, amber...)
 	// Like an invariant, a held attack is checked against every applicable
 	// measurement, cited or not.
 	r, a := verifyWithUncited(label, check, ev, uncitedPredicateObs(check, obs, all))
@@ -275,15 +279,17 @@ type concurrentForm struct {
 	noTxBlock bool
 }
 
-// concurrentForms lists the known concurrent operations. REFRESH
-// MATERIALIZED VIEW CONCURRENTLY may run inside a transaction block and takes
-// an EXCLUSIVE lock; the others refuse a transaction block and take SHARE
-// UPDATE EXCLUSIVE.
+// concurrentForms lists the known concurrent operations with the strongest
+// lock each takes. REFRESH MATERIALIZED VIEW CONCURRENTLY may run inside a
+// transaction block and takes EXCLUSIVE. DETACH PARTITION ... CONCURRENTLY
+// takes ACCESS EXCLUSIVE on the partition (SHARE UPDATE EXCLUSIVE on the
+// parent; checked in pg_locks on PostgreSQL 17). The others take SHARE UPDATE
+// EXCLUSIVE. All but REFRESH refuse a transaction block.
 var concurrentForms = map[string]concurrentForm{
 	"create_index_concurrently":              {"SHARE UPDATE EXCLUSIVE", true},
 	"drop_index_concurrently":                {"SHARE UPDATE EXCLUSIVE", true},
 	"reindex_concurrently":                   {"SHARE UPDATE EXCLUSIVE", true},
-	"detach_partition_concurrently":          {"SHARE UPDATE EXCLUSIVE", true},
+	"detach_partition_concurrently":          {"ACCESS EXCLUSIVE", true},
 	"refresh_materialized_view_concurrently": {"EXCLUSIVE", false},
 }
 
