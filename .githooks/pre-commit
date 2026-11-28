@@ -12,7 +12,13 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   sha="$(awk '{print $4}' <<<"$meta")"
   [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || { echo "pre-commit: unexpected staged entry for $path" >&2; exit 1; }
   want=$((want + 1))
-  out="$tmp/files/$want.blob"     # numbered names: the original path never touches the filesystem
+  # Keep the original relative path (the scanner's path allowlists, e.g. go.sum, depend on it) under a
+  # per-file numbered directory. The path is only used on the filesystem, never passed back to git;
+  # absolute paths and `..` components are refused so nothing escapes the export directory.
+  [[ -n "$path" && "$path" != /* ]] || { echo "pre-commit: refusing staged path '$path' (absolute or empty)" >&2; exit 1; }
+  [[ "/$path/" != */../* ]] || { echo "pre-commit: refusing staged path '$path' (contains ..)" >&2; exit 1; }
+  out="$tmp/files/$want/$path"
+  mkdir -p -- "$(dirname -- "$out")" || { echo "pre-commit: cannot create export directory for $path; refusing" >&2; exit 1; }
   git cat-file blob "$sha" > "$out" || { echo "pre-commit: cannot export staged blob for $path; refusing" >&2; exit 1; }
 done < "$tmp.raw"
 rm -f "$tmp.raw"
