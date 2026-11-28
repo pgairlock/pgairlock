@@ -388,3 +388,23 @@ func budgets(ctx context.Context, q Querier, projectID int64) (map[string]int64,
 	}
 	return out, rows.Err()
 }
+
+// ProjectByName finds a project of a team by name.
+func (s *Store) ProjectByName(ctx context.Context, teamID int64, name string) (Project, error) {
+	p := Project{TeamID: teamID, Name: name}
+	err := s.pool.QueryRow(ctx, `SELECT id, inputs_rev FROM projects WHERE team_id = $1 AND name = $2`, teamID, name).
+		Scan(&p.ID, &p.InputsRev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+// ListTeams returns all teams by name.
+func (s *Store) ListTeams(ctx context.Context) ([]Team, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, name FROM teams ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Team])
+}
