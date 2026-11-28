@@ -81,6 +81,9 @@ func Evaluate(p Proof) (Verdict, []string) {
 				amber = append(amber, fmt.Sprintf("trial %d cites missing or ambiguous observation %s", i+1, id))
 			}
 		}
+		r, a := migrationOutcome(i, t, obs)
+		red = append(red, r...)
+		amber = append(amber, a...)
 	}
 
 	// Repeated invariant ids are ambiguous: each copy is still evaluated on
