@@ -374,8 +374,8 @@ func TestATK004_OutsideModelAmber(t *testing.T) {
 func TestATK004_BrokenOrMissingDown(t *testing.T) {
 	p := rehearseWithUndo(t, golden.TestOptions, "V9__rename.sql", lt+"ALTER TABLE customers RENAME COLUMN name TO full_name;\n",
 		&rehearse.File{Name: "U9__noop.sql", SQL: "SELECT 1;\n"})
-	if s := attackStatus(p, "ATK-004"); s != proof.AttackBroke || !strings.Contains(attackReport(p, "ATK-004"), "schema plan") {
-		t.Fatalf("U that leaves the rename: ATK-004 = %s (%s), want broke on the schema plan", s, attackReport(p, "ATK-004"))
+	if s := attackStatus(p, "ATK-004"); s != proof.AttackBroke || !strings.Contains(attackReport(p, "ATK-004"), "schema diff") {
+		t.Fatalf("U that leaves the rename: ATK-004 = %s (%s), want broke on the schema diff", s, attackReport(p, "ATK-004"))
 	}
 	p = rehearseWithUndo(t, golden.TestOptions, "V9__drop.sql", lt+"ALTER TABLE customers DROP COLUMN name;\n",
 		&rehearse.File{Name: "U9__readd.sql", SQL: lt + "ALTER TABLE customers ADD COLUMN name text;\n"})

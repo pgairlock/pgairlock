@@ -2,13 +2,13 @@ package proof
 
 import "testing"
 
-// ATK-004 invariants: rollback_restores_schema needs schema_diff_statements = 0;
+// ATK-004 invariants: rollback_restores_schema needs schema_diff_objects = 0;
 // rollback_restores_data compares checksums like data_preserved.
 func TestRollbackPredicates(t *testing.T) {
 	mk := func(diffStatements float64, after string) Proof {
 		p := greenProof()
 		p.Observations = append(p.Observations,
-			Observation{ID: "O-3", Type: "schema_diff_statements", Subject: "public", Value: num(diffStatements),
+			Observation{ID: "O-3", Type: "schema_diff_objects", Subject: "public", Value: num(diffStatements),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('c')},
 			Observation{ID: "O-4", Type: "table_checksum_before", Subject: "public.t", Value: num(10),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('a')},

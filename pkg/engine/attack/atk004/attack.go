@@ -1,12 +1,11 @@
 // Package atk004 is ATK-004, rollback: on twin clones, apply V then U to the
-// work copy and compare it with the pristine reference, schema with
-// pg-schema-diff (supported object model only) and data with the rehearsal
-// checksum definition.
+// work copy and compare it with the pristine reference: schema by a catalog
+// snapshot of the published supported model (SupportedKinds), data with the
+// rehearsal checksum definition.
 package atk004
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"fmt"
 	"regexp"
@@ -14,11 +13,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/proof"
-	"github.com/stripe/pg-schema-diff/pkg/diff"
 )
 
 // ID is the attack id.
@@ -54,8 +51,15 @@ func (atk) Subjects(p plan.Plan) []string {
 
 func (atk) Params(attack.Env, string) proof.AttackParams { return proof.AttackParams{} }
 
-// outsideModel matches statements on objects the comparison model does not cover.
-var outsideModel = regexp.MustCompile(`(?is)^\s*(COMMENT\s+ON|CREATE\s+DOMAIN|ALTER\s+DOMAIN|DROP\s+DOMAIN|CREATE\s+TYPE|ALTER\s+TYPE|DROP\s+TYPE|GRANT|REVOKE|SECURITY\s+LABEL)\b`)
+// outsideModel matches statements on objects the comparison model does not
+// cover: comments, grants, security labels, domains, non-enum types,
+// functions, procedures, aggregates, operators, extensions, rules,
+// publications and subscriptions.
+var outsideModel = regexp.MustCompile(`(?is)^\s*(COMMENT\s+ON|GRANT|REVOKE|SECURITY\s+LABEL|` +
+	`(?:CREATE|ALTER|DROP)\s+(?:OR\s+REPLACE\s+)?(?:DOMAIN|TYPE|FUNCTION|PROCEDURE|AGGREGATE|OPERATOR|EXTENSION|RULE|PUBLICATION|SUBSCRIPTION))\b`)
+
+// enumType matches enum type statements, which are inside the model.
+var enumType = regexp.MustCompile(`(?is)^\s*(CREATE\s+TYPE\s+\S+\s+AS\s+ENUM|ALTER\s+TYPE\s+\S+\s+(ADD|RENAME)\s+VALUE)\b`)
 
 func unsupported(plans ...*plan.Plan) []string {
 	var out []string
@@ -64,7 +68,7 @@ func unsupported(plans ...*plan.Plan) []string {
 			continue
 		}
 		for _, s := range p.Statements {
-			if m := outsideModel.FindStringSubmatch(s.SQL); m != nil {
+			if m := outsideModel.FindStringSubmatch(s.SQL); m != nil && !enumType.MatchString(s.SQL) {
 				out = append(out, fmt.Sprintf("%s statement %d (%s)", p.File.Name, s.N, strings.ToUpper(strings.Join(strings.Fields(m[1]), " "))))
 			}
 		}
@@ -72,11 +76,18 @@ func unsupported(plans ...*plan.Plan) []string {
 	return out
 }
 
-func openDB(cfg *pgx.ConnConfig) *sql.DB { return stdlib.OpenDB(*cfg) }
+func snapshot(ctx context.Context, cfg *pgx.ConnConfig) (Snapshot, error) {
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close(ctx)
+	return TakeSnapshot(ctx, c)
+}
 
 // Run: twin clones R (reference) and W (work); apply V then U to W; compare.
-// Held: empty schema plan within the model and equal data (a column order
-// difference only is a warning). Broke: U failed, the plan is not empty, or
+// Held: empty schema diff within the model and equal data (a column order
+// difference only is a warning). Broke: U failed, the diff is not empty, or
 // data differs. Inconclusive: no U, a touched object outside the model, or the
 // comparison failed.
 func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
@@ -90,7 +101,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 	}
 	if out := unsupported(&env.Plan, env.Undo); len(out) > 0 {
 		for _, o := range out {
-			env.NotChecked(o, "touches an object outside the schema comparison model (pg-schema-diff); rollback not verified")
+			env.NotChecked(o, "touches an object outside the schema comparison model ("+strings.Join(SupportedKinds, ", ")+"); rollback not verified")
 		}
 		return report("expected only objects inside the comparison model, got %s.", strings.Join(out, ", "))
 	}
@@ -118,21 +129,19 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 		return report("expected U to succeed, got statement %d failing with %s: %s.", u.Statement, u.SQLState, u.Error)
 	}
 
-	refDB, workDB := openDB(ref), openDB(work)
-	defer refDB.Close()
-	defer workDB.Close()
-	pl, err := diff.Generate(ctx, diff.DBSchemaSource(workDB), diff.DBSchemaSource(refDB), diff.WithDoNotValidatePlan(),
-		diff.WithIncludeSchemas("public"))
+	refSnap, err := snapshot(ctx, ref)
+	var workSnap Snapshot
+	if err == nil {
+		workSnap, err = snapshot(ctx, work)
+	}
 	if err != nil {
-		return report("got the schema comparison failing (%v); rollback not verified.", err)
+		return report("got the catalog snapshot failing (%v); rollback not verified.", err)
 	}
-	var stmts []string
-	for _, s := range pl.Statements {
-		stmts = append(stmts, strings.TrimSuffix(strings.TrimSpace(s.ToSQL()), ";"))
-	}
-	schemaObs := env.Add(proof.Observation{Type: "schema_diff_statements", Subject: "public", Value: attack.Num(float64(len(stmts))),
-		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA(stmts)})
+	changes := Diff(workSnap, refSnap)
+	schemaObs := env.Add(proof.Observation{Type: "schema_diff_objects", Subject: "catalog", Value: attack.Num(float64(len(changes))),
+		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA(changes)})
 	res.Evidence = []string{schemaObs}
+	env.NotChecked("comments and grants after rollback", "outside the ATK-004 comparison model ("+strings.Join(SupportedKinds, ", ")+")")
 
 	var dataBad []string
 	for _, d := range env.CompareData(ctx, ref, work, env.Plan.Subjects()) {
@@ -156,13 +165,13 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 		}
 	}
 	switch {
-	case len(stmts) > 0:
+	case len(changes) > 0:
 		res.Status = proof.AttackBroke
-		return report("expected an empty schema plan, got %d statement(s): %s.", len(stmts), strings.Join(stmts, "; "))
+		return report("expected an empty schema diff, got %d difference(s): %s.", len(changes), describe(changes))
 	case len(dataBad) > 0:
 		res.Status = proof.AttackBroke
 		return report("expected the data restored, got %s.", strings.Join(dataBad, "; "))
 	}
 	res.Status = proof.AttackHeld
-	return report("expected an empty schema plan and equal data, got an empty plan and equal checksums on %s.", strings.Join(env.Plan.Subjects(), ", "))
+	return report("expected an empty schema diff and equal data, got an empty diff (%d objects compared) and equal checksums on %s.", len(refSnap), strings.Join(env.Plan.Subjects(), ", "))
 }
