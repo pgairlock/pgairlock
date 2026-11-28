@@ -18,6 +18,8 @@ func CanonicalJSON(v any) ([]byte, error) {
 	switch t := v.(type) {
 	case json.RawMessage:
 		raw = t
+	case []byte:
+		raw = t
 	default:
 		b, err := json.Marshal(v)
 		if err != nil {

@@ -9,17 +9,15 @@ import (
 	"strings"
 )
 
-// Number is an observation value kept as its JSON number literal, so values
+// Number is a measured value (observation value, QPS, cost) kept as its JSON number literal, so values
 // above 2^53 survive decoding, canonical JSON and digests unchanged.
-// Comparisons are exact (math/big). A literal that is not a JSON number,
-// e.g. "NaN" or "+Inf" from NumberFromFloat, is never usable as a measurement.
+// Comparisons are exact on the decimal literal, whatever its exponent:
+// 1e999999999 is a real, huge value (over every budget, nonzero as a count),
+// never rounded and never expanded in memory. A literal that is not a JSON
+// number, e.g. "NaN" or "+Inf" from NumberFromFloat, is never usable.
 type Number string
 
-var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
-
-// maxExponent bounds the decimal exponent accepted for exact comparison, so
-// a literal like 1e999999999 cannot make big.Rat allocate without limit.
-const maxExponent = 400
+var jsonNumber = regexp.MustCompile(`^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$`)
 
 // NumberFromFloat formats f as a Number. NaN and ±Inf give a literal that
 // is not a JSON number: such a value is unusable (and does not marshal).
@@ -39,40 +37,93 @@ func (n Number) MarshalJSON() ([]byte, error) {
 func (n *Number) UnmarshalJSON(b []byte) error {
 	s := string(bytes.TrimSpace(b))
 	if !jsonNumber.MatchString(s) {
-		return fmt.Errorf("proof: observation value %s is not a JSON number", s)
+		return fmt.Errorf("proof: value %s is not a JSON number", s)
 	}
 	*n = Number(s)
 	return nil
 }
 
-// Rat returns the exact value, or false when the literal is not a JSON
-// number or its exponent is out of range.
-func (n Number) Rat() (*big.Rat, bool) {
-	if !n.valid() {
-		return nil, false
-	}
-	if i := strings.IndexAny(string(n), "eE"); i >= 0 {
-		e, err := strconv.Atoi(strings.TrimPrefix(string(n)[i+1:], "+"))
-		if err != nil || e > maxExponent || e < -maxExponent {
-			return nil, false
-		}
-	}
-	r, ok := new(big.Rat).SetString(string(n))
-	return r, ok
-}
-
 func (n Number) String() string { return string(n) }
 
+// decimal is an exact value 0.digits × 10^exp. digits has no leading or
+// trailing zeros; empty digits means zero.
+type decimal struct {
+	neg    bool
+	digits string
+	exp    *big.Int
+}
+
+// parse returns the exact value of a JSON number literal.
+func (n Number) parse() (decimal, bool) {
+	m := jsonNumber.FindStringSubmatch(string(n))
+	if m == nil {
+		return decimal{}, false
+	}
+	exp := new(big.Int)
+	if m[4] != "" {
+		if _, ok := exp.SetString(strings.TrimPrefix(m[4], "+"), 10); !ok {
+			return decimal{}, false
+		}
+	}
+	exp.Add(exp, big.NewInt(int64(len(m[2]))))
+	digits := m[2] + m[3]
+	lead := len(digits) - len(strings.TrimLeft(digits, "0"))
+	exp.Sub(exp, big.NewInt(int64(lead)))
+	digits = strings.TrimRight(digits[lead:], "0")
+	if digits == "" {
+		return decimal{exp: new(big.Int)}, true
+	}
+	return decimal{neg: m[1] == "-", digits: digits, exp: exp}, true
+}
+
+func (d decimal) Sign() int {
+	switch {
+	case d.digits == "":
+		return 0
+	case d.neg:
+		return -1
+	default:
+		return 1
+	}
+}
+
+// Cmp compares two decimals exactly.
+func (d decimal) Cmp(e decimal) int {
+	if ds, es := d.Sign(), e.Sign(); ds != es || ds == 0 {
+		return compareInts(ds, es)
+	}
+	c := d.exp.Cmp(e.exp)
+	if c == 0 {
+		c = strings.Compare(d.digits, e.digits) // no trailing zeros: a longer suffix is larger
+	}
+	if d.neg {
+		return -c
+	}
+	return c
+}
+
+func compareInts(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+func decimalOf(i int64) decimal { d, _ := Number(strconv.FormatInt(i, 10)).parse(); return d }
+
 // measure returns an observation's value when it is a usable measurement:
-// no error, present, a finite JSON number, and not negative. Counts and
-// durations are never negative, so a negative value proves nothing.
-func measure(o Observation) (*big.Rat, bool) {
+// no error, present, a JSON number, and not negative. Counts and durations
+// are never negative, so a negative value proves nothing.
+func measure(o Observation) (decimal, bool) {
 	if o.Error != "" || o.Value == nil {
-		return nil, false
+		return decimal{}, false
 	}
-	r, ok := o.Value.Rat()
-	if !ok || r.Sign() < 0 {
-		return nil, false
+	d, ok := o.Value.parse()
+	if !ok || d.Sign() < 0 {
+		return decimal{}, false
 	}
-	return r, true
+	return d, true
 }

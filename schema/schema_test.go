@@ -36,8 +36,8 @@ func examples(t *testing.T, dir string) []string {
 }
 
 func TestAllSchemasCompile(t *testing.T) {
-	if len(Names) != 6 {
-		t.Fatalf("expected 6 schemas, got %v", Names)
+	if len(Names) != 7 {
+		t.Fatalf("expected 7 schemas, got %v", Names)
 	}
 	for _, n := range Names {
 		if _, err := Compile(n); err != nil {
@@ -113,5 +113,17 @@ func TestStallBudgetDescriptions(t *testing.T) {
 		if !strings.Contains(string(b), "only to probe_stall_ms of the matching probe and subject") {
 			t.Errorf("%s does not state that stall budgets compare only to probe_stall_ms of the matching probe and subject", n)
 		}
+	}
+}
+
+// change.files[].name must be documented as unique (JSON Schema cannot
+// enforce uniqueness of one property across array items).
+func TestFileNameUniquenessDescribed(t *testing.T) {
+	b, err := os.ReadFile("proof.v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "File names must be unique") {
+		t.Error("proof.v1.json does not say that change.files[].name must be unique")
 	}
 }

@@ -425,7 +425,7 @@ func (r *run) probeConfig(cfg *pgx.ConnConfig) *pgx.ConnConfig {
 }
 
 func (r *run) performance(ctx context.Context) (proof.Trial, error) {
-	zero := 0.0
+	zero := proof.Number("0")
 	start := len(r.b.obs)
 	cfg, drop, name, err := r.newClone(ctx, "perf")
 	if err != nil {

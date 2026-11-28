@@ -114,8 +114,8 @@ type Trial struct {
 	MigrationCompleted bool      `json:"migration_completed"`
 	MigrationError     string    `json:"migration_error,omitempty"`
 	WorkloadSHA        string    `json:"workload_sha,omitempty"`
-	OfferedQPS         *float64  `json:"offered_qps,omitempty"`
-	CompletedQPS       *float64  `json:"completed_qps,omitempty"`
+	OfferedQPS         *Number   `json:"offered_qps,omitempty"`
+	CompletedQPS       *Number   `json:"completed_qps,omitempty"`
 	FixtureSeed        *int64    `json:"fixture_seed,omitempty"`
 	ObservationIDs     []string  `json:"observation_ids"`
 }
@@ -186,11 +186,11 @@ type AINote struct {
 }
 
 type Run struct {
-	Kind      string   `json:"kind"`
-	Provider  string   `json:"provider"`
-	Model     string   `json:"model"`
-	ConfigSHA string   `json:"config_sha"`
-	CostUSD   *float64 `json:"cost_usd,omitempty"`
+	Kind      string  `json:"kind"`
+	Provider  string  `json:"provider"`
+	Model     string  `json:"model"`
+	ConfigSHA string  `json:"config_sha"`
+	CostUSD   *Number `json:"cost_usd,omitempty"`
 }
 
 // ChangeRequest mirrors schema/change-request.v1.json.
