@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deterministic merge gate for the maintainer's orchestrator. Merges a PR only if:
 #   - every required check is present and green (enforced here while branch rulesets are unavailable),
-#   - label ai-review:passed is present and ai-review:changes is absent,
-#   - risk:high PRs carry two independent review comments (marker <!-- ai-review:* -->),
+#   - label ai-review:changes is absent and trusted approval markers exist for the CURRENT head commit,
+#   - risk:high PRs carry approvals from two distinct reviewers,
 #   - the PR is not a draft and is mergeable.
 # Agents never call this script; the deny rule in .claude/settings.json blocks direct `gh pr merge` for them.
 set -euo pipefail
@@ -20,14 +20,14 @@ for c in "${required[@]}"; do
   ok="$(jq --arg c "$c" '[.statusCheckRollup[] | select((.name // .context) == $c) | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
   (( ok >= 1 )) || { echo "refuse: required check missing or not green: $c"; exit 1; }
 done
-[[ ",$labels," == *",ai-review:passed,"* ]] || { echo "refuse: missing ai-review:passed"; exit 1; }
 [[ ",$labels," != *",ai-review:changes,"* ]] || { echo "refuse: ai-review:changes present"; exit 1; }
-if [[ ",$labels," == *",risk:high,"* ]]; then
-  # Only review markers posted by the trusted maintainer identity count, one per distinct reviewer.
-  trusted="${PGAIRLOCK_REVIEW_AUTHOR:-$(gh api user --jq .login)}"
-  n="$(jq --arg who "$trusted" '[.comments[] | select(.author.login == $who) | .body
-        | capture("^<!-- ai-review:(?<r>codex|second) approve -->")? | .r] | unique | length' <<<"$j")"
-  (( n >= 2 )) || { echo "refuse: risk:high needs approvals from two distinct reviewers (have $n)"; exit 1; }
-fi
+# Approvals are comment markers posted by the trusted maintainer identity and bound to the reviewed head commit:
+#   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
+# A push after review invalidates them. risk:high (and change type `new`) needs two distinct reviewers.
+trusted="${PGAIRLOCK_REVIEW_AUTHOR:-$(gh api user --jq .login)}"
+n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
+      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha) | .r] | unique | length' <<<"$j")"
+need=1; [[ ",$labels," == *",risk:high,"* ]] && need=2
+(( n >= need )) || { echo "refuse: needs $need approval(s) from distinct trusted reviewers for head $head_sha (have $n)"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
 gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"

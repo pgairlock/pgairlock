@@ -15,6 +15,7 @@ prompt="You are an independent code reviewer. You did not write this change and 
 Review ONLY against the spec and the checklist in the attached input. Focus on correctness, security (authz, injection, secrets),
 Postgres locking semantics, tests that prove the acceptance criteria (RED before GREEN), and contract changes.
 Report each finding as: severity (blocker/major/minor), file:line, problem, concrete fix. Do not praise. Do not restate the diff.
+Use only the input below; do not open other files or run tools.
 The FIRST line of your answer must be exactly 'VERDICT: approve' (no blocker or major findings) or 'VERDICT: changes'."
 case "$who" in
   codex)  codex exec --sandbox read-only --skip-git-repo-check -C "$root" "$prompt
