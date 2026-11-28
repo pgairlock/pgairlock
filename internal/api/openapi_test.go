@@ -38,6 +38,23 @@ func TestOpenAPI_NoDrift(t *testing.T) {
 	}
 }
 
+// proof.Number is sent as a JSON number literal (lossless), so the OpenAPI
+// document must describe it as a number, not as the Go string it is stored in.
+func TestOpenAPI_ProofNumbersAreNumbers(t *testing.T) {
+	schemas := New(nil, Options{}).OpenAPI().Components.Schemas.Map()
+	for _, c := range []struct{ schema, field string }{
+		{"Observation", "value"}, {"Trial", "offered_qps"}, {"Trial", "completed_qps"}, {"Run", "cost_usd"},
+	} {
+		s, ok := schemas[c.schema]
+		if !ok || s.Properties[c.field] == nil {
+			t.Fatalf("schema %s has no property %s", c.schema, c.field)
+		}
+		if got := s.Properties[c.field].Type; got != "number" {
+			t.Errorf("%s.%s has type %q, want number", c.schema, c.field, got)
+		}
+	}
+}
+
 // No admin path may ever be registered.
 func TestOpenAPI_NoAdminPaths(t *testing.T) {
 	for path := range New(nil, Options{}).OpenAPI().Paths {
