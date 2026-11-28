@@ -63,4 +63,8 @@ tied="$(jq '. + [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-
 pr '[]' "$tied" "$one";                                                                            expect refuse "tied timestamps keep all runs"
 ctx="$(jq '. + [{"context":"ext/ci","state":"FAILURE","createdAt":"2026-01-01T00:00:00Z"},{"context":"ext/ci","state":"SUCCESS","createdAt":"2026-01-02T00:00:00Z"}]' <<<"$checks_ok")"
 pr '[]' "$ctx" "$one";                                                                             expect merge  "status contexts ordered by createdAt"
+collide="$(jq '. + [{"__typename":"CheckRun","name":"ext/ci","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"},{"__typename":"StatusContext","context":"ext/ci","state":"SUCCESS","createdAt":"2026-01-02T00:00:00Z"}]' <<<"$checks_ok")"
+pr '[]' "$collide" "$one";                                                                         expect refuse "check run and status context with the same name never merge identities"
+tied2="$(jq 'map(if .name=="gitleaks" then .startedAt="2026-01-02T00:00:00Z" else . end) | [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-02T00:00:00Z"}] + .' <<<"$checks_ok")"
+pr '[]' "$tied2" "$one";                                                                           expect refuse "tie with the failure listed first still refuses"
 exit $fail

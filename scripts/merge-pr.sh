@@ -13,7 +13,7 @@ head_sha="$(jq -r .headRefOid <<<"$j")"
 # Identity = workflow + check name (CheckRun) or context (StatusContext). Order = startedAt (CheckRun) / createdAt (StatusContext).
 # Fail closed: if any run in a group lacks an ordering timestamp, or the latest timestamp is tied, every run in the group is kept.
 j="$(jq '.statusCheckRollup |= (
-  map(. + {_id: ((.workflowName // "") + "\u0000" + (.name // .context // "")), _t: (.startedAt // .createdAt // null)})
+  map(. + {_id: (if (.__typename == "StatusContext") or ((.__typename // "") == "" and has("context")) then ["StatusContext", (.context // "")] else ["CheckRun", (.workflowName // ""), (.name // "")] end), _t: (.startedAt // .createdAt // null)})
   | group_by(._id)
   | map(if length == 1 then . else
       (map(._t) | max) as $m
