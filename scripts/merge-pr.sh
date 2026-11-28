@@ -9,6 +9,17 @@ set -euo pipefail
 pr="$1"
 j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
 head_sha="$(jq -r .headRefOid <<<"$j")"
+# Keep only the latest run of each check (re-runs and reopened PRs leave older results in the rollup).
+# Identity = workflow + check name (CheckRun) or context (StatusContext). Order = startedAt (CheckRun) / createdAt (StatusContext).
+# Fail closed: if any run in a group lacks an ordering timestamp, or the latest timestamp is tied, every run in the group is kept.
+j="$(jq '.statusCheckRollup |= (
+  map(. + {_id: (if (.__typename == "StatusContext") or ((.__typename // "") == "" and has("context")) then ["StatusContext", (.context // "")] else ["CheckRun", (.workflowName // ""), (.name // "")] end), _t: (.startedAt // .createdAt // null)})
+  | group_by(._id)
+  | map(if length == 1 then . else
+      (map(._t) | max) as $m
+      | if (map(select(._t == null)) | length) > 0 or (map(select(._t == $m)) | length) > 1 then . else map(select(._t == $m)) end
+    end)
+  | flatten | map(del(._id, ._t)))' <<<"$j")"
 labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .isDraft <<<"$j")" == "false" ]] || { echo "refuse: draft"; exit 1; }
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
