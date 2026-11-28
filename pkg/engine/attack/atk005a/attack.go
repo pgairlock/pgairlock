@@ -166,21 +166,12 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		outcome = "failed with " + m.SQLState
 	}
 	budgetMS := env.Budget(res.Invariant)
-	budget := float64(budgetMS)
-	switch {
-	case ids.Max > budget:
-		res.Status = proof.AttackBroke
-		res.Report = fmt.Sprintf("Tried a %d ms reader on %s, expected reads to stall at most %d ms, got a %.0f ms read stall (DDL %s).", hold, table, budgetMS, ids.Max, outcome)
-	case !migWaited || !probeQueued:
-		res.Report = fmt.Sprintf("Tried a %d ms reader on %s, expected the migration to queue behind it and reads behind the migration, got migration waiting=%v, read queued=%v (DDL %s).", hold, table, migWaited, probeQueued, outcome)
-	case ids.Errors > 0 || ids.Gaps > 0:
-		res.Report = fmt.Sprintf("Tried a %d ms reader on %s, got incomplete read probes (%d errors, %d gaps).", hold, table, ids.Errors, ids.Gaps)
-	case m.Completed || m.SQLState == "55P03":
-		res.Status = proof.AttackHeld
-		res.Report = fmt.Sprintf("Tried a %d ms reader on %s, expected reads to stall at most %d ms, got %.0f ms (DDL %s).", hold, table, budgetMS, ids.Max, outcome)
-	default:
-		res.Report = fmt.Sprintf("Tried a %d ms reader on %s, got DDL %s: %s.", hold, table, outcome, m.Error)
-	}
+	status, why := Decide(Outcome{MigrationWaited: migWaited, ProbeQueued: probeQueued, MaxReadStallMS: ids.Max,
+		ProbeLowerBound: ids.Lower, ProbeErrors: ids.Errors, ProbeGaps: ids.Gaps, BudgetMS: budgetMS,
+		DDLCompleted: m.Completed, SQLState: m.SQLState})
+	res.Status = status
+	res.Report = fmt.Sprintf("Tried a %d ms reader on %s, expected reads to stall at most %d ms and the DDL to commit or give up with 55P03, got %s (read stall %.0f ms, DDL %s).",
+		hold, table, budgetMS, why, ids.Max, outcome)
 	return res
 }
 

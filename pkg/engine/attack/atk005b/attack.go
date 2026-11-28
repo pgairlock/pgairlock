@@ -86,17 +86,23 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	done := make(chan attack.Migration, 1)
 	go func() { done <- env.Migrate(ctx, mig) }()
 
-	var first, last time.Time
+	// Sampler: w_start = first row in a build phase (after initializing);
+	// w_end = first row after the last such row, or the migration's end.
+	var wStart, wEnd time.Time
+	inBuild := false
 	var m *attack.Migration
 	for m == nil {
 		var phase string
 		err := env.Observer.QueryRow(ctx, `SELECT phase FROM pg_stat_progress_create_index WHERE pid = $1`, pid).Scan(&phase)
-		if err == nil && phase != "initializing" {
-			now := time.Now()
-			if first.IsZero() {
-				first = now
-			}
-			last = now
+		now := time.Now()
+		building := err == nil && phase != "initializing"
+		switch {
+		case building && wStart.IsZero():
+			wStart, inBuild = now, true
+		case building:
+			inBuild, wEnd = true, time.Time{}
+		case inBuild:
+			inBuild, wEnd = false, now
 		}
 		select {
 		case got := <-done:
@@ -105,44 +111,37 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 			time.Sleep(2 * time.Millisecond)
 		}
 	}
+	migEnd := time.Now()
+	if !wStart.IsZero() && wEnd.IsZero() {
+		wEnd = migEnd
+	}
 	series := r.Stop()
-	var ids attack.ProbeIDs
-	overlap := 0
-	for _, s := range series {
-		ids = attack.RecordProbe(env.Add, s, env.Probe.Interval)
-		for _, smp := range s.Samples {
-			if !first.IsZero() && !smp.ScheduledAt.Before(first) && !smp.ScheduledAt.After(last) {
-				overlap++
-			}
-		}
-	}
-	window := 0.0
-	if !first.IsZero() {
-		window = float64(last.Sub(first).Microseconds()) / 1000
-	}
-	start := first
-	if start.IsZero() {
-		start = time.Now()
-	}
-	w := env.Add(proof.Observation{Type: "index_build_window_ms", Subject: table, Value: attack.Num(window),
-		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA([]any{first, last, overlap})})
-	res.Evidence = append(ids.Evidence(), w)
-
+	win := Window{Start: wStart, End: wEnd, Observed: !wStart.IsZero()}
 	budgetMS := env.Budget(res.Invariant)
-	budget := float64(budgetMS)
-	switch {
-	case ids.Max > budget:
-		res.Status = proof.AttackBroke
-		res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build, expected write stalls at most %d ms, got %.0f ms.", table, window, budgetMS, ids.Max)
-	case !m.Completed:
-		res.Report = fmt.Sprintf("Tried writes on %s during the index build, got a failed migration (%s).", table, m.SQLState)
-	case first.IsZero() || overlap == 0:
-		res.Report = fmt.Sprintf("Tried writes on %s during the index build, expected the build window to overlap write slots, got window %.0f ms with %d overlapping slots (table too small?).", table, window, overlap)
-	case ids.Errors > 0 || ids.Gaps > 0:
-		res.Report = fmt.Sprintf("Tried writes on %s during the index build, got incomplete_probe_coverage (%d errors, %d gaps).", table, ids.Errors, ids.Gaps)
-	default:
-		res.Status = proof.AttackHeld
-		res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d overlapping slots), expected write stalls at most %d ms, got %.0f ms.", table, window, overlap, budgetMS, ids.Max)
+	var samples []probe.Sample
+	var target probe.Target
+	for _, sr := range series {
+		samples, target = append(samples, sr.Samples...), sr.Target
 	}
+	dec, why := Decide(samples, win, budgetMS, env.Probe.Interval)
+	// In-window samples are the attack's evidence; out-of-window ones are reported only.
+	ids := attack.RecordProbe(env.Add, probe.Series{Target: target, Samples: dec.InWindow}, env.Probe.Interval)
+	windowMS := 0.0
+	start := migEnd
+	if win.Observed {
+		windowMS, start = float64(wEnd.Sub(wStart).Microseconds())/1000, wStart
+	}
+	w := env.Add(proof.Observation{Type: "index_build_window_ms", Subject: table, Value: attack.Num(windowMS),
+		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA([]any{wStart, wEnd, dec.SlotsInWindow})})
+	out := env.Add(proof.Observation{Type: "out_of_window_write_stall_ms", Subject: table, Value: attack.Num(dec.OutOfWindowMaxMS),
+		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA(dec.OutOfWindow)})
+	res.Evidence = append(ids.Evidence(), w, out)
+	res.Status = dec.Status
+	if !m.Completed && dec.Status == proof.AttackHeld {
+		res.Status = proof.AttackInconclusive
+		why = "the migration failed on the attack clone (" + m.SQLState + ")"
+	}
+	res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d slots inside), expected in-window write stalls at most %d ms, got %s; out-of-window max %.0f ms (reported only).",
+		table, windowMS, dec.SlotsInWindow, budgetMS, why, dec.OutOfWindowMaxMS)
 	return res
 }
