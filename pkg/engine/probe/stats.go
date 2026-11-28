@@ -2,6 +2,7 @@ package probe
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"time"
 )
@@ -97,4 +98,33 @@ func nearestRank(n int, p float64) int {
 		r = n
 	}
 	return r - 1
+}
+
+// Uncovered reports the first part of [start, end] that no sample covers, or
+// the empty string when the series covers the whole window. A sample covers
+// [ScheduledAt, StartedAt+Duration]; holes up to two intervals are allowed
+// (the schedule's own spacing). An empty series covers nothing.
+func Uncovered(samples []Sample, start, end time.Time, interval time.Duration) string {
+	if len(samples) == 0 {
+		return "no samples"
+	}
+	sorted := append([]Sample(nil), samples...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ScheduledAt.Before(sorted[j].ScheduledAt) })
+	slack := 2 * interval
+	covered := start
+	for _, s := range sorted {
+		if s.ScheduledAt.After(end) {
+			break
+		}
+		if s.ScheduledAt.Sub(covered) > slack {
+			return fmt.Sprintf("no sample between %s and %s", covered.Format(time.RFC3339Nano), s.ScheduledAt.Format(time.RFC3339Nano))
+		}
+		if f := s.StartedAt.Add(s.Duration); f.After(covered) {
+			covered = f
+		}
+	}
+	if end.Sub(covered) > slack {
+		return fmt.Sprintf("no sample after %s (window ends %s)", covered.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
+	}
+	return ""
 }

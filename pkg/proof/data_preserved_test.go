@@ -31,6 +31,32 @@ func TestDataPreservedPredicate(t *testing.T) {
 	}
 }
 
+// Review #65: two failed checksum queries with the same error text (and so
+// the same sha) prove nothing: never green.
+func TestDataPreservedErroredChecksumsAreNotHeld(t *testing.T) {
+	p := greenProof()
+	p.Observations = append(p.Observations,
+		Observation{ID: "O-3", Type: "table_checksum_before", Subject: "public.t", Error: "relation does not exist",
+			ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z", SHA: sha('e')},
+		Observation{ID: "O-4", Type: "table_checksum_after", Subject: "public.t", Error: "relation does not exist",
+			ScheduledAt: "2026-11-28T10:00:01Z", StartedAt: "2026-11-28T10:00:01Z", SHA: sha('e')})
+	p.Invariants = append(p.Invariants, Invariant{ID: "data_preserved.public.t", Required: true, Status: StatusHeld, Evidence: []string{"O-3", "O-4"}})
+	if v, why := Evaluate(p); v == VerdictGreen {
+		t.Fatalf("errored checksums: %s %v", v, why)
+	}
+	// A checksum observation without a sha is not a checksum either.
+	q := greenProof()
+	q.Observations = append(q.Observations,
+		Observation{ID: "O-3", Type: "table_checksum_before", Subject: "public.t", Value: num(1),
+			ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00Z"},
+		Observation{ID: "O-4", Type: "table_checksum_after", Subject: "public.t", Value: num(1),
+			ScheduledAt: "2026-11-28T10:00:01Z", StartedAt: "2026-11-28T10:00:01Z"})
+	q.Invariants = append(q.Invariants, Invariant{ID: "data_preserved.public.t", Required: true, Status: StatusHeld, Evidence: []string{"O-3", "O-4"}})
+	if v, why := Evaluate(q); v == VerdictGreen {
+		t.Fatalf("checksums without sha: %s %v", v, why)
+	}
+}
+
 // An uncited after-checksum that differs must still break data_preserved:
 // leaving an unfavourable observation out of the evidence cannot make it hold.
 func TestDataPreservedUncitedChecksumCounts(t *testing.T) {

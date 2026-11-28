@@ -160,6 +160,7 @@ func RecordProbe(add func(proof.Observation) string, s probe.Series, interval ti
 	if len(s.Samples) == 0 {
 		out.Stall = add(proof.Observation{Type: "probe_stall_ms", Probe: pk, Subject: s.Target.Table, SHA: sha,
 			ScheduledAt: Ts(time.Now()), StartedAt: Ts(time.Now()), Error: "no samples recorded"})
+		out.Gaps = 1 // an empty series covers nothing
 		return out
 	}
 	out.Stall = add(proof.Observation{Type: "probe_stall_ms", Probe: pk, Subject: s.Target.Table, Value: num(out.Max),
@@ -184,6 +185,23 @@ func Targets(tables []string, kinds ...probe.Kind) []probe.Target {
 		for _, k := range kinds {
 			out = append(out, probe.Target{Kind: k, Table: t, Key: 0, Column: "id"})
 		}
+	}
+	return out
+}
+
+// RecordProbeIn is RecordProbe for a series that must cover the window
+// [start, end] (the migration): a part of the window no sample covers is a gap,
+// recorded as an errored probe_gap observation.
+func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval time.Duration, start, end time.Time) ProbeIDs {
+	out := RecordProbe(add, s, interval)
+	if len(s.Samples) == 0 {
+		return out // already a gap
+	}
+	if hole := probe.Uncovered(s.Samples, start, end, interval); hole != "" {
+		out.Gaps++
+		out.Extra = append(out.Extra, add(proof.Observation{Type: "probe_gap", Probe: proof.Probe(s.Target.Kind), Subject: s.Target.Table,
+			Value: num(1), ScheduledAt: Ts(start), StartedAt: Ts(start), SHA: SHA([]any{s.Samples, start, end}),
+			Error: "the probe did not cover the migration window: " + hole}))
 	}
 	return out
 }

@@ -170,7 +170,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	p.Invariants = r.invariants(p.Attacks)
 	p.Observations = r.b.obs
 	p.NotChecked = append(p.NotChecked,
-		proof.NotChecked{What: "real production traffic distribution", Why: "no synthetic workload ran: the read and write probes were the only traffic"},
+		proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"},
 		proof.NotChecked{What: "least-privilege roles", Why: "the rehearsal and attack sessions used the lab admin role, not pgairlock_rehearse / pgairlock_attack"},
 		proof.NotChecked{What: "renamed and recreated columns", Why: "data comparison covers columns present before and after under the same name"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
@@ -202,10 +202,40 @@ func Run(ctx context.Context, o Options) (Result, error) {
 }
 
 // workloadStats is the measured synthetic workload of a performance trial.
-// v0.1 runs no workload, so nothing is offered and nothing completes; the
-// trial records those measured rates (and not_checked says so).
+// In v0.1 the workload is the read and write probe series (the stall budgets
+// are defined over them); application workload replay is not run.
 type workloadStats struct {
 	OfferedQPS, CompletedQPS float64
+}
+
+// probeWorkload measures the probe workload: offered QPS is the schedule (one
+// probe per series per interval), completed QPS the successful samples over
+// the span the series cover (earliest scheduled to latest finished).
+func probeWorkload(series []probe.Series, interval time.Duration) workloadStats {
+	var w workloadStats
+	if len(series) == 0 || interval <= 0 {
+		return w
+	}
+	w.OfferedQPS = float64(len(series)) * float64(time.Second) / float64(interval)
+	var first, last time.Time
+	ok := 0
+	for _, s := range series {
+		for _, smp := range s.Samples {
+			if first.IsZero() || smp.ScheduledAt.Before(first) {
+				first = smp.ScheduledAt
+			}
+			if end := smp.StartedAt.Add(smp.Duration); end.After(last) {
+				last = end
+			}
+			if smp.Err == nil && !smp.LowerBound {
+				ok++
+			}
+		}
+	}
+	if span := last.Sub(first); span > 0 {
+		w.CompletedQPS = float64(ok) / span.Seconds()
+	}
+	return w
 }
 
 func (w workloadStats) offered() *proof.Number {
@@ -218,8 +248,12 @@ func (w workloadStats) completed() *proof.Number {
 	return &n
 }
 
-// probesOnlyWorkload identifies "no workload, probes only" in the manifest and trial.
+// probesOnlyWorkload identifies the v0.1 workload (the probe series) in the manifest and trial.
 var probesOnlyWorkload = attack.SHA("pgairlock.workload/probes-only")
+
+// WorkloadKindProbes is the subject of the workload_kind observation of a
+// probes-only performance trial.
+const WorkloadKindProbes = "probes"
 
 type run struct {
 	o             Options
@@ -233,6 +267,8 @@ type run struct {
 	counts        map[string][2]string       // table → row_count before/after ids
 	sums          map[string][2]string       // table → checksum before/after ids
 	countOK       map[string]bool
+	countMeasured map[string]bool
+	sumMeasured   map[string]bool
 	sumOK         map[string]bool
 }
 
@@ -253,13 +289,13 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 }
 
 func (r *run) performance(ctx context.Context) (proof.Trial, error) {
-	var ws workloadStats // v0.1 issues no workload: probes only
 	start := len(r.b.obs)
 	cfg, drop, name, err := r.newClone(ctx, "perf")
 	if err != nil {
 		return proof.Trial{}, fmt.Errorf("rehearse: performance clone: %w", err)
 	}
 	defer func() { _ = drop() }()
+	var ws workloadStats // measured from the probe series below
 	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: probesOnlyWorkload, OfferedQPS: ws.offered(), CompletedQPS: ws.completed()}
 
 	c, err := pgx.ConnectConfig(ctx, cfg)
@@ -277,15 +313,27 @@ func (r *run) performance(ctx context.Context) (proof.Trial, error) {
 		}
 		time.Sleep(r.o.Warmup) // warm-up window of the probes
 	}
+	migStart := time.Now()
 	m := migrate(ctx, c, r.plan)
+	migEnd := time.Now()
 	r.recordMigration(&t, m)
 	r.perfProbes = map[string]attack.ProbeIDs{}
+	var series []probe.Series
 	if pr != nil {
 		time.Sleep(r.o.Settle) // settle window of the probes
-		for _, s := range pr.Stop() {
-			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbe(r.b.add, s, r.o.Probe.Interval)
+		series = pr.Stop()
+		for _, s := range series { // each series must cover the whole migration
+			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbeIn(r.b.add, s, r.o.Probe.Interval, migStart, migEnd)
 		}
 	}
+	// The v0.1 workload is the probe series: record its kind and measured rates.
+	ws = probeWorkload(series, r.o.Probe.Interval)
+	t.OfferedQPS, t.CompletedQPS = ws.offered(), ws.completed()
+	now := attack.Ts(time.Now())
+	sha := attack.SHA(series)
+	r.b.add(proof.Observation{Type: "workload_kind", Subject: WorkloadKindProbes, Value: attack.Num(float64(len(series))), ScheduledAt: now, StartedAt: now, SHA: sha})
+	r.b.add(proof.Observation{Type: "probe_offered_qps", Subject: WorkloadKindProbes, Value: attack.Num(ws.OfferedQPS), ScheduledAt: now, StartedAt: now, SHA: sha})
+	r.b.add(proof.Observation{Type: "probe_completed_qps", Subject: WorkloadKindProbes, Value: attack.Num(ws.CompletedQPS), ScheduledAt: now, StartedAt: now, SHA: sha})
 	t.ObservationIDs = r.b.since(start)
 	return t, nil
 }
@@ -324,6 +372,7 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 	defer mc.Close(ctx)
 
 	r.counts, r.sums, r.countOK, r.sumOK = map[string][2]string{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
+	r.countMeasured, r.sumMeasured = map[string]bool{}, map[string]bool{}
 	type before struct {
 		snapTable string
 		cols, pk  []string
@@ -356,6 +405,7 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 		cnt[0] = r.b.add(obsOrErr("row_count_before", tbl, float64(b.count), attack.SHA(b.count), now, b.err))
 		cnt[1] = r.b.add(obsOrErr("row_count_after", tbl, float64(afterCount), attack.SHA(afterCount), now, aerr))
 		r.counts[tbl], r.countOK[tbl] = cnt, b.err == nil && aerr == nil && b.count == afterCount
+		r.countMeasured[tbl] = b.err == nil && aerr == nil
 
 		var shaB, shaA string
 		var nB, nA int64
@@ -369,6 +419,7 @@ func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
 		sum[0] = r.b.add(obsOrErr("table_checksum_before", tbl, float64(nB), shaB, now, errB))
 		sum[1] = r.b.add(obsOrErr("table_checksum_after", tbl, float64(nA), shaA, now, errA))
 		r.sums[tbl], r.sumOK[tbl] = sum, errB == nil && errA == nil && shaB == shaA
+		r.sumMeasured[tbl] = errB == nil && errA == nil
 	}
 	t.ObservationIDs = r.b.since(start)
 	return t, nil
@@ -422,10 +473,10 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 					add(inv)
 				case plan.RowsPreserved:
 					c := r.counts[tbl]
-					add(status(id, c[:], r.countOK[tbl]))
+					add(status(id, c[:], r.countMeasured[tbl], r.countOK[tbl]))
 				case plan.DataPreserved:
 					c := r.sums[tbl]
-					add(status(id, c[:], r.sumOK[tbl]))
+					add(status(id, c[:], r.sumMeasured[tbl], r.sumOK[tbl]))
 				}
 			}
 		}
@@ -446,7 +497,9 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 	return out
 }
 
-func status(id string, ev []string, ok bool) proof.Invariant {
+// status: held when both measurements succeeded and agree, broken when they
+// succeeded and differ, unobserved when either failed or is missing.
+func status(id string, ev []string, measured, ok bool) proof.Invariant {
 	inv := proof.Invariant{ID: id, Required: true, Status: proof.StatusBroken}
 	for _, e := range ev {
 		if e != "" {
@@ -456,7 +509,7 @@ func status(id string, ev []string, ok bool) proof.Invariant {
 	if ok {
 		inv.Status = proof.StatusHeld
 	}
-	if len(inv.Evidence) < 2 {
+	if !measured || len(inv.Evidence) < 2 { // a failed query observed nothing
 		inv.Status = proof.StatusUnobserved
 	}
 	return inv

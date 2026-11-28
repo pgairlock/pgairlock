@@ -145,12 +145,14 @@ func TestRehearse_AddColumnWithoutLockTimeoutIsRedViaConvoy(t *testing.T) {
 
 // A-AC2: the same DDL with SET lock_timeout = '50ms' is green: the trial is
 // within budget, ATK-005a holds (the DDL gives up with 55P03 inside the
-// budget), and rows and data are preserved.
+// budget), and rows and data are preserved. The v0.1 workload is the probe
+// series, recorded as such; replay is informational not_checked only.
 func TestRehearse_AddColumnWithLockTimeoutIsGreen(t *testing.T) {
 	p := rehearseFile(t, golden.TestOptions, "V3__col.sql", "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN note text;\n")
 	if p.Verdict != proof.VerdictGreen {
 		t.Fatalf("verdict %s, want green:\n%s", p.Verdict, reasonsOf(p))
 	}
+	probesWorkloadRecorded(t, p)
 	if attackStatus(p, "ATK-005a") != proof.AttackHeld {
 		t.Fatalf("ATK-005a = %s, want held", attackStatus(p, "ATK-005a"))
 	}
@@ -177,5 +179,38 @@ func TestRehearse_UnknownStatementIsNotGreen(t *testing.T) {
 	p := rehearseFile(t, golden.TestOptions, "V5__x.sql", "SET lock_timeout = '50ms';\nUPDATE customers SET name = name WHERE id = 0;\n")
 	if p.Verdict == proof.VerdictGreen {
 		t.Fatal("a statement the plan does not model must not be green")
+	}
+}
+
+// probesWorkloadRecorded asserts the probes-only workload is recorded
+// honestly: workload_kind = probes, measured offered and completed probe QPS
+// (also on the trial), no errored workload observation, and the replay
+// not_checked entry.
+func probesWorkloadRecorded(t *testing.T, p proof.Proof) {
+	t.Helper()
+	types := map[string]proof.Observation{}
+	for _, o := range p.Observations {
+		types[o.Type] = o
+		if o.Type == "workload_completed" {
+			t.Fatalf("a probes-only trial must not carry workload_completed: %+v", o)
+		}
+	}
+	for _, typ := range []string{"workload_kind", "probe_offered_qps", "probe_completed_qps"} {
+		o, ok := types[typ]
+		if !ok || o.Error != "" || o.Value == nil || o.Subject != rehearse.WorkloadKindProbes {
+			t.Fatalf("%s: %+v (present %v)", typ, o, ok)
+		}
+	}
+	for _, tr := range p.Trials {
+		if tr.Kind == proof.TrialPerformance && (tr.OfferedQPS == nil || tr.OfferedQPS.String() == "0" || tr.CompletedQPS == nil || tr.CompletedQPS.String() == "0") {
+			t.Fatalf("performance trial QPS not measured: offered %v completed %v", tr.OfferedQPS, tr.CompletedQPS)
+		}
+	}
+	listed := false
+	for _, nc := range p.NotChecked {
+		listed = listed || nc.What == "application workload replay (not run in v0.1)"
+	}
+	if !listed {
+		t.Fatalf("not_checked lacks the replay entry: %+v", p.NotChecked)
 	}
 }

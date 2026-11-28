@@ -32,6 +32,11 @@ func dataPreserved(label string, ev []Observation) (red, amber []string) {
 	if len(before) == 0 || len(after) == 0 {
 		return nil, []string{fmt.Sprintf("%s needs both table_checksum_before and table_checksum_after", label)}
 	}
+	for _, o := range append(slices.Clone(before), after...) {
+		if o.SHA == "" {
+			return nil, []string{fmt.Sprintf("%s: checksum %s has no sha", label, o.ID)}
+		}
+	}
 	for _, b := range before {
 		for _, a := range after {
 			if b.SHA != a.SHA {
