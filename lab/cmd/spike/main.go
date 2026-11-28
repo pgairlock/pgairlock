@@ -88,6 +88,7 @@ type options struct {
 	hold           time.Duration
 	baseline, tail time.Duration
 	out, raw       string
+	prefix         string // clone name prefix after clone.Prefix (default "spike_")
 }
 
 func main() {
@@ -167,10 +168,15 @@ func run(ctx context.Context, admin *pgx.Conn, o options) error {
 		return err
 	}
 	prefix := clone.Prefix + "spike_"
-	if dropped, err := clone.CleanupStale(ctx, admin, prefix); err != nil {
+	if o.prefix != "" {
+		prefix = clone.Prefix + o.prefix
+	}
+	// Leftover clones (e.g. from a killed run) are not recorded as ours, so the
+	// spike never drops them: it reports them and stops before measuring.
+	if left, err := clone.Leftovers(ctx, admin, prefix); err != nil {
 		return err
-	} else if len(dropped) > 0 {
-		fmt.Fprintf(os.Stderr, "spike: dropped stale clones %v\n", dropped)
+	} else if len(left) > 0 {
+		return fmt.Errorf("leftover databases with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", prefix, left)
 	}
 	for _, sc := range selected {
 		for i := 1; i <= o.runs; i++ {

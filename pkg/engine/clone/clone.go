@@ -102,9 +102,10 @@ func clearOwner(ctx context.Context, admin *pgx.Conn) error {
 // Drop removes the clone and releases the lease. Only the session that created
 // the clone may drop it, and only while a database with exactly that name and
 // the recorded OID exists (ErrNotLeaseHolder otherwise; nothing is dropped or
-// released). If the clone is already gone, the lease is released. Drop never
-// terminates other backends: if the clone is still in use, the DROP fails and
-// the lease is kept.
+// released). If the clone is already gone, the lease is released. The clone is
+// ours, so sessions still connected to it (a probe, a scenario helper) are
+// terminated by DROP DATABASE ... WITH (FORCE) (PostgreSQL 13+); sessions on
+// any other database, including the template, are never touched.
 func Drop(ctx context.Context, admin *pgx.Conn, name string) error {
 	if err := checkName(name); err != nil {
 		return err
@@ -130,18 +131,24 @@ func Drop(ctx context.Context, admin *pgx.Conn, name string) error {
 	case cur != ownOID:
 		return fmt.Errorf("%w: %q now has OID %d, this session created OID %d", ErrNotLeaseHolder, name, cur, ownOID)
 	}
-	if _, err := admin.PgConn().Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()).ReadAll(); err != nil {
+	if _, err := admin.PgConn().Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)").ReadAll(); err != nil {
 		return fmt.Errorf("clone: drop %s: %w", name, err)
 	}
 	return errors.Join(clearOwner(ctx, admin), releaseLease(ctx, admin))
 }
 
-// CleanupStale takes the lease, drops all non-template databases whose name
+// Leftovers takes the lease, lists the non-template databases whose name
 // starts with prefix (which itself must start with Prefix), and releases the
-// lease. While any session holds the lease (an active clone), it returns
-// ErrLeaseBusy and drops nothing. A database that cannot be dropped (for
-// example, still in use) is reported in the returned error and left in place.
-func CleanupStale(ctx context.Context, admin *pgx.Conn, prefix string) (dropped []string, err error) {
+// lease. It drops nothing and ends no session. While any session holds the
+// lease (an active clone), it returns ErrLeaseBusy.
+//
+// A matching name does not establish ownership: nothing on this server records
+// which databases this package created (ownership lives only in the creating
+// session, which Drop checks by name and OID). A leftover may be an abandoned
+// clone or an unrelated database that only shares the prefix, so callers report
+// leftovers and a human removes them. Lease-recorded cleanup replaces this once
+// clones are recorded in a lease table.
+func Leftovers(ctx context.Context, admin *pgx.Conn, prefix string) (names []string, err error) {
 	if !strings.HasPrefix(prefix, Prefix) {
 		return nil, fmt.Errorf("%w: prefix %q must start with %q", ErrBadName, prefix, Prefix)
 	}
@@ -154,19 +161,7 @@ func CleanupStale(ctx context.Context, admin *pgx.Conn, prefix string) (dropped 
 	if err != nil {
 		return nil, err
 	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, err
-	}
-	var errs []error
-	for _, n := range names {
-		if _, err := admin.PgConn().Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()).ReadAll(); err != nil {
-			errs = append(errs, fmt.Errorf("clone: drop stale %s: %w", n, err))
-			continue
-		}
-		dropped = append(dropped, n)
-	}
-	return dropped, errors.Join(errs...)
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func checkName(name string) error {

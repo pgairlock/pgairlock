@@ -40,3 +40,39 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -tags integration -count=1 -p 1 ./...
+
+  spike:
+    # Informational only: timing assertions depend on runner load. Not a required check.
+    name: spike (informational)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: lab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGAIRLOCK_TEST_DSN: postgres://postgres:lab@localhost:5432/postgres?sslmode=disable
+      PGAIRLOCK_LAB_PORT: "5432"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Spike measurement tests
+        run: set -o pipefail; go test -tags integration,spike -count=1 -v ./lab/cmd/spike 2>&1 | tee spike-tests.txt
+      - name: Spike table (1M-row template)
+        if: ${{ always() }}
+        run: set -o pipefail; go run ./lab/cmd/spike -dsn "$PGAIRLOCK_TEST_DSN" -template pgairlock_golden_it_1m -runs 3 -out spike-results.json 2>&1 | tee spike-table.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: spike-results
+          path: |
+            spike-tests.txt
+            spike-table.txt
+            spike-results.json
+          if-no-files-found: warn

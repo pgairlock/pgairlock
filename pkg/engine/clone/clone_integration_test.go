@@ -4,7 +4,10 @@ package clone_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -13,6 +16,28 @@ import (
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 )
+
+// runID makes every database name of this test run unique, so tests never
+// touch a database another run (or anyone else) created.
+var runID = func() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}()
+
+// uniq returns a clone name unique to this run and fails if it already exists
+// (a collision is never resolved by dropping someone else's database). Each test
+// cleans up only the databases it created under these names.
+func uniq(t *testing.T, a *pgx.Conn, base string) string {
+	t.Helper()
+	n := clone.Prefix + "it_" + runID + "_" + base
+	if exists(t, a, n) {
+		t.Fatalf("name collision: %s already exists", n)
+	}
+	return n
+}
 
 func admin(t *testing.T) *pgx.Conn {
 	t.Helper()
@@ -36,8 +61,7 @@ func admin(t *testing.T) *pgx.Conn {
 func TestCreateFromTemplateAndDrop(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	name := clone.Prefix + "it_create"
-	_, _ = clone.CleanupStale(ctx, a, name)
+	name := uniq(t, a, "create")
 
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
@@ -64,14 +88,15 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 		t.Fatalf("sentinel row missing: %q %v", sentinel, err)
 	}
 
-	// Drop must not terminate our session: it fails while the clone is in use.
-	if err := clone.Drop(ctx, a, name); err == nil {
-		t.Fatal("drop of an in-use clone must fail (no pg_terminate_backend)")
+	// Regression (spike CI flake, SQLSTATE 55006): a session still connected to
+	// the clone does not block the drop; WITH (FORCE) ends it.
+	if err := clone.Drop(ctx, a, name); err != nil {
+		t.Fatalf("drop of a clone with an open connection: %v", err)
+	}
+	if err := cc.Ping(ctx); err == nil {
+		t.Fatal("the connection to the dropped clone must have been terminated")
 	}
 	_ = cc.Close(ctx)
-	if err := clone.Drop(ctx, a, name); err != nil {
-		t.Fatal(err)
-	}
 	var exists bool
 	_ = a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists)
 	if exists {
@@ -81,11 +106,11 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 
 func TestRefusesNonTemplate(t *testing.T) {
 	a := admin(t)
-	_, err := clone.CreateFromTemplate(context.Background(), a, "postgres", clone.Prefix+"it_refuse")
+	_, err := clone.CreateFromTemplate(context.Background(), a, "postgres", uniq(t, a, "refuse"))
 	if !errors.Is(err, clone.ErrNotLabTemplate) {
 		t.Fatalf("err = %v, want source_not_lab_template", err)
 	}
-	_, err = clone.CreateFromTemplate(context.Background(), a, "does_not_exist", clone.Prefix+"it_refuse")
+	_, err = clone.CreateFromTemplate(context.Background(), a, "does_not_exist", uniq(t, a, "refuse"))
 	if !errors.Is(err, clone.ErrNotLabTemplate) {
 		t.Fatalf("err = %v, want source_not_lab_template", err)
 	}
@@ -104,7 +129,7 @@ func TestRefusesNameWithoutPrefix(t *testing.T) {
 func TestOneCloneAtATime(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	n1, n2 := clone.Prefix+"it_lease1", clone.Prefix+"it_lease2"
+	n1, n2 := uniq(t, a, "lease1"), uniq(t, a, "lease2")
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, n1); err != nil {
 		t.Fatal(err)
 	}
@@ -143,11 +168,13 @@ func exists(t *testing.T, a *pgx.Conn, name string) bool {
 	return ok
 }
 
-// Finding 1: cleanup takes the same lease, so it can never drop the clone of an active rehearsal.
-func TestCleanupStaleDoesNotDropActiveClone(t *testing.T) {
+// Finding 1: listing leftovers takes the same lease, so an active rehearsal's
+// clone is never reported as a leftover.
+func TestLeftoversBusyWhileCloneActive(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	active := clone.Prefix + "it_active_a"
+	activePrefix := uniq(t, a, "active_")
+	active := activePrefix + "a"
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, active); err != nil {
 		t.Fatal(err)
 	}
@@ -158,19 +185,19 @@ func TestCleanupStaleDoesNotDropActiveClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close(ctx)
-	dropped, err := clone.CleanupStale(ctx, b, clone.Prefix+"it_active_")
+	left, err := clone.Leftovers(ctx, b, activePrefix)
 	if !errors.Is(err, clone.ErrLeaseBusy) {
-		t.Fatalf("cleanup from a second session while the lease is held: err = %v, want clone_lease_busy", err)
+		t.Fatalf("leftovers from a second session while the lease is held: err = %v, want clone_lease_busy", err)
 	}
-	if len(dropped) != 0 || !exists(t, a, active) {
-		t.Fatalf("cleanup dropped the active clone (dropped=%v)", dropped)
+	if len(left) != 0 || !exists(t, a, active) {
+		t.Fatalf("active clone reported or dropped (left=%v)", left)
 	}
-	// The holder itself must not clean up its own active clone either.
-	if _, err := clone.CleanupStale(ctx, a, clone.Prefix+"it_active_"); !errors.Is(err, clone.ErrLeaseBusy) {
-		t.Fatalf("cleanup by the lease holder: err = %v, want clone_lease_busy", err)
+	// The holder itself does not see its own active clone as a leftover either.
+	if _, err := clone.Leftovers(ctx, a, activePrefix); !errors.Is(err, clone.ErrLeaseBusy) {
+		t.Fatalf("leftovers by the lease holder: err = %v, want clone_lease_busy", err)
 	}
 	if !exists(t, a, active) {
-		t.Fatal("active clone dropped by its own session's cleanup")
+		t.Fatal("active clone dropped")
 	}
 }
 
@@ -178,7 +205,7 @@ func TestCleanupStaleDoesNotDropActiveClone(t *testing.T) {
 func TestDropOfOtherNameCannotReleaseLease(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	nameA, nameB := clone.Prefix+"it_bound_a", clone.Prefix+"it_bound_b"
+	nameA, nameB := uniq(t, a, "bound_a"), uniq(t, a, "bound_b")
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, nameA); err != nil {
 		t.Fatal(err)
 	}
@@ -224,8 +251,8 @@ func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
 	var n1, n2 string
 	// Birthday search for a hashtext collision among valid clone names.
 	err := a.QueryRow(ctx, `WITH c AS (
-		SELECT 'pgairlock_clone_it_h' || i AS n, hashtext('pgairlock_clone_it_h' || i) AS h FROM generate_series(1, 400000) i)
-		SELECT min(n), max(n) FROM c GROUP BY h HAVING count(*) > 1 LIMIT 1`).Scan(&n1, &n2)
+		SELECT $1 || i AS n, hashtext($1 || i) AS h FROM generate_series(1, 400000) i)
+		SELECT min(n), max(n) FROM c GROUP BY h HAVING count(*) > 1 LIMIT 1`, uniq(t, a, "h")).Scan(&n1, &n2)
 	if err != nil {
 		t.Fatalf("no hashtext collision found: %v", err)
 	}
@@ -233,6 +260,9 @@ func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
 	_ = a.QueryRow(ctx, `SELECT hashtext($1), hashtext($2)`, n1, n2).Scan(&h1, &h2)
 	if n1 == n2 || h1 != h2 {
 		t.Fatalf("not a collision: %s %s", n1, n2)
+	}
+	if exists(t, a, n1) || exists(t, a, n2) {
+		t.Fatalf("name collision: %s or %s already exists", n1, n2)
 	}
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, n1); err != nil {
 		t.Fatal(err)
@@ -258,8 +288,7 @@ func TestDropOfHashCollidingNameIsRejected(t *testing.T) {
 func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	name := clone.Prefix + "it_oid"
-	_, _ = clone.CleanupStale(ctx, a, name)
+	name := uniq(t, a, "oid")
 	c, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name)
 	if err != nil {
 		t.Fatal(err)
@@ -287,23 +316,84 @@ func TestDropRejectsRecreatedDatabaseWithSameName(t *testing.T) {
 	}
 }
 
-func TestCleanupStale(t *testing.T) {
+// Review #96 blocker (data loss): a name prefix does not establish ownership,
+// and without a lease table nothing records a database as ours. Leftovers
+// reports every prefix-matching database and drops none: an unrecorded,
+// populated, unconnected one; one with an open session (which keeps it); and
+// an abandoned clone whose creating session is gone.
+func TestLeftoversReportsAndDropsNothing(t *testing.T) {
 	a := admin(t)
 	ctx := context.Background()
-	prefix := clone.Prefix + "it_stale_"
-	for _, n := range []string{prefix + "a", prefix + "b"} {
-		if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{n}.Sanitize()+" TEMPLATE "+golden.TestTemplate); err != nil {
-			t.Fatal(err)
+	prefix := uniq(t, a, "left_")
+	populated, inuse, abandoned := prefix+"a_populated", prefix+"b_inuse", prefix+"c_abandoned"
+	all := []string{populated, inuse, abandoned}
+	for _, n := range all {
+		if exists(t, a, n) {
+			t.Fatalf("name collision: %s already exists", n)
 		}
 	}
-	dropped, err := clone.CleanupStale(ctx, a, prefix)
+	var created []string
+	t.Cleanup(func() {
+		for _, n := range created { // only what this run created
+			_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{n}.Sanitize()+" WITH (FORCE)")
+		}
+	})
+
+	// Unrecorded and populated (a copy of the test template's rows), nobody connected.
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{populated}.Sanitize()+" TEMPLATE "+golden.TestTemplate); err != nil {
+		t.Fatal(err)
+	}
+	created = append(created, populated)
+	// Unrecorded, with an open session.
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{inuse}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	created = append(created, inuse)
+	cfg := a.Config().Copy()
+	cfg.Database = inuse
+	user, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dropped) != 2 {
-		t.Fatalf("dropped = %v", dropped)
+	t.Cleanup(func() { _ = user.Close(context.Background()) })
+	// Abandoned: created through the lease by a session that then went away.
+	creator, err := pgx.ConnectConfig(ctx, a.Config())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := clone.CleanupStale(ctx, a, "pgairlock_golden"); !errors.Is(err, clone.ErrBadName) {
+	if _, err := clone.CreateFromTemplate(ctx, creator, golden.TestTemplate, abandoned); err != nil {
+		t.Fatal(err)
+	}
+	created = append(created, abandoned)
+	_ = creator.Close(ctx)
+
+	left, err := clone.Leftovers(ctx, a, prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(left) != fmt.Sprint(all) {
+		t.Fatalf("leftovers = %v, want %v", left, all)
+	}
+	for _, n := range all {
+		if !exists(t, a, n) {
+			t.Fatalf("%s was dropped", n)
+		}
+	}
+	var rows int64
+	pcfg := a.Config().Copy()
+	pcfg.Database = populated
+	pc, err := pgx.ConnectConfig(ctx, pcfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close(ctx)
+	if err := pc.QueryRow(ctx, `SELECT count(*) FROM customer_interactions`).Scan(&rows); err != nil || rows == 0 {
+		t.Fatalf("populated database lost its rows (rows=%d, err=%v)", rows, err)
+	}
+	if err := user.Ping(ctx); err != nil {
+		t.Fatalf("the session on %s was terminated: %v", inuse, err)
+	}
+	if _, err := clone.Leftovers(ctx, a, "pgairlock_golden"); !errors.Is(err, clone.ErrBadName) {
 		t.Fatalf("prefix outside clone namespace must be refused: %v", err)
 	}
 }

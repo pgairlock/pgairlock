@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"strings"
@@ -46,84 +48,33 @@ func adminConn(t *testing.T) *pgx.Conn {
 	if err := golden.EnsureTestTemplate(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := clone.CleanupStale(ctx, a, clone.Prefix+"it_spike_"); err != nil {
-		t.Fatal(err)
-	}
 	return a
 }
 
-func runScenario(t *testing.T, a *pgx.Conn, id string, hold time.Duration) RunResult {
-	t.Helper()
-	return runScenarioOn(t, a, golden.TestTemplate, id, hold)
-}
-
-func runScenarioOn(t *testing.T, a *pgx.Conn, template, id string, hold time.Duration) RunResult {
-	t.Helper()
-	rep := Report{}
-	rr, _ := runOne(context.Background(), a, template, clone.Prefix+"it_spike_", scenarioByID(t, id), 1, env{hold: hold}, itBaseline, itTail, &rep)
-	t.Logf("%s: %s", id, oneLine(rr))
-	if !rr.Complete {
-		t.Fatalf("%s: incomplete run: %v", id, rr.Issues)
+// runID makes every clone name of this test run unique, so tests never touch
+// a database another run (or anyone else) created.
+var runID = func() string {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
 	}
-	return rr
-}
+	return hex.EncodeToString(b)
+}()
 
-func probeMax(t *testing.T, rr RunResult, name string) float64 {
+// uniqPrefix returns a clone name prefix (after clone.Prefix) unique to this
+// run and fails if any database already uses it. Runs under it drop only the
+// clones they created.
+func uniqPrefix(t *testing.T, a *pgx.Conn, base string) string {
 	t.Helper()
-	for _, p := range rr.Probes {
-		if p.Probe == name {
-			return p.MaxStallMs
-		}
-	}
-	t.Fatalf("%s: probe %s missing", rr.Scenario, name)
-	return 0
-}
-
-func ddl(t *testing.T, rr RunResult) Step {
-	t.Helper()
-	if len(rr.Steps) == 0 {
-		t.Fatalf("%s: no steps", rr.Scenario)
-	}
-	return rr.Steps[len(rr.Steps)-1]
-}
-
-// S1 blocks writes for about the whole index build; S2 (CONCURRENTLY, outside
-// any transaction) does not. Runs on the 1M-row scenario template, where a
-// plain build blocks writes for several hundred milliseconds, and compares
-// against the same run's untouched table and the CONCURRENTLY run instead of
-// absolute thresholds.
-func TestScenarioS1VsS2WriteStall(t *testing.T) {
-	a := adminConn(t)
-	if err := golden.EnsureTemplate(context.Background(), a, golden.ScenarioOptions); err != nil {
+	p := "it_" + runID + "_" + base + "_"
+	left, err := clone.Leftovers(context.Background(), a, clone.Prefix+p)
+	if err != nil {
 		t.Fatal(err)
 	}
-	s1 := runScenarioOn(t, a, golden.ScenarioTemplate, "S1", 0)
-	s2 := runScenarioOn(t, a, golden.ScenarioTemplate, "S2", 0)
-
-	st1, st2 := ddl(t, s1), ddl(t, s2)
-	if st1.Error != "" {
-		t.Fatalf("S1 failed: %s", st1.Error)
+	if len(left) > 0 {
+		t.Fatalf("name collision: %v already exist", left)
 	}
-	// CONCURRENTLY inside a transaction block fails with 25001; it must succeed here.
-	if st2.Error != "" {
-		t.Fatalf("S2 must run CREATE INDEX CONCURRENTLY outside a transaction, got %s %s", st2.SQLState, st2.Error)
-	}
-	w1, w2 := probeMax(t, s1, "write:customer_interactions"), probeMax(t, s2, "write:customer_interactions")
-	// Noise floor of the same S1 run: probes on customers, which the index does not touch.
-	floor := max(probeMax(t, s1, "read:customers"), probeMax(t, s1, "write:customers"), probeMax(t, s1, "read:customer_interactions"))
-	t.Logf("S1 write %.1f ms (build %.1f ms), S1 noise floor %.1f ms, S2 write %.1f ms (build %.1f ms)", w1, st1.DurationMs, floor, w2, st2.DurationMs)
-	if w1 < st1.DurationMs*0.8 {
-		t.Errorf("S1 write stall %.1f ms is not tracking the %.1f ms index build", w1, st1.DurationMs)
-	}
-	if w1 < 5*floor {
-		t.Errorf("S1 write stall %.1f ms not clearly above the noise floor %.1f ms of the same run", w1, floor)
-	}
-	if w1 < 5*w2 {
-		t.Errorf("S1 write stall %.1f ms not clearly above the CONCURRENTLY run %.1f ms", w1, w2)
-	}
-	if w2 > st2.DurationMs*0.5 {
-		t.Errorf("S2 write stall %.1f ms tracks the %.1f ms concurrent build: writes were blocked", w2, st2.DurationMs)
-	}
+	return p
 }
 
 // runSteps surfaces a failing statement as an error (and stops), and the run is incomplete.
@@ -134,7 +85,7 @@ func TestRunStepsSurfacesSQLError(t *testing.T) {
 			return runSteps(ctx, e, "ALTER TABLE customers ADD COLUMN name text", "SELECT 1")
 		}}
 	rep := Report{}
-	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+"it_spike_", bad, 1, env{}, itBaseline, itTail, &rep)
+	rr, _ := runOne(context.Background(), a, golden.TestTemplate, clone.Prefix+uniqPrefix(t, a, "tbad"), bad, 1, env{}, itBaseline, itTail, &rep)
 	if !strings.Contains(rr.Error, "42701") {
 		t.Fatalf("run error %q, want the SQL error (42701 duplicate_column) surfaced", rr.Error)
 	}
@@ -143,34 +94,45 @@ func TestRunStepsSurfacesSQLError(t *testing.T) {
 	}
 }
 
-// A clone that cannot be dropped (another session still connected) is a run
-// error, makes the run incomplete and makes run() return an error (exit code 1).
+// A clone that cannot be dropped is a run error, makes the run incomplete and
+// makes run() return an error (exit code 1). An open connection no longer blocks
+// the drop (WITH (FORCE)), so the scenario replaces the clone with a database of
+// the same name: the drop refuses it (clone_not_lease_holder, OID mismatch).
 func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 	a := adminConn(t)
 	ctx := context.Background()
-	var blocker *pgx.Conn
 	var cloneName string
-	blocking := scenario{ID: "TBLOCK", Title: "keeps a connection to the clone", Expect: Expect{Steps: 0},
+	replacing := scenario{ID: "TBLOCK", Title: "replaces the clone with a same-named database", Expect: Expect{Steps: 0},
 		Run: func(ctx context.Context, e env) ([]Step, *Sync, error) {
-			c, err := pgx.ConnectConfig(ctx, e.cfg)
-			blocker, cloneName = c, e.cfg.Database
+			cloneName = e.cfg.Database
+			cfg := e.cfg.Copy()
+			cfg.Database = "postgres"
+			c, err := pgx.ConnectConfig(ctx, cfg)
+			if err != nil {
+				return nil, nil, err
+			}
+			defer c.Close(ctx)
+			ident := pgx.Identifier{cloneName}.Sanitize()
+			if _, err := c.Exec(ctx, "DROP DATABASE "+ident+" WITH (FORCE)"); err != nil {
+				return nil, nil, err
+			}
+			_, err = c.Exec(ctx, "CREATE DATABASE "+ident)
 			return nil, nil, err
 		}}
-	scenarios = append(scenarios, blocking)
+	prefix := uniqPrefix(t, a, "tblock")
+	scenarios = append(scenarios, replacing)
 	t.Cleanup(func() {
 		scenarios = scenarios[:len(scenarios)-1]
-		if blocker != nil {
-			_ = blocker.Close(ctx)
-		}
 		if cloneName != "" {
-			if err := clone.Drop(ctx, a, cloneName); err != nil {
+			// The replacement is not ours to Drop (by design); remove it directly.
+			if _, err := a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{cloneName}.Sanitize()+" WITH (FORCE)"); err != nil {
 				t.Errorf("cleanup drop: %v", err)
 			}
 		}
 	})
 
 	out := t.TempDir() + "/r.json"
-	err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TBLOCK"}, baseline: itBaseline, tail: itTail, out: out})
+	err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TBLOCK"}, baseline: itBaseline, tail: itTail, out: out, prefix: prefix})
 	if err == nil || !strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("run() = %v, want an error so the command exits non-zero", err)
 	}
@@ -182,8 +144,34 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 	if err := json.Unmarshal(b, &rep); err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Runs) != 1 || rep.Runs[0].Complete || !strings.Contains(rep.Runs[0].Error, "drop clone") || !strings.Contains(rep.Runs[0].Error, "55006") {
-		t.Fatalf("run result %+v: want incomplete with the drop failure (55006 object_in_use) as run error", rep.Runs)
+	if len(rep.Runs) != 1 || rep.Runs[0].Complete || !strings.Contains(rep.Runs[0].Error, "drop clone") || !strings.Contains(rep.Runs[0].Error, "clone_not_lease_holder") {
+		t.Fatalf("run result %+v: want incomplete with the drop refusal (clone_not_lease_holder) as run error", rep.Runs)
+	}
+}
+
+// A session still connected to the clone (as in the CI flake, SQLSTATE 55006)
+// does not make the run fail: the drop ends it.
+func TestOpenConnectionDoesNotBlockDrop(t *testing.T) {
+	a := adminConn(t)
+	ctx := context.Background()
+	var blocker *pgx.Conn
+	blocking := scenario{ID: "TOPEN", Title: "keeps a connection to the clone", Expect: Expect{Steps: 0},
+		Run: func(ctx context.Context, e env) ([]Step, *Sync, error) {
+			c, err := pgx.ConnectConfig(ctx, e.cfg)
+			blocker = c
+			return nil, nil, err
+		}}
+	prefix := uniqPrefix(t, a, "topen")
+	scenarios = append(scenarios, blocking)
+	t.Cleanup(func() {
+		scenarios = scenarios[:len(scenarios)-1]
+		if blocker != nil {
+			_ = blocker.Close(ctx)
+		}
+	})
+	out := t.TempDir() + "/r.json"
+	if err := run(ctx, a, options{template: golden.TestTemplate, runs: 1, only: []string{"TOPEN"}, baseline: itBaseline, tail: itTail, out: out, prefix: prefix}); err != nil {
+		t.Fatalf("run() with an open connection to the clone: %v", err)
 	}
 }
 
@@ -194,7 +182,7 @@ func TestDropFailurePropagatesToRunErrorAndExitCode(t *testing.T) {
 func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
 	a := adminConn(t)
 	ctx := context.Background()
-	name := clone.Prefix + "it_spike_convoy_early"
+	name := clone.Prefix + uniqPrefix(t, a, "convoy") + "early"
 	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name); err != nil {
 		t.Fatal(err)
 	}
@@ -225,42 +213,5 @@ func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
 	}
 	if running != 0 {
 		t.Fatalf("%d backends still active on the clone after convoy returned", running)
-	}
-}
-
-// S3: a queued ACCESS EXCLUSIVE stalls reads and writes for the hold. S4: the
-// same DDL with lock_timeout fails with 55P03 within the timeout and stalls are bounded by it.
-func TestScenarioS3VsS4Convoy(t *testing.T) {
-	a := adminConn(t)
-	const hold = time.Second
-	s3 := runScenario(t, a, "S3", hold)
-	s4 := runScenario(t, a, "S4", hold)
-
-	for _, rr := range []RunResult{s3, s4} {
-		if rr.Sync == nil || !rr.Sync.LockWaitObserved {
-			t.Fatalf("%s: the migration was never observed waiting on a lock (sync=%+v): conflict did not materialize", rr.Scenario, rr.Sync)
-		}
-	}
-	if st := ddl(t, s3); st.Error != "" {
-		t.Fatalf("S3 DDL failed: %s", st.Error)
-	}
-	for _, p := range []string{"read:customer_interactions", "write:customer_interactions"} {
-		if v := probeMax(t, s3, p); v < 0.8*float64(hold.Milliseconds()) {
-			t.Errorf("S3 %s stall %.1f ms, want about the %v hold", p, v, hold)
-		}
-	}
-
-	st4 := ddl(t, s4)
-	if st4.SQLState != "55P03" {
-		t.Fatalf("S4 DDL: sqlstate %q (%s), want 55P03 lock_not_available", st4.SQLState, st4.Error)
-	}
-	const lockTimeoutMs, slackMs = 100, 100
-	if st4.DurationMs > lockTimeoutMs+slackMs {
-		t.Errorf("S4 DDL took %.1f ms, want within lock_timeout %d ms (+%d ms slack)", st4.DurationMs, lockTimeoutMs, slackMs)
-	}
-	for _, p := range []string{"read:customer_interactions", "write:customer_interactions"} {
-		if v := probeMax(t, s4, p); v > lockTimeoutMs+slackMs {
-			t.Errorf("S4 %s stall %.1f ms, want bounded by lock_timeout %d ms (+%d ms slack)", p, v, lockTimeoutMs, slackMs)
-		}
 	}
 }
