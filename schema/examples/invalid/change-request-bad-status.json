@@ -17,5 +17,6 @@
       "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_id_idx ON public.customer_interactions (customer_id);\n"
     }
   ],
-  "manifest_sha": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  "manifest_sha": "sha256:303bed8b0a7f88a6a059a20726e73f5fb9f0ea55744ddfcfcfc0f4e6a63017e0",
+  "proof_digest": "sha256:3fef84408519450a7e3a513a9251dd6e979e2f75a467c5bb19334e582422524f"
 }

@@ -1,7 +1,7 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-  "manifest_sha": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "proof_digest": "sha256:3fef84408519450a7e3a513a9251dd6e979e2f75a467c5bb19334e582422524f",
+  "manifest_sha": "sha256:303bed8b0a7f88a6a059a20726e73f5fb9f0ea55744ddfcfcfc0f4e6a63017e0",
   "label": "evidence from this workload on this clone",
   "change": {
     "id": "CR-3",
@@ -9,7 +9,7 @@
       {
         "name": "V2__idx.sql",
         "transactional": false,
-        "sha": "sha256:9c1e8f2a7b3d6c4e5f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e"
+        "sha": "sha256:2c7524a13d35b23e15f9521076319131dc951b4418e0a341ec59e75904825b11"
       }
     ],
     "statements": [
