@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Expose design tokens (docs/design-system.md) to Tailwind utilities. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-card: var(--background);
+  --color-card-foreground: var(--foreground);
+
+  --color-red-fg: var(--tone-red-fg);
+  --color-red-bg: var(--tone-red-bg);
+  --color-red-border: var(--tone-red-border);
+  --color-amber-fg: var(--tone-amber-fg);
+  --color-amber-bg: var(--tone-amber-bg);
+  --color-amber-border: var(--tone-amber-border);
+  --color-green-fg: var(--tone-green-fg);
+  --color-green-bg: var(--tone-green-bg);
+  --color-green-border: var(--tone-green-border);
+  --color-neutral-fg: var(--tone-neutral-fg);
+  --color-neutral-bg: var(--tone-neutral-bg);
+  --color-neutral-border: var(--tone-neutral-border);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
