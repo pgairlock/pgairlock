@@ -22,13 +22,31 @@ Issue: none (track B, foundation F1/F2)   Spec: technical contract §3.1, §3.2,
 - Proof that will be captured: test names and `go test -v` results in the PR evidence card.
 
 ## Phases
-- [ ] 1. failing tests (RED)
-- [ ] 2. implementation (GREEN)
-- [ ] 3. refactor, docs
+- [x] 1. failing tests (RED)
+- [x] 2. implementation (GREEN)
+- [x] 3. refactor, docs
 
 ## Progress
 <!-- one line per step: time, what, commit sha -->
+- plan — 5a9950c
+- schemas + valid/invalid examples — 3b58b1a
+- RED: tests for verdict, manifest, digest, notes, envelope, schema examples (build fails) — 1f7d4e4
+- GREEN: `pkg/proof` + `schema` package, example digests filled from code — 55efde9
+- GREEN: `internal/envelope` — 194c59b
+- deliberate break: disabling the lower-bound-within-budget rule fails 2 verdict cases; reverted
+- docs: `schema/README.md`
 
 ## Decisions / open questions
+Points the contract did not settle; flagged in the PR for maintainer review.
+1. "Migration did not complete" is carried per trial as `migration_completed` (required) + optional `migration_error`.
+2. The verdict is recomputed from observations: a `*_ms` evidence value over `budget_ms` makes the invariant broken even if its status says `held`. Non-`*_ms` observations are never compared to budgets.
+3. Fail closed: no trials, no required invariant, evidence pointing at a missing observation, a required attack (`ATK-*`/`ADV-*` in `statement.requires`) that was not run, or an error on any observation → amber. An attack that `broke` an undeclared invariant → red.
+4. Timestamps are kept as RFC 3339 strings (not `time.Time`) so the digest covers the recorded bytes. Canonical JSON = sorted keys, compact, no HTML escaping, Go number encoding.
+5. Manifest includes the file name and a `role` (`forward`/`undo`); files keep execution order; rules/attacks are sorted. Attack params are flat scalars/arrays so canonicalization is unambiguous.
+6. Error codes: `proof_red` (1) and `proof_amber` (3) instead of the contract example's `proof_not_green`, so the exit code follows from the code; unmapped codes → 5.
+7. Schemas are strict (`additionalProperties: false`); adding an optional field later means producers and schema update together.
+8. Adversary attack ids are `ADV-<n>`; catalog ids `ATK-<nnn>[a-z]`.
 
 ## Friction log
+- Worktree isolation rejects compound shell commands that mention git (`go get`, `git checkout && …`); used `go mod tidy` and single commands.
+- The pre-commit gitleaks container cannot resolve a worktree's `.git` file; it reports "0 commits scanned". CI still scans.
