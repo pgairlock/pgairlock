@@ -99,6 +99,7 @@ type Statement struct {
 	SQL       string   `json:"sql"`
 	Lock      string   `json:"lock"`
 	Operation string   `json:"operation"`
+	Subjects  []string `json:"subjects"`
 	Requires  []string `json:"requires"`
 }
 
