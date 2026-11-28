@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Fake gh for action tests: records every call in $FAKE_GH_LOG; the comments listing prints $FAKE_EXISTING_ID.
+set -euo pipefail
+printf '%s\n' "$*" >> "${FAKE_GH_LOG:?}"
+if [[ "$*" == *"--paginate"* ]]; then
+  [[ -n "${FAKE_EXISTING_ID:-}" ]] && echo "$FAKE_EXISTING_ID"
+fi
+for a in "$@"; do
+  if [[ "$a" == body=@* ]]; then cp "${a#body=@}" "${FAKE_GH_LOG}.body"; fi
+done
+exit 0
