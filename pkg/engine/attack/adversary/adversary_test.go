@@ -1,6 +1,7 @@
 package adversary
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -107,6 +108,31 @@ func TestRun_CitesValidated(t *testing.T) {
 	}
 	if adv != 1 || len(g.inputs) != 2 {
 		t.Fatalf("adversary runs executed %d (want 1, from round 2), rounds %d", adv, len(g.inputs))
+	}
+}
+
+// The engine runs required catalog attacks per subject itself and hands their
+// results to the adversary, which then must not run them again.
+func TestRun_UsesCatalogResultsFromTheEngine(t *testing.T) {
+	done := []proof.Attack{
+		{ID: "ATK-005a", Origin: proof.OriginCatalog, Status: proof.AttackBroke, Evidence: []string{"O-2"}},
+		{ID: "ATK-001", Origin: proof.OriginCatalog, Status: proof.AttackHeld, Evidence: []string{"O-3"}},
+	}
+	g := &scripted{family: "openai", replies: []string{honest}}
+	ex := &executor{}
+	res, err := Run(context.Background(), g, Config{AuthorFamily: "anthropic", CatalogResults: done}, catalog(), baseInput(), ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ex.executed) != 1 || ex.executed[0].Origin != proof.OriginAdversary {
+		t.Fatalf("catalog attacks re-executed: %+v", ex.executed)
+	}
+	if len(res.Attacks) != 1 || res.Attacks[0].ID != "ADV-1" {
+		t.Fatalf("result must hold only the adversary's attacks: %+v", res.Attacks)
+	}
+	prev := g.inputs[0].Engine.Previous
+	if len(prev) != 2 || prev[0].Template != "ATK-005a" || prev[0].Status != "broke" {
+		t.Fatalf("previous runs not fed to the model: %+v", prev)
 	}
 }
 
