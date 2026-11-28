@@ -201,6 +201,23 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	return Result{Proof: p, Manifest: m, Plan: pl}, nil
 }
 
+// workloadStats is the measured synthetic workload of a performance trial.
+// v0.1 runs no workload, so nothing is offered and nothing completes; the
+// trial records those measured rates (and not_checked says so).
+type workloadStats struct {
+	OfferedQPS, CompletedQPS float64
+}
+
+func (w workloadStats) offered() *proof.Number {
+	n := proof.NumberFromFloat(w.OfferedQPS)
+	return &n
+}
+
+func (w workloadStats) completed() *proof.Number {
+	n := proof.NumberFromFloat(w.CompletedQPS)
+	return &n
+}
+
 // probesOnlyWorkload identifies "no workload, probes only" in the manifest and trial.
 var probesOnlyWorkload = attack.SHA("pgairlock.workload/probes-only")
 
@@ -236,14 +253,14 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 }
 
 func (r *run) performance(ctx context.Context) (proof.Trial, error) {
-	zero := 0.0
+	var ws workloadStats // v0.1 issues no workload: probes only
 	start := len(r.b.obs)
 	cfg, drop, name, err := r.newClone(ctx, "perf")
 	if err != nil {
 		return proof.Trial{}, fmt.Errorf("rehearse: performance clone: %w", err)
 	}
 	defer func() { _ = drop() }()
-	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: probesOnlyWorkload, OfferedQPS: &zero, CompletedQPS: &zero}
+	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: probesOnlyWorkload, OfferedQPS: ws.offered(), CompletedQPS: ws.completed()}
 
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
