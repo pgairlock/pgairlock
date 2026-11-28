@@ -9,10 +9,10 @@ import (
 )
 
 const (
-	teamA, teamB             = 1, 2
-	projA1, projA2, projB1   = 10, 11, 20
-	devAID, dbaAID, devBID   = 100, 101, 200
-	dbaBID                   = 201
+	teamA, teamB           = 1, 2
+	projA1, projA2, projB1 = 10, 11, 20
+	devAID, dbaAID, devBID = 100, 101, 200
+	dbaBID                 = 201
 )
 
 var (
