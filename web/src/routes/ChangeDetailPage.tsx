@@ -1,9 +1,12 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { LoaderCircle } from "lucide-react";
+import { GuardedButton } from "@/components/GuardedButton";
+import { editChange, lintAction, rehearseAction, roleIn } from "@/lib/permissions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api/context";
 import { ApiError } from "@/api/http";
 import { basepath } from "@/api/mode";
-import type { ChangeDetail, Viewer } from "@/api/types";
+import type { ChangeDetail, LintFinding, Viewer } from "@/api/types";
 import type { Proof } from "@/schema";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
@@ -70,11 +73,78 @@ function PlanTable({ proof }: { proof: Proof }) {
   );
 }
 
-export function ProofView({ detail, viewer }: { detail: ChangeDetail; viewer: Viewer }) {
+/** Edit, lint and rehearse, with the state machine's reasons when unavailable. */
+function ChangeSteps({ detail, viewer }: { detail: ChangeDetail; viewer: Viewer }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const r = detail.request;
+  const [busy, setBusy] = useState<"lint" | "rehearse" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [findings, setFindings] = useState<LintFinding[] | null>(null);
+  const edit = editChange(viewer, detail.team_id, { status: r.status, author_owner: detail.author_owner });
+  const run = async (what: "lint" | "rehearse") => {
+    setBusy(what);
+    setError(null);
+    try {
+      const step = what === "lint" ? await api.lint(r.id, detail.version) : await api.rehearse(r.id, detail.version);
+      if (what === "lint") setFindings(step.findings);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["change", r.id] }),
+        qc.invalidateQueries({ queryKey: ["changes"] }),
+        qc.invalidateQueries({ queryKey: ["project-changes", detail.project_id] }),
+      ]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const running = { enabled: false, reason: "A step is running." };
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-start gap-3">
+        <GuardedButton variant="outline" size="sm" state={busy ? running : lintAction(r.status)} onClick={() => void run("lint")}>
+          Lint
+        </GuardedButton>
+        <GuardedButton variant="outline" size="sm" state={busy ? running : rehearseAction(r.status)} onClick={() => void run("rehearse")}>
+          {busy === "rehearse" && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+          Rehearse on a clone
+        </GuardedButton>
+        {edit.enabled && (
+          <a className="inline-flex h-8 items-center text-sm text-primary underline underline-offset-2" href={`${basepath}/changes/${r.id}/edit`} aria-label={`Edit ${r.id}`}>
+            Edit files
+          </a>
+        )}
+        <a className="inline-flex h-8 items-center text-sm text-primary underline underline-offset-2" href={`${basepath}/projects/${detail.project_id}`}>
+          Project
+        </a>
+      </div>
+      {busy === "rehearse" && (
+        <p role="status" className="text-sm">
+          Rehearsing {r.id} on a clone: building the clone, running the workload and the attacks.
+        </p>
+      )}
+      {findings && (
+        <p className="text-sm">
+          {findings.length === 0 ? "Lint: no findings." : `Lint: ${findings.map((f) => `${f.rule} (statement ${f.statement}): ${f.message}`).join("; ")}`}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="rounded-md border border-red-border bg-red-bg p-2 text-sm text-red-fg">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function ProofView({ detail, viewer: signedIn }: { detail: ChangeDetail; viewer: Viewer }) {
   const api = useApi();
   const qc = useQueryClient();
   const proof = detail.proof;
   const r = detail.request;
+  // Decisions use the viewer's role in this change's team, not their highest role anywhere.
+  const viewer: Viewer = { ...signedIn, role: roleIn(signedIn, detail.team_id) };
   return (
     <div className="space-y-6">
       <div className="space-y-2">
@@ -88,6 +158,12 @@ export function ProofView({ detail, viewer }: { detail: ChangeDetail; viewer: Vi
           <ChangeStatusBadge status={r.status} />
           <StatusTimeline status={r.status} />
         </div>
+        <ChangeSteps detail={detail} viewer={viewer} />
+        {r.status === "stale" && (
+          <p role="note" className="rounded-md border border-amber-border bg-amber-bg p-3 text-sm text-amber-fg">
+            This proof is stale: the change or its inputs changed after it was made. Lint and rehearse again before deciding.
+          </p>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">

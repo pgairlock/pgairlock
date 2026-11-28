@@ -1,6 +1,21 @@
 import type { ChangeRequest, ChangeStatus, Proof, Verdict } from "@/schema";
 import type { components } from "./openapi.gen";
-import type { Api, ChangeDetail, ChangeView, DecisionAction, DecisionRequest, DecisionResult, Environment, Viewer } from "./types";
+import type {
+  Api,
+  Budget,
+  ChangeDetail,
+  ChangeStep,
+  ChangeView,
+  Connection,
+  ConnectionKind,
+  DecisionAction,
+  DecisionRequest,
+  DecisionResult,
+  Environment,
+  Project,
+  Role,
+  Viewer,
+} from "./types";
 
 type S = components["schemas"];
 type ServerChange = S["ChangeView"];
@@ -112,6 +127,26 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
     return env.data as T;
   }
 
+  const toProject = (p: S["ProjectView"]): Project => ({ id: String(p.id), name: p.name, team_id: String(p.team_id) });
+  const toConnection = (c: S["ConnectionView"]): Connection => ({
+    id: String(c.id),
+    env: c.env,
+    kind: c.kind as ConnectionKind,
+    dsn_masked: c.dsn,
+    ...(c.system_identifier ? { system_identifier: c.system_identifier } : {}),
+  });
+  const toBudgets = (m: Record<string, number> | null): Budget[] =>
+    Object.entries(m ?? {})
+      .map(([invariant, budget_ms]) => ({ invariant, budget_ms }))
+      .sort((a, b) => a.invariant.localeCompare(b.invariant));
+  const toStep = (c: ServerChange): ChangeStep => ({
+    id: crId(c.id),
+    status: c.status as ChangeStatus,
+    version: c.version,
+    findings: (c.findings ?? []).map((f) => ({ rule: f.rule, statement: f.statement, message: f.message })),
+  });
+  const projectPath = (id: string) => `/projects/${Number(id)}`;
+
   async function refreshCsrf() {
     const me = await call<S["MeData"]>("GET", "/me");
     csrf = me.csrf_token ?? null;
@@ -135,6 +170,8 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
     return {
       request,
       team: teamId == null ? "—" : `team ${teamId}`,
+      team_id: teamId == null ? "" : String(teamId),
+      project_id: String(c.project_id),
       author_owner: String(c.author_owner),
       author_label: c.author_token != null ? `agent token #${c.author_token} (owner: user #${c.author_owner})` : `user #${c.author_owner}`,
       updated_at: c.updated_at,
@@ -166,12 +203,14 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
 
     async me(): Promise<Viewer> {
       const me = await refreshCsrf();
-      const roles = Object.values(me.roles ?? {});
+      const roles: Record<string, Role> = {};
+      for (const [team, role] of Object.entries(me.roles ?? {})) roles[team] = role === "dba" ? "dba" : "developer";
       return {
         user_id: String(me.user_id),
         name: me.kind === "token" ? `token for user #${me.user_id}` : `user #${me.user_id}`,
-        role: roles.includes("dba") ? "dba" : "developer",
+        role: Object.values(roles).includes("dba") ? "dba" : "developer",
         kind: me.kind === "token" && me.scope === "agent:propose" ? "agent_token" : "session",
+        roles,
       };
     },
 
@@ -241,6 +280,55 @@ export function createHttpApi(opts: HttpApiOptions = {}): HttpApi {
         if (e instanceof ApiError) return { ok: false, error: { code: e.code, message: e.message } };
         throw e;
       }
+    },
+
+    async listProjects() {
+      return ((await call<S["ProjectView"][] | null>("GET", "/projects")) ?? []).map(toProject);
+    },
+
+    async getProject(id) {
+      return toProject(await call<S["ProjectView"]>("GET", projectPath(id)));
+    },
+
+    async listProjectChanges(projectId) {
+      const p = await call<S["ProjectView"]>("GET", projectPath(projectId));
+      const cs = (await call<ServerChange[] | null>("GET", `${projectPath(projectId)}/changes`)) ?? [];
+      return cs
+        .map((c) => toView(c, p.name, p.team_id, [] as unknown as ChangeRequest["files"]))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    },
+
+    async listConnections(projectId) {
+      return ((await call<S["ConnectionView"][] | null>("GET", `${projectPath(projectId)}/connections`)) ?? []).map(toConnection);
+    },
+
+    async createConnection(projectId, input) {
+      return toConnection(await call<S["ConnectionView"]>("POST", `${projectPath(projectId)}/connections`, input));
+    },
+
+    async listBudgets(projectId) {
+      return toBudgets(await call<Record<string, number> | null>("GET", `${projectPath(projectId)}/budgets`));
+    },
+
+    async setBudget(projectId, invariant, budgetMs) {
+      const path = `${projectPath(projectId)}/budgets/${encodeURIComponent(invariant)}`;
+      return toBudgets(await call<Record<string, number> | null>("PUT", path, { budget_ms: budgetMs }));
+    },
+
+    async createChange(projectId, input) {
+      return toStep(await call<ServerChange>("POST", `${projectPath(projectId)}/changes`, input));
+    },
+
+    async editChange(id, expectedVersion, files) {
+      return toStep(await call<ServerChange>("PUT", `/changes/${crNumber(id)}/files`, { expected_version: expectedVersion, files }));
+    },
+
+    async lint(id, expectedVersion) {
+      return toStep(await call<ServerChange>("POST", `/changes/${crNumber(id)}/lint`, { expected_version: expectedVersion }));
+    },
+
+    async rehearse(id, expectedVersion) {
+      return toStep(await call<ServerChange>("POST", `/changes/${crNumber(id)}/rehearse`, { expected_version: expectedVersion }));
     },
   };
 }
