@@ -55,4 +55,12 @@ old_fail="$(jq '. + [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026
 pr '[]' "$old_fail" "$one";                                                                        expect merge  "older failed run superseded by a newer success"
 new_fail="$(jq '. + [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-03T00:00:00Z"}] | map(if .name=="gitleaks" and .startedAt==null then .startedAt="2026-01-02T00:00:00Z" else . end)' <<<"$checks_ok")"
 pr '[]' "$new_fail" "$one";                                                                        expect refuse "newer failed run wins over an older success"
+two_wf="$(jq '. + [{"name":"gitleaks","workflowName":"other","conclusion":"FAILURE","startedAt":"2026-01-01T00:00:00Z"}] | map(if .name=="gitleaks" and .startedAt==null then .startedAt="2026-01-02T00:00:00Z" else . end)' <<<"$checks_ok")"
+pr '[]' "$two_wf" "$one";                                                                          expect refuse "same-named check from another workflow is not a rerun"
+unstarted="$(jq '. + [{"name":"gitleaks","status":"QUEUED","conclusion":null,"state":"PENDING"}] | map(if .name=="gitleaks" and .startedAt==null and .status==null then .startedAt="2026-01-02T00:00:00Z" else . end)' <<<"$checks_ok")"
+pr '[]' "$unstarted" "$one";                                                                       expect refuse "unstarted rerun is not hidden by an older success"
+tied="$(jq '. + [{"name":"gitleaks","conclusion":"FAILURE","startedAt":"2026-01-02T00:00:00Z"}] | map(if .name=="gitleaks" and .startedAt==null then .startedAt="2026-01-02T00:00:00Z" else . end)' <<<"$checks_ok")"
+pr '[]' "$tied" "$one";                                                                            expect refuse "tied timestamps keep all runs"
+ctx="$(jq '. + [{"context":"ext/ci","state":"FAILURE","createdAt":"2026-01-01T00:00:00Z"},{"context":"ext/ci","state":"SUCCESS","createdAt":"2026-01-02T00:00:00Z"}]' <<<"$checks_ok")"
+pr '[]' "$ctx" "$one";                                                                             expect merge  "status contexts ordered by createdAt"
 exit $fail
