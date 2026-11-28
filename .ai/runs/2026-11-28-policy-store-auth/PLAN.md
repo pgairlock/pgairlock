@@ -14,8 +14,8 @@ Issue: #13, #14, #29 (approval), #6, #7, #8, #39 (authz)   Spec: `.ai/specs/2026
 ## Phases
 - [x] 1. policy RED → GREEN (ab5d9c1, 3172b6c)
 - [x] 2. store RED → GREEN (d5c63ac, 5403a20)
-- [ ] 3. auth RED → GREEN
-- [ ] 4. admin CLI RED → GREEN
+- [x] 3. auth RED → GREEN (443517c, a4becc9; deliberate break: skipping visibility fails the IDOR tests)
+- [x] 4. admin CLI RED → GREEN (2609146, ceecd43)
 
 ## Decisions / open questions
 1. Spec tests named for `internal/api` (`TestApprove_Path`, `_ProofChanged`, `_Concurrent`, `_Idempotent`) are implemented at the store layer, where the transaction lives; the API layer does not exist yet.
@@ -26,6 +26,8 @@ Issue: #13, #14, #29 (approval), #6, #7, #8, #39 (authz)   Spec: `.ai/specs/2026
 6. Audit log append-only via triggers (any role, incl. owner) plus REVOKE from PUBLIC; the spec's "application role" is not created by migrations.
 7. DSNs are sealed with AES-256-GCM; reads return `dsn_masked`, computed at write time.
 8. Exit codes: every policy code → 4 except `not_found`, which keeps 2.
+10. `Authorize` order follows the task brief: routes without a resource (admin, unknown) first, then visibility, then the agent allowlist, then role. The spec's pipeline runs the token scope check before visibility; the two differ only for an agent token calling a forbidden action on a foreign or missing resource (404 here, 403 in the spec's order).
+11. `admin project create` added: `token create --project` needs a project and there is no HTTP layer yet.
 9. Admin commands: the task names `admin member add --role`; the authz spec names `admin role grant|revoke`. Both are provided (`role grant|revoke` alias `member add|remove`).
 
 ## Friction log
