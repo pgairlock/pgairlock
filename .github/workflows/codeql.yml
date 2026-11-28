@@ -31,15 +31,7 @@ jobs:
           output: codeql-results
       - name: fail on findings (private repositories)
         if: github.event.repository.private
-        run: |
-          set -euo pipefail
-          ls codeql-results/*.sarif >/dev/null
-          jq -e '[.runs[]] | length > 0' codeql-results/*.sarif >/dev/null || { echo "no SARIF runs"; exit 1; }
-          jq -e '[.runs[].invocations[]?.executionSuccessful] | all' codeql-results/*.sarif >/dev/null || { echo "analysis did not execute successfully"; exit 1; }
-          jq -r '.runs[].results[]? | "\(.ruleId): \(.message.text)"' codeql-results/*.sarif
-          n=$(jq '[.runs[].results[]?] | length' codeql-results/*.sarif)
-          echo "CodeQL findings: $n"
-          test "$n" -eq 0
+        run: scripts/ci/codeql-gate.sh codeql-results
       - name: keep SARIF
         if: always() && github.event.repository.private
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
