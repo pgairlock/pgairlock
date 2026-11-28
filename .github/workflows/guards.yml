@@ -57,6 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/test-hooks.sh
       - run: scripts/check-agents.sh
+      - run: scripts/test-merge-gate.sh
 
   pr-title:
     name: conventional PR title

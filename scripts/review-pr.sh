@@ -20,6 +20,7 @@ case "$who" in
   codex)  codex exec --sandbox read-only --skip-git-repo-check -C "$root" "$prompt
 
 $(cat "$work/input.md")" < /dev/null ;;
-  second) "${PGAIRLOCK_SECOND_REVIEWER:?set PGAIRLOCK_SECOND_REVIEWER to a reviewer command that reads the prompt on stdin}" < <(printf '%s\n\n%s\n' "$prompt" "$(cat "$work/input.md")") ;;
+  second) : "${PGAIRLOCK_SECOND_REVIEWER:?set PGAIRLOCK_SECOND_REVIEWER to a reviewer command that reads the prompt on stdin}"
+          printf '%s\n\n%s\n' "$prompt" "$(cat "$work/input.md")" | bash -c "$PGAIRLOCK_SECOND_REVIEWER" ;;
   *) echo "unknown reviewer: $who" >&2; exit 2 ;;
 esac

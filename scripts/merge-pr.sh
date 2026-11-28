@@ -7,7 +7,8 @@
 # Agents never call this script; the deny rule in .claude/settings.json blocks direct `gh pr merge` for them.
 set -euo pipefail
 pr="$1"
-j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments)"
+j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid)"
+head_sha="$(jq -r .headRefOid <<<"$j")"
 labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .isDraft <<<"$j")" == "false" ]] || { echo "refuse: draft"; exit 1; }
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
@@ -28,4 +29,5 @@ if [[ ",$labels," == *",risk:high,"* ]]; then
         | capture("^<!-- ai-review:(?<r>codex|second) approve -->")? | .r] | unique | length' <<<"$j")"
   (( n >= 2 )) || { echo "refuse: risk:high needs approvals from two distinct reviewers (have $n)"; exit 1; }
 fi
-gh pr merge "$pr" --squash --delete-branch
+# Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
+gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"
