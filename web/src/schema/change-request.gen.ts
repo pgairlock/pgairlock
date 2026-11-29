@@ -2,6 +2,22 @@
 
 // Source: change-request.v1.json
 export type Sha256 = string;
+/**
+ * A declared expected data transformation. row_count_delta {table, delta}: rows_preserved expects after = before + delta; data_preserved is not compared for that table (unobserved, listed in not_checked). column_changed {table, column}: the column is excluded from data_preserved (for example a backfill); all other columns must match. column_dropped {table, column}: declared drop (not supported yet by the engine; listed in not_checked). Table is schema-qualified, as in invariant ids. Nothing else is excused.
+ */
+export type Transformation = {
+  kind: "row_count_delta" | "column_changed" | "column_dropped";
+  table: string;
+  column?: string;
+  delta?: number;
+} & Transformation1;
+export type Transformation1 =
+  | {
+      kind?: "row_count_delta";
+    }
+  | {
+      kind?: "column_changed" | "column_dropped";
+    };
 
 /**
  * A proposed migration and its lifecycle status. Any file edit changes manifest_sha, which makes an earlier proof stale.
@@ -58,6 +74,10 @@ export interface ChangeRequest {
       sql?: string;
     }[]
   ];
+  /**
+   * Declared expected data transformations (optional; omitted when none). Part of the manifest: changing them changes manifest_sha.
+   */
+  expected_transformations?: Transformation[];
   manifest_sha?: Sha256;
   proof_digest?: Sha256;
 }

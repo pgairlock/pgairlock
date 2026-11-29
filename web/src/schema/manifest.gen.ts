@@ -16,6 +16,22 @@ export type Components1 = {
   id: string;
   version: string;
 }[];
+/**
+ * A declared expected data transformation. row_count_delta {table, delta}: rows_preserved expects after = before + delta; data_preserved is not compared for that table (unobserved, listed in not_checked). column_changed {table, column}: the column is excluded from data_preserved (for example a backfill); all other columns must match. column_dropped {table, column}: declared drop (not supported yet by the engine; listed in not_checked). Table is schema-qualified, as in invariant ids. Nothing else is excused.
+ */
+export type Transformation = {
+  kind: "row_count_delta" | "column_changed" | "column_dropped";
+  table: string;
+  column?: string;
+  delta?: number;
+} & Transformation1;
+export type Transformation1 =
+  | {
+      kind?: "row_count_delta";
+    }
+  | {
+      kind?: "column_changed" | "column_dropped";
+    };
 
 /**
  * Everything that determines a rehearsal's outcome. manifest_sha = sha256 of the canonical JSON (sorted keys, no insignificant whitespace, rules and attacks sorted by id then version). Clone names and timestamps are deliberately absent: the same inputs on a different clone or day give the same sha.
@@ -68,6 +84,10 @@ export interface Manifest {
   };
   server_version_num: number;
   engine_version: string;
+  /**
+   * Declared expected data transformations (optional; omitted when none). Part of the manifest: changing them changes manifest_sha.
+   */
+  expected_transformations?: Transformation[];
 }
 /**
  * Parameters of one attack run. A flat object of snake_case keys whose values are scalars or arrays of scalars, so that the canonical form (and therefore the manifest sha) is unambiguous.
