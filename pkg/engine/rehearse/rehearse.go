@@ -471,10 +471,13 @@ func declaredDelta(ts []proof.Transformation, table string) *int64 {
 }
 
 // changedColumns drops the compared columns of table declared column_changed.
+// A declaration names the column as it was before the migration (its identity),
+// so it excludes exactly one identity, and never a column the migration loses:
+// a dropped column stays broken unless declared column_dropped.
 func changedColumns(ts []proof.Transformation, table string, maps []colMap) []colMap {
 	return slices.DeleteFunc(maps, func(c colMap) bool {
-		return slices.ContainsFunc(ts, func(t proof.Transformation) bool {
-			return t.Kind == proof.ColumnChanged && t.Table == table && (t.Column == c.Before || (c.After != "" && t.Column == c.After))
+		return c.State != colLost && slices.ContainsFunc(ts, func(t proof.Transformation) bool {
+			return t.Kind == proof.ColumnChanged && t.Table == table && t.Column == c.Before
 		})
 	})
 }
