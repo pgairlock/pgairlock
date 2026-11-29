@@ -14,7 +14,7 @@ import (
 
 func run(r lint.Rule, sql string) []lint.Finding {
 	var own []lint.Finding
-	for _, f := range lint.Run(plan.Build(parse.ParseFile("V1__t.sql", sql)), []lint.Rule{r}) {
+	for _, f := range lint.Run(plan.BuildWith(parse.ParseFile("V1__t.sql", sql), plan.Options{PublicSearchPath: true}), []lint.Rule{r}) {
 		if f.Rule == r.ID() {
 			own = append(own, f)
 		}
@@ -67,7 +67,7 @@ func TestIgnoreDirectives(t *testing.T) {
 	all := lint.Rules()
 	codes := func(sql string) []string {
 		var out []string
-		for _, f := range lint.Run(plan.Build(parse.ParseFile("V.sql", sql)), all) {
+		for _, f := range lint.Run(plan.BuildWith(parse.ParseFile("V.sql", sql), plan.Options{PublicSearchPath: true}), all) {
 			out = append(out, f.Rule+":"+string(f.Severity))
 		}
 		return out
