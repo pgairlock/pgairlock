@@ -7,4 +7,5 @@ import (
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga007"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga008"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga009"
+	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga010"
 )

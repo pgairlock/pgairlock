@@ -26,6 +26,9 @@ const (
 	DropColumnOp              Operation = "drop_column"
 	DropTableOp               Operation = "drop_table"
 	AlterTypeOp               Operation = "alter_type"
+	DropIndexOp               Operation = "drop_index"
+	DropIndexConcurrentlyOp   Operation = "drop_index_concurrently"
+	DropConstraintOp          Operation = "drop_constraint"
 	CreateTableOp             Operation = "create_table"
 	SetOp                     Operation = "set"
 	TransactionOp             Operation = "transaction"
@@ -84,6 +87,9 @@ var table = map[Operation]rule{
 	DropColumnOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
 	DropTableOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
 	AlterTypeOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	DropIndexOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	DropIndexConcurrentlyOp:   {LockShareUpdateExclusive, []string{WriteStall}},
+	DropConstraintOp:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
 }
 
 // Statement is a classified statement.
@@ -158,6 +164,7 @@ type constraint struct {
 type state struct {
 	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
 	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
+	indexes     map[string]string     // qualified index name -> table, created earlier or given in Options
 	searchPath  bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
 	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
 	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
@@ -170,6 +177,14 @@ type Options struct {
 	// the rehearsal role is exactly {public}, so an unqualified name means
 	// public.<name>. Without it unqualified names are unresolved (unknown).
 	PublicSearchPath bool
+	// Indexes (qualified index name -> qualified table) and Constraints
+	// (qualified table + "." + name -> referenced table of a foreign key, ""
+	// for other kinds) describe objects that exist before the file runs, for
+	// example from the old schema dump in pgairlock diff. DROP INDEX and DROP
+	// CONSTRAINT are modeled only for objects known here or created earlier
+	// in the file: otherwise the locked tables are not known (unknown).
+	Indexes     map[string]string
+	Constraints map[string]string
 }
 
 // Build classifies every statement of the parsed file with no confirmed
@@ -179,7 +194,19 @@ func Build(f parse.File) Plan { return BuildWith(f, Options{}) }
 // BuildWith classifies every statement of the parsed file.
 func BuildWith(f parse.File, o Options) Plan {
 	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
-	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
+	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, indexes: map[string]string{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
+	for name, table := range o.Indexes {
+		st.indexes[name] = table
+	}
+	for key, ref := range o.Constraints {
+		if i := strings.LastIndex(key, "."); i > 0 {
+			k := constraint{op: parse.AddOtherConstraint}
+			if ref != "" {
+				k = constraint{op: parse.AddForeignKey, ref: ref}
+			}
+			st.constraints[constraintKey(key[:i], key[i+1:])] = k
+		}
+	}
 	explicit := false // inside an explicit BEGIN of a no-transaction file
 	last := len(f.Statements) - 1
 	onlySettings := true // every statement so far is SET or RESET
@@ -221,10 +248,14 @@ func BuildWith(f parse.File, o Options) Plan {
 			delete(st.created, ps.Table)
 			delete(st.created, schema+"."+ps.Rename.To)
 		}
-		if s.Operation == CreateIndexConcurrently && s.InTransaction {
-			msg := "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader
+		if (s.Operation == CreateIndexConcurrently || s.Operation == DropIndexConcurrentlyOp) && s.InTransaction {
+			verb := "CREATE"
+			if s.Operation == DropIndexConcurrentlyOp {
+				verb = "DROP"
+			}
+			msg := verb + " INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader
 			if !p.File.Transactional {
-				msg = "CREATE INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
+				msg = verb + " INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
 			}
 			p.Findings = append(p.Findings, Finding{Code: "concurrently_in_transaction", Statement: s.N, Line: s.Line, Message: msg})
 		}
@@ -246,15 +277,19 @@ func classify(ps parse.Statement, st *state) Statement {
 			op = CreateIndexConcurrently
 		}
 		s.Operations, subjects = []Operation{op}, []string{ps.Table}
+		if ps.Index.Name != "" {
+			schema, _, _ := strings.Cut(ps.Table, ".")
+			st.indexes[schema+"."+ps.Index.Name] = ps.Table
+		}
 	case parse.KindAlterTable:
 		subjects = []string{ps.Table}
 		for _, c := range ps.Alter {
 			op := alterOp(c) // an inline constraint of an added column is its own entry
 			ref := c.RefTable
-			if c.Op == parse.ValidateConstraint {
+			if c.Op == parse.ValidateConstraint || c.Op == parse.DropConstraint {
 				k, ok := st.constraints[constraintKey(ps.Table, c.Name)]
 				switch {
-				case !ok:
+				case !ok || c.Cascade: // CASCADE also drops dependent objects of other tables
 					unresolved = true // its kind, and so its locks, are not known
 				case k.op == parse.AddForeignKey:
 					ref = k.ref
@@ -277,9 +312,27 @@ func classify(ps parse.Statement, st *state) Statement {
 			s.Operations = []Operation{Unknown}
 		}
 	case parse.KindDrop:
-		if ps.Drop.Object == "table" {
+		switch ps.Drop.Object {
+		case "table":
 			s.Operations, subjects = []Operation{DropTableOp}, ps.Drop.Names
-		} else {
+		case "index":
+			op := DropIndexOp
+			if ps.Drop.Concurrent {
+				op = DropIndexConcurrentlyOp
+			}
+			s.Operations = []Operation{op}
+			for _, n := range ps.Drop.Names {
+				t, ok := st.indexes[n]
+				if !ok {
+					s.Operations = []Operation{Unknown}
+					break
+				}
+				if !slices.Contains(subjects, t) {
+					subjects = append(subjects, t)
+				}
+			}
+			unresolved = unresolved || ps.Drop.Cascade // CASCADE also drops dependent constraints
+		default:
 			s.Operations = []Operation{Unknown}
 		}
 	case parse.KindSet:
@@ -400,6 +453,8 @@ func alterOp(c parse.AlterCmd) Operation {
 		return ValidateConstraintOp
 	case parse.DropColumn:
 		return DropColumnOp
+	case parse.DropConstraint:
+		return DropConstraintOp
 	case parse.AlterType:
 		return AlterTypeOp
 	}
