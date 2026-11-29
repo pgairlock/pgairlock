@@ -40,9 +40,11 @@ for f in ${files[@]+"${files[@]}"}; do
   fi
 done
 
+# An empty selection proves nothing: a usage error (2), never success. Run the
+# action only when migrations changed (for example with a paths filter).
 if [[ ${#files[@]} -eq 0 ]]; then
-  echo "::notice::pgairlock: no migration files matched; nothing to prove"
-  { echo "exit-code=0"; echo "verdict="; echo "out-dir="; echo "markdown="; echo "sarif="; } >> "$out"
+  echo "::error::pgairlock: no migration files selected (files is empty or the pattern matched nothing); nothing was proven" >&2
+  { echo "exit-code=2"; echo "verdict="; echo "out-dir="; echo "markdown="; echo "sarif="; } >> "$out"
   exit 0
 fi
 

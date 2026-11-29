@@ -64,6 +64,7 @@ Forks get the deterministic analysis and the artifacts, without secrets: GitHub 
 ## Security
 - Every input reaches the scripts through environment variables; no `${{ }}` expression appears inside a `run:` block (a test enforces this).
 - File names starting with `-` are refused; `files` is never glob-expanded.
+- An empty selection (a `files` input with only whitespace, or a `pattern` that matches nothing) is a usage error and fails the job whatever `fail-on` says: nothing was proven. Run the action only when migrations change, for example with `on.pull_request.paths`.
 - Third-party actions are pinned by commit SHA.
 - The comment is posted only when the markdown starts with the pgairlock marker, and only one bot comment with that marker is updated.
 

@@ -89,6 +89,26 @@ for c in "${bad_evidence[@]}"; do
   expect "run.sh $name: job fails even with fail-on never" 1 $?
 done
 
+# An empty selection is a usage error, never success: an unmatched pattern or a files input
+# with only whitespace proves nothing, so the job must fail (through decide.sh, any fail-on).
+empty=("whitespace-only files:INPUT_FILES=$' \t\n ' INPUT_PATTERN=")
+if (( BASH_VERSINFO[0] >= 4 )); then
+  empty+=("unmatched pattern:INPUT_FILES= INPUT_PATTERN=nothing/**/*.sql")
+fi
+j=0
+for c in "${empty[@]}"; do
+  name="${c%%:*}"; vars="${c#*:}"; j=$((j + 1))
+  o="$tmp/out-empty$j"; : > "$o"
+  (cd "$tmp" && eval "env GITHUB_OUTPUT=\"$o\" PGAIRLOCK_BIN=\"$here/fake-pgairlock\" OUT_DIR=\"$tmp/res-empty$j\" $vars bash \"$scripts/run.sh\"" > /dev/null 2>&1)
+  expect "run.sh $name: step succeeds" 0 $?
+  expect "run.sh $name: usage exit-code" 2 "$(out_value "$o" exit-code)"
+  expect "run.sh $name: no verdict" "" "$(out_value "$o" verdict)"
+  for mode in red amber never; do
+    (EXIT_CODE="$(out_value "$o" exit-code)" INPUT_FAIL_ON=$mode bash "$scripts/decide.sh" > /dev/null 2>&1)
+    expect "run.sh $name: job fails with fail-on $mode" 1 $?
+  done
+done
+
 # Every invocation writes to a fresh directory: a second run in the same job that writes no
 # proof must not publish the first run's proof, Markdown or SARIF as its own.
 o1="$tmp/out-seq1"; o2="$tmp/out-seq2"; : > "$o1"; : > "$o2"
