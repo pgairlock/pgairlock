@@ -2,17 +2,23 @@
 
 // Source: envelope.v1.json
 /**
- * Shared response shape for CLI --json, REST and MCP. Exactly one of data / error is non-null.
+ * Shared response shape for CLI --json, REST and MCP. On error (ok false), data is null and error is set. On success (ok true), error is null and data holds the payload, which may itself be null for a command with no result.
  */
 export interface Envelope {
   ok: boolean;
   /**
-   * Payload on success; null on error.
+   * Payload on success (may be null when a command has no result); always null on error.
    */
   data: unknown;
   error: null | {
     code: string;
     message: string;
+    /**
+     * Validation errors keyed by request field name.
+     */
+    fields?: {
+      [k: string]: string | undefined;
+    };
   };
   /**
    * The single most useful next command.

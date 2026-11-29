@@ -10,7 +10,7 @@ export interface Observation {
    */
   id: string;
   /**
-   * What was measured, snake_case. Types ending in _ms are durations in milliseconds and are compared against invariant budgets.
+   * What was measured, snake_case. Types ending in _ms are durations in milliseconds. Stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).
    */
   type: string;
   /**
@@ -22,7 +22,7 @@ export interface Observation {
    */
   subject: string;
   /**
-   * The measured value. Null only when error is set.
+   * The measured value, kept as its JSON literal (integers above 2^53 are exact). Null only when error is set. Counts and durations are never negative: a negative value is unusable evidence (amber).
    */
   value: number | null;
   /**
