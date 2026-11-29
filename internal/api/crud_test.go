@@ -383,7 +383,8 @@ func TestDraft_HadProofCannotBeEditedOrDeleted(t *testing.T) {
 
 	// rehearsed -> rejected -> edit files -> draft
 	w.engine.Queue(proof.VerdictRed)
-	red := dev.step("rehearse", dev.step("lint", dev.createChange(w.pa.ID)))
+	// In pa2: pa's budget was just changed, and the fake engine's proofs carry the 200 ms budget.
+	red := dev.step("rehearse", dev.step("lint", dev.createChange(w.pa2.ID)))
 	r := dba.do("POST", fmt.Sprintf("/changes/%d/reject", red.ID), map[string]any{"expected_version": red.Version, "reason": "locks the table"})
 	if r.Status != 200 {
 		t.Fatalf("reject: %d %s", r.Status, r.Raw)
