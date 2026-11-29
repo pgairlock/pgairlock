@@ -287,7 +287,7 @@ func (s *Server) routes() {
 		ID        int64  `path:"id"`
 		Invariant string `path:"invariant"`
 		Body      struct {
-			BudgetMS int `json:"budget_ms" minimum:"0"`
+			BudgetMS int `json:"budget_ms" minimum:"1"`
 		}
 	}
 	reg(s, http.MethodPut, "/projects/{id}/budgets/{invariant}", "set-budget", "Set a lock budget (DBA); makes proofs of the project stale", 200,

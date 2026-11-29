@@ -260,7 +260,7 @@ func (s *Store) CreateProject(ctx context.Context, a Actor, teamID int64, name s
 		return audit(ctx, tx, a, AuditEntry{Action: "project.create", ResourceKind: "project", ResourceID: id(p.ID),
 			ProjectID: &p.ID, TeamID: &teamID})
 	})
-	return p, err
+	return p, duplicateProject(err)
 }
 
 func (s *Store) GetProject(ctx context.Context, projectID int64) (Project, error) {

@@ -354,7 +354,19 @@ func init() {
 				parts = append(parts, e.Error())
 			}
 		}
-		return newAPIError(ctx, status, code, strings.Join(parts, "; "))
+		out := newAPIError(ctx, status, code, strings.Join(parts, "; "))
+		if status == http.StatusUnprocessableEntity {
+			for _, err := range errs {
+				var detail *huma.ErrorDetail
+				if errors.As(err, &detail) && strings.HasPrefix(detail.Location, "body.") {
+					if out.env.Error.Fields == nil {
+						out.env.Error.Fields = map[string]string{}
+					}
+					out.env.Error.Fields[strings.TrimPrefix(detail.Location, "body.")] = detail.Message
+				}
+			}
+		}
+		return out
 	}
 }
 
@@ -371,7 +383,9 @@ func (s *Server) fail(ctx context.Context, err error) error {
 		}
 		return newAPIError(ctx, pe.HTTP, pe.Code, msg)
 	case errors.As(err, &ie):
-		return newAPIError(ctx, http.StatusUnprocessableEntity, CodeInvalidInput, ie.Msg)
+		out := newAPIError(ctx, http.StatusUnprocessableEntity, CodeInvalidInput, ie.Msg)
+		out.env.Error.Fields = ie.Fields
+		return out
 	case errors.Is(err, app.ErrEngineUnavailable):
 		return newAPIError(ctx, http.StatusServiceUnavailable, CodeEngineUnavailable, err.Error())
 	case errors.Is(err, store.ErrNotFound):
