@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/pgairlock/pgairlock/internal/envelope"
 	"github.com/pgairlock/pgairlock/pkg/proof/render"
@@ -111,6 +113,43 @@ func TestLintSARIF(t *testing.T) {
 	out, _, code := runCLI(t, nil, "lint", "--format", "sarif", redFixture)
 	if code != 1 || !strings.Contains(out, `"ruleId": "PGA007"`) || !strings.Contains(out, render.FingerprintKey) {
 		t.Errorf("exit %d, sarif:\n%s", code, out)
+	}
+	schemaPath := filepath.Join("..", "..", "pkg", "proof", "render", "testdata", "sarif-schema-2.1.0.json")
+	compiler := jsonschema.NewCompiler()
+	sch, err := compiler.Compile(schemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sch.Validate(doc); err != nil {
+		t.Fatalf("CLI SARIF does not validate against the 2.1.0 schema: %v", err)
+	}
+	var log struct {
+		Runs []struct {
+			Tool struct {
+				Driver struct {
+					Rules []struct {
+						ID      string `json:"id"`
+						HelpURI string `json:"helpUri"`
+					} `json:"rules"`
+				} `json:"driver"`
+			} `json:"tool"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(out), &log); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.Runs) != 1 || len(log.Runs[0].Tool.Driver.Rules) == 0 {
+		t.Fatal("expected one SARIF run with rule metadata")
+	}
+	for _, rule := range log.Runs[0].Tool.Driver.Rules {
+		u, err := url.Parse(rule.HelpURI)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			t.Errorf("rule %s needs an HTTPS helpUri, got %q", rule.ID, rule.HelpURI)
+		}
 	}
 }
 
