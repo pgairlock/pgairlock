@@ -100,17 +100,27 @@ func nearestRank(n int, p float64) int {
 	return r - 1
 }
 
+// CoverageTolerance is the longest hole in a probe series' coverage of the
+// migration window that still counts as covered: min(2 x interval, budget/10).
+// Two intervals is the schedule's own spacing; a tenth of the stall budget
+// keeps any tolerated hole far below what the budget measures (a stalled
+// probe extends its own sample, so a stall never hides in a hole). No budget
+// means no tolerance.
+func CoverageTolerance(interval, budget time.Duration) time.Duration {
+	return max(0, min(2*interval, budget/10))
+}
+
 // Uncovered reports the first part of [start, end] that no sample covers, or
 // the empty string when the series covers the whole window. A sample covers
-// [ScheduledAt, StartedAt+Duration]; holes up to two intervals are allowed
-// (the schedule's own spacing). An empty series covers nothing.
-func Uncovered(samples []Sample, start, end time.Time, interval time.Duration) string {
+// [ScheduledAt, StartedAt+Duration]; holes up to tolerance are allowed (see
+// CoverageTolerance). An empty series covers nothing.
+func Uncovered(samples []Sample, start, end time.Time, tolerance time.Duration) string {
 	if len(samples) == 0 {
 		return "no samples"
 	}
 	sorted := append([]Sample(nil), samples...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ScheduledAt.Before(sorted[j].ScheduledAt) })
-	slack := 2 * interval
+	slack := tolerance
 	covered := start
 	for _, s := range sorted {
 		if s.ScheduledAt.After(end) {

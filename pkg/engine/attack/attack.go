@@ -190,14 +190,14 @@ func Targets(tables []string, kinds ...probe.Kind) []probe.Target {
 }
 
 // RecordProbeIn is RecordProbe for a series that must cover the window
-// [start, end] (the migration): a part of the window no sample covers is a gap,
-// recorded as an errored probe_gap observation.
-func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval time.Duration, start, end time.Time) ProbeIDs {
+// [start, end] (the migration): a hole longer than tolerance (see
+// probe.CoverageTolerance) is a gap, recorded as an errored probe_gap observation.
+func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval, tolerance time.Duration, start, end time.Time) ProbeIDs {
 	out := RecordProbe(add, s, interval)
 	if len(s.Samples) == 0 {
 		return out // already a gap
 	}
-	if hole := probe.Uncovered(s.Samples, start, end, interval); hole != "" {
+	if hole := probe.Uncovered(s.Samples, start, end, tolerance); hole != "" {
 		out.Gaps++
 		out.Extra = append(out.Extra, add(proof.Observation{Type: "probe_gap", Probe: proof.Probe(s.Target.Kind), Subject: s.Target.Table,
 			Value: num(1), ScheduledAt: Ts(start), StartedAt: Ts(start), SHA: SHA([]any{s.Samples, start, end}),

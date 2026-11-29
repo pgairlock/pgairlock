@@ -37,7 +37,7 @@ func TestRecordProbeIn_WindowHoleIsAGap(t *testing.T) {
 	}
 	add, obs := recorder()
 	s := probe.Series{Target: probe.Target{Kind: probe.Write, Table: "public.t"}, Samples: smp}
-	ids := RecordProbeIn(add, s, 10*time.Millisecond, t0.Add(20*time.Millisecond), t0.Add(200*time.Millisecond))
+	ids := RecordProbeIn(add, s, 10*time.Millisecond, 20*time.Millisecond, t0.Add(20*time.Millisecond), t0.Add(200*time.Millisecond))
 	if ids.Gaps == 0 {
 		t.Fatalf("truncated suffix: %+v", ids)
 	}
@@ -50,7 +50,7 @@ func TestRecordProbeIn_WindowHoleIsAGap(t *testing.T) {
 	if !gapped {
 		t.Fatalf("no errored probe_gap observation: %+v", *obs)
 	}
-	full := RecordProbeIn(add, s, 10*time.Millisecond, t0.Add(10*time.Millisecond), t0.Add(40*time.Millisecond))
+	full := RecordProbeIn(add, s, 10*time.Millisecond, 20*time.Millisecond, t0.Add(10*time.Millisecond), t0.Add(40*time.Millisecond))
 	if full.Gaps != 0 {
 		t.Fatalf("covered window: %+v", full)
 	}

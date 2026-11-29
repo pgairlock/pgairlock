@@ -332,7 +332,12 @@ func (r *run) performance(ctx context.Context) (proof.Trial, error) {
 		time.Sleep(r.o.Settle) // settle window of the probes
 		series = pr.Stop()
 		for _, s := range series { // each series must cover the whole migration
-			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbeIn(r.b.add, s, r.o.Probe.Interval, migStart, migEnd)
+			req := plan.ReadStall
+			if s.Target.Kind == probe.Write {
+				req = plan.WriteStall
+			}
+			tol := probe.CoverageTolerance(r.o.Probe.Interval, time.Duration(r.budget(req+"."+s.Target.Table))*time.Millisecond)
+			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbeIn(r.b.add, s, r.o.Probe.Interval, tol, migStart, migEnd)
 		}
 	}
 	// The v0.1 workload is the probe series: record its kind and measured rates.
@@ -603,3 +608,6 @@ func statementAt(p plan.Plan, off int) int {
 func ident(table string) string {
 	return pgx.Identifier(strings.SplitN(table, ".", 2)).Sanitize()
 }
+
+// budget is the stall budget of invariant id (one budget per run in this version).
+func (r *run) budget(id string) int64 { return r.o.BudgetMS }

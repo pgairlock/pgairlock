@@ -38,8 +38,36 @@ func TestUncovered(t *testing.T) {
 		{"interior gap", at(append(every(0, 40), every(80, 110)...)...), true},
 	}
 	for _, c := range cases {
-		if got := Uncovered(c.samples, start, end, iv); (got != "") != c.hole {
+		if got := Uncovered(c.samples, start, end, 2*iv); (got != "") != c.hole {
 			t.Errorf("%s: Uncovered = %q, want hole=%v", c.name, got, c.hole)
 		}
+	}
+}
+
+// Triage #65: the coverage tolerance is explicit: min(2 x interval, budget/10).
+func TestCoverageTolerance(t *testing.T) {
+	ms := time.Millisecond
+	for _, c := range []struct{ interval, budget, want time.Duration }{
+		{10 * ms, 200 * ms, 20 * ms}, // two intervals
+		{10 * ms, 100 * ms, 10 * ms}, // a tenth of the budget
+		{50 * ms, 200 * ms, 20 * ms}, // a slow schedule is bounded by the budget
+		{10 * ms, 0, 0},              // no budget: no tolerance
+	} {
+		if got := CoverageTolerance(c.interval, c.budget); got != c.want {
+			t.Errorf("CoverageTolerance(%v, %v) = %v, want %v", c.interval, c.budget, got, c.want)
+		}
+	}
+	// A 15 ms hole passes a 20 ms tolerance and fails a 10 ms one.
+	t0 := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	var smp []Sample
+	for _, m := range []int{0, 10, 20, 35, 45, 55} {
+		s := t0.Add(time.Duration(m) * ms)
+		smp = append(smp, Sample{ScheduledAt: s, StartedAt: s, Duration: 0})
+	}
+	if h := Uncovered(smp, t0, t0.Add(55*ms), CoverageTolerance(10*ms, 200*ms)); h != "" {
+		t.Errorf("15 ms hole within a 20 ms tolerance: %q", h)
+	}
+	if h := Uncovered(smp, t0, t0.Add(55*ms), CoverageTolerance(10*ms, 100*ms)); h == "" {
+		t.Error("15 ms hole passed a 10 ms tolerance")
 	}
 }
