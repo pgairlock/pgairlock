@@ -148,8 +148,8 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 	var dataBad []string
 	for _, d := range env.CompareData(ctx, ref, work, env.Plan.Subjects()) {
 		now := attack.Ts(time.Now())
-		b := proof.Observation{Type: "table_checksum_before", Subject: d.Table, ScheduledAt: now, StartedAt: now, SHA: d.SHARef, Value: attack.Num(float64(d.RowsRef))}
-		af := proof.Observation{Type: "table_checksum_after", Subject: d.Table, ScheduledAt: now, StartedAt: now, SHA: d.SHAWork, Value: attack.Num(float64(d.RowsWork))}
+		b := proof.Observation{Type: proof.ObsRollbackChecksumReference, Subject: d.Table, ScheduledAt: now, StartedAt: now, SHA: d.SHARef, Value: attack.Num(float64(d.RowsRef))}
+		af := proof.Observation{Type: proof.ObsRollbackChecksumRestored, Subject: d.Table, ScheduledAt: now, StartedAt: now, SHA: d.SHAWork, Value: attack.Num(float64(d.RowsWork))}
 		if d.Err != nil {
 			b.Value, b.Error, b.SHA = nil, d.Err.Error(), attack.SHA(d.Err.Error())
 			af.Value, af.Error, af.SHA = nil, d.Err.Error(), attack.SHA(d.Err.Error())

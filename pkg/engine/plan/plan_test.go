@@ -60,7 +60,11 @@ func TestPlan_OperationTable(t *testing.T) {
 			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ALTER COLUMN kind TYPE varchar(20)", AlterTypeOp, LockAccessExclusive, ci,
 			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
-		{"UPDATE customers SET name = upper(name)", Unknown, LockNone, "", ""},
+		// DELETE and UPDATE: measured by the correctness trial, still unknown
+		// (cascades and triggers are not modeled), so never green.
+		{"UPDATE customers SET name = upper(name)", Unknown, LockNone, "public.customers", "rows_preserved,data_preserved"},
+		{"DELETE FROM customer_interactions WHERE id % 10 = 0", Unknown, LockNone, ci, "rows_preserved,data_preserved"},
+		{"INSERT INTO customers (id) VALUES (1)", Unknown, LockNone, "", ""},
 		{"THIS IS NOT SQL", Unknown, LockNone, "", ""},
 	}
 	for _, c := range cases {

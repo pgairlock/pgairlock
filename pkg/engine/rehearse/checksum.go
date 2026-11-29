@@ -99,9 +99,11 @@ func quoted(names []string) []string {
 func enc(name string) string { return "quote_nullable(" + pgx.Identifier{name}.Sanitize() + "::text)" }
 
 // identityExprs builds the before and after value expressions in identity
-// order, and the after-side row order (primary key through the identity map;
-// by the encoded row when a key column did not survive).
-func identityExprs(maps []colMap, pk []string) (before, after, afterOrder []string) {
+// order, and the row order of each side: the primary key (through the
+// identity map on the after side), or, when a key column is not compared
+// (lost, recreated or declared changed), the encoded row on both sides, so
+// the two checksums are never ordered differently.
+func identityExprs(maps []colMap, pk []string) (before, after, beforeOrder, afterOrder []string) {
 	byBefore := map[string]colMap{}
 	for _, m := range maps {
 		before = append(before, enc(m.Before))
@@ -115,11 +117,11 @@ func identityExprs(maps []colMap, pk []string) (before, after, afterOrder []stri
 	for _, k := range pk {
 		m, ok := byBefore[k]
 		if !ok || m.State != colKept {
-			return before, after, nil
+			return before, after, nil, nil
 		}
 		afterOrder = append(afterOrder, pgx.Identifier{m.After}.Sanitize())
 	}
-	return before, after, afterOrder
+	return before, after, quoted(pk), afterOrder
 }
 
 // checksumExprs is checksum over prepared value expressions and order (empty order: the encoded row).

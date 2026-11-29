@@ -15,6 +15,17 @@ const (
 	ObsDeclaredRowsRemoved = "declared_rows_removed"
 )
 
+// Observation types of ATK-004's data comparison: the pristine reference
+// clone and the work clone after V then U. They are distinct from the
+// correctness trial's table_checksum_before / table_checksum_after, so each
+// comparison is judged only against its own counterpart (the two measure
+// different column sets: the trial leaves declared column_changed columns
+// out, the rollback compares every column present in both clones).
+const (
+	ObsRollbackChecksumReference = "rollback_checksum_reference"
+	ObsRollbackChecksumRestored  = "rollback_checksum_restored"
+)
+
 // isBudgetKind reports whether an invariant kind is a stall budget, which
 // must carry budget_ms.
 func isBudgetKind(kind string) bool { return strings.HasSuffix(kind, "_stall_budget") }
@@ -34,16 +45,25 @@ var predicates = map[string]predicate{
 	// ATK-004: the schema after V then U has no difference from the reference
 	// within the comparison model, and every touched table's data is restored.
 	"rollback_restores_schema": zeroCount("schema_diff_objects"),
-	"rollback_restores_data":   dataPreserved,
+	"rollback_restores_data":   checksumsEqual(ObsRollbackChecksumReference, ObsRollbackChecksumRestored),
 }
 
 // dataPreserved holds when every table_checksum_before has the same sha as
 // every table_checksum_after (the rehearsal spec's single checksum
 // definition over the compared columns). A missing side is amber.
-func dataPreserved(label string, ev []Observation) (red, amber []string) {
-	before, after := ofType(ev, "table_checksum_before"), ofType(ev, "table_checksum_after")
+var dataPreserved = checksumsEqual("table_checksum_before", "table_checksum_after")
+
+// checksumsEqual holds when every checksum of type beforeT has the same sha
+// as every checksum of type afterT. A missing side is amber.
+func checksumsEqual(beforeT, afterT string) predicate {
+	return func(label string, ev []Observation) (red, amber []string) {
+		return compareChecksums(label, ofType(ev, beforeT), ofType(ev, afterT), beforeT, afterT)
+	}
+}
+
+func compareChecksums(label string, before, after []Observation, beforeT, afterT string) (red, amber []string) {
 	if len(before) == 0 || len(after) == 0 {
-		return nil, []string{fmt.Sprintf("%s needs both table_checksum_before and table_checksum_after", label)}
+		return nil, []string{fmt.Sprintf("%s needs both %s and %s", label, beforeT, afterT)}
 	}
 	for _, o := range append(slices.Clone(before), after...) {
 		switch {
@@ -71,6 +91,8 @@ var predicateTypes = map[string][]string{
 	"old_app_queries_ok": {"old_app_query_errors"},
 	"rows_preserved":     {"row_count_before", "row_count_after", ObsDeclaredRowsAdded, ObsDeclaredRowsRemoved},
 	"data_preserved":     {"table_checksum_before", "table_checksum_after"},
+	// Uncited rollback checksums of the subject count too, like data_preserved's.
+	"rollback_restores_data": {ObsRollbackChecksumReference, ObsRollbackChecksumRestored},
 }
 
 func ofType(ev []Observation, typ string) []Observation {

@@ -994,8 +994,8 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 		var maps []colMap
 		if errB == nil && errA == nil {
 			maps = changedColumns(r.o.Transformations, tbl, mapColumns(r.plan, tbl, b.cols, afterCols))
-			beforeExprs, afterExprs, afterOrder := identityExprs(maps, b.pk)
-			nB, shaB, errB = checksumExprs(ctx, snap, b.snapTable, beforeExprs, quoted(b.pk))
+			beforeExprs, afterExprs, beforeOrder, afterOrder := identityExprs(maps, b.pk)
+			nB, shaB, errB = checksumExprs(ctx, snap, b.snapTable, beforeExprs, beforeOrder)
 			nA, shaA, errA = checksumExprs(ctx, mc, ident(tbl), afterExprs, afterOrder)
 		}
 		sum := [2]string{}
@@ -1097,7 +1097,7 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 			var tables []string
 			for _, id := range a.Evidence {
 				o := obs[id]
-				if o.Type == "table_checksum_before" || o.Type == "table_checksum_after" {
+				if o.Type == proof.ObsRollbackChecksumReference || o.Type == proof.ObsRollbackChecksumRestored {
 					if _, ok := byTable[o.Subject]; !ok {
 						tables = append(tables, o.Subject)
 					}

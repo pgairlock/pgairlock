@@ -1,6 +1,6 @@
 # ATK-004: rollback
 
-Invariants: `rollback_restores_schema` (observation `schema_diff_objects` = 0) and `rollback_restores_data.<table>` (`table_checksum_before` sha = `table_checksum_after` sha).
+Invariants: `rollback_restores_schema` (observation `schema_diff_objects` = 0) and `rollback_restores_data.<table>` (`rollback_checksum_reference` sha = `rollback_checksum_restored` sha).
 
 ## Do
 Twin fresh clones from the template: a pristine reference R and a work copy W (`CREATE DATABASE W TEMPLATE R`), both owned by the least-privilege rehearse role. Apply V then U to W, exactly as authored. Compare W with R:
