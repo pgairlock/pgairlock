@@ -944,9 +944,15 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	if r.o.Adversary != nil {
 		r.captureDDL(ctx, snap) // before the migration: the schema the change starts from
 	}
+	// A table the file creates does not exist before it: nothing of it is
+	// measured before the migration (every query would fail with 42P01).
+	created := r.plan.NewTables()
 	for i, tbl := range subjects {
 		b := &before{snapTable: fmt.Sprintf("pgairlock_snap_%d", i)}
 		bs[tbl] = b
+		if slices.Contains(created, tbl) {
+			continue
+		}
 		if _, b.pk, b.err = columns(ctx, snap, tbl); b.err == nil {
 			b.cols, b.err = physicalOrder(ctx, snap, tbl) // identity = attnum order before the migration
 		}
@@ -966,6 +972,12 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 		afterCols, aerr := physicalOrder(ctx, mc, tbl)
 		if aerr == nil {
 			aerr = mc.QueryRow(ctx, "SELECT count(*) FROM "+ident(tbl)).Scan(&afterCount)
+		}
+		if slices.Contains(created, tbl) {
+			// Only the after count: rows_preserved and data_preserved have no
+			// before side, so they stay unobserved (amber), with no failed query.
+			r.counts[tbl] = []string{r.b.add(obsOrErr("row_count_after", tbl, float64(afterCount), attack.SHA(afterCount), now, aerr))}
+			continue
 		}
 		cnt := []string{
 			r.b.add(obsOrErr("row_count_before", tbl, float64(b.count), attack.SHA(b.count), now, b.err)),

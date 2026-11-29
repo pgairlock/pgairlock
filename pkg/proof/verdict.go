@@ -173,6 +173,7 @@ func Evaluate(p Proof) (Verdict, []string) {
 		r, a := concurrentGaps(st, fs)
 		red = append(red, r...)
 		amber = append(amber, a...)
+		amber = append(amber, lockCoverageGaps(st, byID, p.Observations)...)
 		for _, req := range st.Requires {
 			if isAttackID(req) {
 				if !ran[req] {
@@ -346,4 +347,43 @@ func brokeAttackFindings(atk Attack, byID map[string]Invariant, obs map[string]O
 		out = append(out, fmt.Sprintf("attack %s broke optional invariant %s; a broken attack is never green", atk.ID, atk.Invariant))
 	}
 	return out
+}
+
+// blockedProbes maps a table lock mode to the probe stall kinds it blocks:
+// ACCESS EXCLUSIVE conflicts with the reads' ACCESS SHARE, and every mode
+// from SHARE up conflicts with the writes' ROW EXCLUSIVE. SHARE UPDATE
+// EXCLUSIVE, NONE and UNKNOWN (amber on its own) block neither.
+var blockedProbes = map[string][]string{
+	"SHARE":               {"write_stall_budget"},
+	"SHARE ROW EXCLUSIVE": {"write_stall_budget"},
+	"EXCLUSIVE":           {"write_stall_budget"},
+	"ACCESS EXCLUSIVE":    {"read_stall_budget", "write_stall_budget"},
+}
+
+// lockCoverageGaps: a statement whose lock blocks reads or writes stalls every
+// table it locks, whatever its requires say. Each locked table (subject) must
+// have the stall invariant of each blocked probe declared required, and a
+// measured probe series of that probe on the table. Otherwise the stall on
+// that table was not observed: amber.
+func lockCoverageGaps(st Statement, byID map[string]Invariant, all []Observation) []string {
+	var gaps []string
+	for _, kind := range blockedProbes[st.Lock] {
+		bk := budgetKinds[kind]
+		for _, s := range st.Subjects {
+			id := kind + "." + s
+			if inv, ok := byID[id]; !ok || !inv.Required {
+				if !slices.Contains(st.Requires, kind) { // else kindCoverageGaps reports it
+					gaps = append(gaps, fmt.Sprintf("statement %d locks %s (%s), but %s is unobserved: it is not a required invariant", st.N, s, st.Lock, id))
+				}
+				continue
+			}
+			if !slices.ContainsFunc(all, func(o Observation) bool {
+				_, usable := measure(o)
+				return o.Type == bk.obsType && o.Probe == bk.probe && o.Subject == s && o.Error == "" && o.Value != nil && usable
+			}) {
+				gaps = append(gaps, fmt.Sprintf("statement %d locks %s (%s), but %s is unobserved: no %s probe series of the table", st.N, s, st.Lock, id, bk.probe))
+			}
+		}
+	}
+	return gaps
 }
