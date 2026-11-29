@@ -15,8 +15,14 @@ import (
 // ID is the rule id.
 const ID = "PGA006"
 
-// Fix is the safe alternative reported with each finding.
-const Fix = "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+// DefaultBudgetMS is the stall budget rehearsal applies when none is given
+// (rehearse.DefaultBudgetMS; lint does not see the configured budget).
+const DefaultBudgetMS = 200
+
+// Fix is the safe alternative reported with each finding. The statement
+// waits up to lock_timeout, and so does every query queued behind it, so the
+// timeout must stay below the table's stall budget.
+const Fix = "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
 
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
