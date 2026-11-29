@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,4 +141,79 @@ func dbExistsCLI(t *testing.T, a *pgx.Conn, name string) bool {
 		t.Fatal(err)
 	}
 	return ok
+}
+
+// Issue #17 (#126 review): a lab that accepts connections and never answers
+// cannot keep serve from listening: the startup sweep is bounded and reported.
+func TestServe_StartsWhenLabHangs(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []net.Conn
+	accepted := make(chan struct{})
+	go func() {
+		defer close(accepted)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+	defer func() {
+		_ = ln.Close()
+		<-accepted
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	t.Setenv(golden.LabPortEnv, fmt.Sprint(port))
+	old := startupSweepTimeout
+	startupSweepTimeout = time.Second
+	t.Cleanup(func() { startupSweepTimeout = old })
+
+	labCfg := filepath.Join(t.TempDir(), "lab.json")
+	if err := os.WriteFile(labCfg, []byte(`{"rehearse":{"user":"pgairlock_rehearse","password":"x"},"probe":{"user":"pgairlock_probe","password":"x"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		EnvSecretKey:            base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{6}, 32)),
+		engineadapter.EnvLabDSN: fmt.Sprintf("postgres://postgres:x@127.0.0.1:%d/postgres?sslmode=disable", port),
+		golden.EnvLabConfig:     labCfg,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	addr := make(chan string, 1)
+	done := make(chan int, 1)
+	var errb syncBuffer
+	stateDSN := storetest.NewDatabase(t)
+	start := time.Now()
+	go func() {
+		done <- Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--database-url", stateDSN, "--web-dir", t.TempDir()}, Deps{
+			Stdout: io.Discard, Stderr: &errb, OSUser: "op", Getenv: func(k string) string { return env[k] },
+			OnListen: func(s string) { addr <- s },
+		})
+	}()
+	select {
+	case <-addr:
+	case code := <-done:
+		t.Fatalf("serve exited %d: %s", code, errb.String())
+	case <-time.After(10 * time.Second):
+		t.Fatalf("serve did not listen within 10 s while the lab hangs (sweep bound %v)", startupSweepTimeout)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("serve took %v to listen, want about the sweep bound %v", d, startupSweepTimeout)
+	}
+	if !strings.Contains(errb.String(), "startup clone sweep failed") {
+		t.Errorf("stderr does not report the failed sweep: %q", errb.String())
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not stop")
+	}
 }

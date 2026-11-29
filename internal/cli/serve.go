@@ -53,16 +53,33 @@ func withAdversaryFlag(getenv func(string) string, flag string) func(string) str
 	}
 }
 
+// startupSweepTimeout bounds the startup sweep, so a lab that accepts
+// connections and then hangs cannot keep serve from listening (a variable for tests).
+var startupSweepTimeout = 15 * time.Second
+
 // sweepClones runs the engine's startup sweep before serve takes requests:
 // clones a crashed run recorded in the lease table are dropped. A failed
 // sweep does not stop the server (the console works without a lab, and every
 // rehearsal's own lease takeover drops the same records); it is reported.
+// serve waits at most startupSweepTimeout: the sweep's context ends then, and
+// a sweep still running (a statement that ignores the cancel) is left to
+// finish in the background while serve starts.
 func sweepClones(ctx context.Context, d *Deps, eng app.Engine) {
 	s, ok := eng.(interface{ SweepClones(context.Context) error })
 	if !ok {
 		return
 	}
-	switch err := s.SweepClones(ctx); {
+	sctx, cancel := context.WithTimeout(ctx, startupSweepTimeout)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- s.SweepClones(sctx) }()
+	var err error
+	select {
+	case err = <-errc:
+	case <-sctx.Done():
+		err = fmt.Errorf("no answer from the lab within %v: %w", startupSweepTimeout, sctx.Err())
+	}
+	switch {
 	case errors.Is(err, clone.ErrLeaseTimeout):
 		fmt.Fprintln(d.Stderr, "serve: startup clone sweep skipped: another run holds the lab lease (its successor sweeps)")
 	case err != nil:

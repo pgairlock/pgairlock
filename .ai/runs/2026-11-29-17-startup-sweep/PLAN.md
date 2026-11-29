@@ -18,6 +18,7 @@ Issue: #17 (T17.1, T17.3)   Spec: .ai/specs/2026-11-28-rehearsal.md   Branch: fi
 - RED: `TestServe_SweepsAbandonedCloneAtStartup` failed: "serve started without dropping the recorded, abandoned clone".
 - T17.3 extension passes on the current code (coverage for an existing invariant, not a bug).
 - GREEN: `rehearse.Sweep` + `Engine.SweepClones`; serve and `runRehearsal` call it; integration packages clone, rehearse, cli, engineadapter pass.
+- Review (#126, Codex P2): a lab that accepts and hangs blocked serve. RED: `TestServe_StartsWhenLabHangs` (serve did not listen within 10 s) and `TestConnectLab_TimesOutOnHungLab` (test timed out). GREEN: serve bounds the sweep (15 s), `ConnectLab` defaults `connect_timeout` to 10 s.
 
 ## Decisions / open questions
 - The sweep uses the rehearsal lease row (`host:port`), so it drops exactly what the takeover would: name with the clone prefix and matching OID.
