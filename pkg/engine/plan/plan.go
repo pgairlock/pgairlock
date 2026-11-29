@@ -301,7 +301,7 @@ func constraintKey(table, name string) string { return table + "\x00" + name }
 func classify(ps parse.Statement, st *state) Statement {
 	s := Statement{Statement: ps}
 	var subjects []string
-	unresolved := false
+	unresolved, dml := false, false
 	switch ps.Kind {
 	case parse.KindIndex:
 		op := CreateIndex
@@ -398,6 +398,12 @@ func classify(ps parse.Statement, st *state) Statement {
 				subjects = append(subjects, ct.Refs...)
 			}
 		}
+	case parse.KindDML:
+		// A DELETE or UPDATE changes its table's rows: the correctness trial
+		// measures that table, so lost or changed data is red unless declared.
+		// The statement stays unknown (amber, never green): cascades and
+		// triggers may reach tables the plan does not see.
+		s.Operations, subjects, dml = []Operation{Unknown}, []string{ps.Table}, true
 	default:
 		s.Operations = []Operation{Unknown}
 	}
@@ -447,7 +453,7 @@ func classify(ps parse.Statement, st *state) Statement {
 	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
 	if len(s.Subjects) == 0 {
 		s.Requires = nil
-	} else if len(s.Requires) > 0 {
+	} else if len(s.Requires) > 0 || dml {
 		s.Requires = append(s.Requires, RowsPreserved, DataPreserved)
 	}
 	return s

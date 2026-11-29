@@ -100,8 +100,11 @@ CREATE TABLE fresh (id bigint primary key); UPDATE customers SET name = name;`)
 	if k(7).Kind != KindCreateTable || k(7).Table != "public.fresh" {
 		t.Errorf("create table: %+v", k(7))
 	}
-	if k(8).Kind != KindOther || k(8).Err != "" {
+	if k(8).Kind != KindDML || k(8).Table != "public.customers" || k(8).Err != "" {
 		t.Errorf("update: %+v", k(8))
+	}
+	if d := ParseFile("V.sql", "DELETE FROM app.events WHERE id = 1; INSERT INTO t VALUES (1);").Statements; d[0].Kind != KindDML || d[0].Table != "app.events" || d[1].Kind != KindOther {
+		t.Errorf("delete / insert: %+v", d)
 	}
 }
 

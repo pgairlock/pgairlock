@@ -98,3 +98,16 @@ func TestCorrectness_DeclaredPrimaryKeyChanged(t *testing.T) {
 		t.Fatalf("change outside the declared key column: %s = %+v, want broken", id, inv)
 	}
 }
+
+// T19.1 (R-AC15): an undeclared DELETE of every tenth interaction loses rows:
+// rows_preserved is broken and the proof is red.
+func TestCorrectness_UndeclaredDeleteBreaksRows(t *testing.T) {
+	const id = "rows_preserved.public.customer_interactions"
+	p := rehearseFull(t, "V191__delete.sql", "DELETE FROM customer_interactions WHERE id % 10 = 0;\n", nil)
+	if inv := invariant(p, id); inv.Status != proof.StatusBroken {
+		t.Fatalf("%s = %+v, want broken\n%s", id, inv, reasonsOf(p))
+	}
+	if p.Verdict != proof.VerdictRed {
+		t.Fatalf("verdict %s, want red\n%s", p.Verdict, reasonsOf(p))
+	}
+}

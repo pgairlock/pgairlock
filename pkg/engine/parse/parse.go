@@ -31,6 +31,7 @@ const (
 	KindSet         Kind = "set"
 	KindTransaction Kind = "transaction"
 	KindCreateTable Kind = "create_table"
+	KindDML         Kind = "dml"     // DELETE or UPDATE of a table (Table)
 	KindOther       Kind = "other"   // parsed, but not modeled
 	KindUnknown     Kind = "unknown" // not parsed (Err is set)
 )
@@ -496,6 +497,10 @@ func facts(s *Statement, n *pg.Node) {
 			addRef(k.GetConstraint())
 		}
 		s.Create = ct
+	case n.GetDeleteStmt() != nil:
+		s.Kind, s.Table = KindDML, s.qualify(n.GetDeleteStmt().GetRelation())
+	case n.GetUpdateStmt() != nil:
+		s.Kind, s.Table = KindDML, s.qualify(n.GetUpdateStmt().GetRelation())
 	default:
 		s.Kind = KindOther
 	}
