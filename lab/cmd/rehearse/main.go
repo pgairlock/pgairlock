@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pgairlock/pgairlock/internal/engineadapter"
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
@@ -32,11 +33,13 @@ func main() {
 	hold := flag.Int("hold-ms", 0, "ATK-005a reader hold (default: catalog default)")
 	seed := flag.Int64("seed", 42, "seed the template was generated with (recorded in the manifest)")
 	labConfig := flag.String("lab-config", golden.DefaultLabConfigPath(), "lab config with the least-privilege role passwords (labgen -roles writes it)")
+	adversarySpec := flag.String("adversary", os.Getenv(engineadapter.EnvAdversary), "let a model add attack runs, e.g. openrouter:openai/gpt-4.1-nano (off when empty)")
+	authorFamily := flag.String("author-family", "", "model family of the agent that authored the migration (e.g. anthropic); the adversary must differ")
 	flag.Parse()
-	os.Exit(run(*dsn, *labPort, *template, *file, *undo, *cr, *queries, *budget, *hold, *seed, *labConfig))
+	os.Exit(run(*dsn, *labPort, *template, *file, *undo, *cr, *queries, *budget, *hold, *seed, *labConfig, *adversarySpec, *authorFamily))
 }
 
-func run(dsn string, labPort int, template, file, undo, cr, queries string, budget int64, hold int, seed int64, labConfig string) int {
+func run(dsn string, labPort int, template, file, undo, cr, queries string, budget int64, hold int, seed int64, labConfig, adversarySpec, authorFamily string) int {
 	lc, err := golden.LoadLabConfig(labConfig)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "rehearse:", err)
@@ -63,6 +66,17 @@ func run(dsn string, labPort int, template, file, undo, cr, queries string, budg
 	if o.OldQueries, err = loadQueries(queries); err != nil {
 		fmt.Fprintln(os.Stderr, "rehearse:", err)
 		return 2
+	}
+	if o.Adversary, err = engineadapter.AdversaryFromSpec(adversarySpec, os.Getenv); err != nil {
+		fmt.Fprintln(os.Stderr, "rehearse:", err)
+		return 2
+	}
+	if o.Adversary != nil {
+		if !engineadapter.ValidAuthorFamily(authorFamily) {
+			fmt.Fprintln(os.Stderr, "rehearse: -author-family must be lowercase letters, digits or '-'")
+			return 2
+		}
+		o.Adversary.AuthorFamily = authorFamily
 	}
 	ctx := context.Background()
 	admin, err := golden.ConnectLab(ctx, dsn, labPort)

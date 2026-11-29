@@ -292,3 +292,22 @@ func TestAgentToken_OtherProject404(t *testing.T) {
 		}
 	}
 }
+
+// The rehearse request declares the authoring agent's model family; it reaches the engine
+// (the adversary must differ from it). Invalid values are refused.
+func TestRehearse_AuthorFamilyHeader(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	ch := dev.step("lint", dev.createChange(w.pa.ID))
+	w.engine.Queue(proof.VerdictGreen)
+	r := dev.do("POST", fmt.Sprintf("/changes/%d/rehearse", ch.ID), map[string]any{"expected_version": ch.Version}, "X-Pgairlock-Author-Family", "anthropic")
+	if r.Status != 200 || w.engine.LastAuthorFamily() != "anthropic" {
+		t.Fatalf("rehearse: %d %s; engine saw %q", r.Status, r.Raw, w.engine.LastAuthorFamily())
+	}
+	var after changeOut
+	r.data(t, &after)
+	bad := dev.do("POST", fmt.Sprintf("/changes/%d/rehearse", ch.ID), map[string]any{"expected_version": after.Version}, "X-Pgairlock-Author-Family", "Anthropic Claude")
+	if bad.Status != 422 || bad.code() != "invalid_input" {
+		t.Fatalf("invalid family: %d %s", bad.Status, bad.Raw)
+	}
+}

@@ -10,6 +10,7 @@ package app
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -438,6 +439,20 @@ func (a *App) Lint(ctx context.Context, p auth.Principal, id, expectedVersion in
 	return c, findings, err
 }
 
+type familyKey struct{}
+
+var authorFamily = regexp.MustCompile(`^[a-z0-9-]{0,40}$`)
+
+// WithAuthorFamily declares, for a rehearsal, the model family of the agent
+// that authored the change (for example "anthropic"); the adversary must come
+// from a different family. "" means unknown.
+func WithAuthorFamily(ctx context.Context, family string) (context.Context, error) {
+	if !authorFamily.MatchString(family) {
+		return ctx, invalid("author family must be lowercase letters, digits or '-', at most 40 characters")
+	}
+	return context.WithValue(ctx, familyKey{}, family), nil
+}
+
 // Rehearse runs the engine on the current manifest and records the proof.
 func (a *App) Rehearse(ctx context.Context, p auth.Principal, id, expectedVersion int64) (store.Change, error) {
 	c, err := a.authorizeChange(ctx, p, auth.RouteChangePropose, id)
@@ -448,6 +463,7 @@ func (a *App) Rehearse(ctx context.Context, p auth.Principal, id, expectedVersio
 	if err != nil {
 		return c, err
 	}
+	ec.AuthorFamily, _ = ctx.Value(familyKey{}).(string)
 	base, err := a.eng.Manifest(ctx, ec)
 	if err != nil {
 		return c, err

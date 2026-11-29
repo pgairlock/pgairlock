@@ -2499,6 +2499,15 @@
               "format": "int64",
               "type": "integer"
             }
+          },
+          {
+            "description": "model family of the agent that authored the change (e.g. anthropic); the adversary model must differ",
+            "in": "header",
+            "name": "X-Pgairlock-Author-Family",
+            "schema": {
+              "description": "model family of the agent that authored the change (e.g. anthropic); the adversary model must differ",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

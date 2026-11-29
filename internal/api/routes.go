@@ -347,7 +347,16 @@ func (s *Server) routes() {
 		v.Findings = findings
 		return ok(ctx, v, fmt.Sprintf("pgairlock rehearse CR-%d", c.ID)), err
 	})
-	reg(s, http.MethodPost, "/changes/{id}/rehearse", "rehearse-change", "Rehearse on a clone and record the proof", 200, func(ctx context.Context, in *stepIn) (*Resp[ChangeView], error) {
+	type rehearseIn struct {
+		ID           int64  `path:"id"`
+		AuthorFamily string `header:"X-Pgairlock-Author-Family" doc:"model family of the agent that authored the change (e.g. anthropic); the adversary model must differ"`
+		Body         versionBody
+	}
+	reg(s, http.MethodPost, "/changes/{id}/rehearse", "rehearse-change", "Rehearse on a clone and record the proof", 200, func(ctx context.Context, in *rehearseIn) (*Resp[ChangeView], error) {
+		ctx, err := app.WithAuthorFamily(ctx, in.AuthorFamily)
+		if err != nil {
+			return nil, err
+		}
 		c, err := s.app.Rehearse(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion)
 		return ok(ctx, changeView(c), ""), err
 	})

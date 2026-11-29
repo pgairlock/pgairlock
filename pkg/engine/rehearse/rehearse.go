@@ -76,6 +76,8 @@ type Options struct {
 	// (from Manifest, possibly with budgets overlaid by the state store). Its
 	// files and golden schema must match; its sha is the proof's manifest_sha.
 	Manifest *proof.Manifest
+	// Adversary, when set, lets a model add attack runs after the catalog attacks (off by default).
+	Adversary *AdversaryOptions
 }
 
 // ErrNoRoles is returned when the least-privilege lab roles are not configured.
@@ -214,6 +216,12 @@ func Run(ctx context.Context, o Options) (Result, error) {
 			}
 			p.Attacks = append(p.Attacks, res)
 		}
+		// The adversary's runs are lease steps too (runAttack makes their clones).
+		if o.Adversary != nil {
+			if err := r.runAdversary(ctx, &p, env); err != nil {
+				return fmt.Errorf("rehearse: adversary: %w", err)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -230,7 +238,10 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		proof.NotChecked{What: "declared data transformations", Why: "row_count_delta, column_changed and column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
-	p.Warnings, p.AINotes, p.Runs = append([]proof.Warning{}, r.warnings...), []proof.AINote{}, []proof.Run{}
+	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
+	if p.Runs == nil {
+		p.Runs = []proof.Run{}
+	}
 	p.NotChecked = append(p.NotChecked, r.notChecked...)
 
 	m := buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planned)
@@ -408,6 +419,11 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 	for _, id := range budgetInvariants(pl) {
 		m.Budgets[id] = r.budget(id)
 	}
+	// The adversary decides which extra attacks run, so its configuration is an input:
+	// turning it on or switching models changes the manifest (and makes older proofs stale).
+	if o.Adversary != nil {
+		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: "adversary", Version: o.Adversary.Label})
+	}
 	return m
 }
 
@@ -507,6 +523,7 @@ type run struct {
 	sumMeasured   map[string]bool
 	sumOK         map[string]bool
 	lease         *clone.Lease
+	ddl           string // touched tables, for the adversary's input
 }
 
 // leaseConfig is the clone lease of this lab server for this run.
@@ -840,6 +857,9 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	}
 	bs := map[string]*before{}
 	subjects := r.plan.Subjects()
+	if r.o.Adversary != nil {
+		r.captureDDL(ctx, snap) // before the migration: the schema the change starts from
+	}
 	for i, tbl := range subjects {
 		b := &before{snapTable: fmt.Sprintf("pgairlock_snap_%d", i)}
 		bs[tbl] = b

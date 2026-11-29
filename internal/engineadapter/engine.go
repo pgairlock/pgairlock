@@ -44,6 +44,8 @@ type Config struct {
 	Roles *rehearse.Roles
 	// Connect opens the admin connection; default golden.ConnectLab (lab host, port and database only).
 	Connect func(ctx context.Context, dsn string) (*pgx.Conn, error)
+	// Adversary, when set, lets a model add attack runs (PGAIRLOCK_ADVERSARY; off by default).
+	Adversary *rehearse.AdversaryOptions
 }
 
 // Engine is the real rehearsal engine behind the app port. Rehearsals are
@@ -89,7 +91,11 @@ func FromEnv(getenv func(string) string) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: %s is set but the lab roles are not configured: %w", EnvLabDSN, err)
 	}
-	return New(Config{DSN: dsn, Template: getenv(EnvLabTemplate), OldQueries: q, Roles: RolesFrom(lc)}), nil
+	adv, err := adversaryFromEnv(getenv)
+	if err != nil {
+		return nil, err
+	}
+	return New(Config{DSN: dsn, Template: getenv(EnvLabTemplate), OldQueries: q, Roles: RolesFrom(lc), Adversary: adv}), nil
 }
 
 // RolesFrom converts the lab config to rehearsal roles.
@@ -177,6 +183,7 @@ func (e *Engine) options(ctx context.Context, c app.Change) (rehearse.Options, f
 	}
 	o := rehearse.Options{Admin: admin, Roles: e.cfg.Roles, Template: e.cfg.Template, ChangeID: fmt.Sprintf("CR-%d", c.ID), Forward: fwd, Undo: undo,
 		FixtureSeed: e.cfg.FixtureSeed, HoldMS: e.cfg.HoldMS, OldQueries: e.cfg.OldQueries}
+	o.Adversary = e.adversaryFor(c)
 	return o, func() { _ = admin.Close(context.Background()) }, nil
 }
 
