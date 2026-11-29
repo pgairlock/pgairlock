@@ -103,4 +103,9 @@ fam 'pgairlock-codex-b[bot]' codex
 fam 'some-human' unknown
 fam 'pgairlock-claude-a' unknown
 fam 'evil-pgairlock-claude-a[bot]' unknown
+# Workflow wiring (static): the gate step must keep the gate's exit status through the tee pipeline, and the
+# schema handed to the reviewer must not carry a $schema meta reference (the CLI rejects unknown metaschemas).
+wf="$root/.github/workflows/ai-review.yml"
+if grep -q '| tee "$t/gate.txt"; rc=${PIPESTATUS\[0\]}' "$wf" && ! grep -q '| tee "$t/gate.txt" || rc=' "$wf"; then echo "ok   gate exit status survives the tee pipeline"; else echo "FAIL gate exit status is lost in the tee pipeline"; fail=1; fi
+if grep -q 'del(."$schema")' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
 exit $fail
