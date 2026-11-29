@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fake pgairlock for action tests. `prove --json --out DIR ...` copies fixture outputs for
-# FAKE_VERDICT (red|amber|green) into DIR and exits like the real CLI. FAKE_EXIT overrides the code.
+# FAKE_VERDICT (red|amber|green|none) into DIR and exits like the real CLI. FAKE_EXIT overrides the code.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 [[ "${1:-}" == prove ]] || { echo "fake: unsupported command $*" >&2; exit 2; }
@@ -22,6 +22,12 @@ if [[ "$v" != none ]]; then
   cp "$root/pkg/proof/render/testdata/proof-$v.md" "$out/proof.md"
   cp "$root/pkg/proof/render/testdata/proof-$v.sarif.json" "$out/pgairlock.sarif"
 fi
+# FAKE_PROOF replaces proof.json with broken evidence: garbage, empty or invalid (JSON, not a proof).
+case "${FAKE_PROOF:-}" in
+  garbage) printf 'not json {' > "$out/proof.json" ;;
+  empty) : > "$out/proof.json" ;;
+  invalid) echo '{"verdict":"green"}' > "$out/proof.json" ;;
+esac
 echo '{"ok":true}'
 case "${FAKE_EXIT:-}" in
   "") case "$v" in green) exit 0 ;; red) exit 1 ;; amber) exit 3 ;; *) exit 5 ;; esac ;;

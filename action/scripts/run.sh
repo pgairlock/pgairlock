@@ -44,15 +44,46 @@ echo "pgairlock: proving ${#files[@]} file(s)"
 "$bin" prove --json --out "$dir" --pg-version "${INPUT_PG_VERSION:-17}" -- "${files[@]}" > "$dir/envelope.json"
 code=$?
 
+# A verdict exit code (0 green, 1 red, 3 amber) is trusted only with a proof that has the
+# shape of pgairlock.proof/v1 and the same verdict. Missing, empty, malformed or contradictory
+# evidence fails closed as an environment error (5): no verdict, no Markdown, no SARIF, so no
+# comment and no success are published. Other codes (2, 4, 5) pass through unchanged.
+proof_verdict() { # prints the verdict of a structurally valid proof, or nothing
+  jq -r '
+    def sha: type == "string" and test("^sha256:[0-9a-f]{64}$");
+    select(type == "object"
+      and .schema == "pgairlock.proof/v1"
+      and (.proof_digest | sha) and (.manifest_sha | sha)
+      and (.label | type == "string") and (.change | type == "object")
+      and all(.trials, .observations, .invariants, .attacks, .warnings, .not_checked, .ai_notes, .runs; type == "array")
+      and (.verdict == "red" or .verdict == "amber" or .verdict == "green"))
+    | .verdict' "$1" 2>/dev/null
+}
+
 verdict=""
-if [[ -s "$dir/proof.json" ]]; then
-  verdict="$(jq -r '.verdict // empty' "$dir/proof.json" 2>/dev/null || true)"
-  case "$verdict" in red | amber | green) ;; *) verdict="" ;; esac
-fi
+case "$code" in
+  0 | 1 | 3)
+    want=""
+    case "$code" in 0) want=green ;; 1) want=red ;; 3) want=amber ;; esac
+    got=""
+    [[ -s "$dir/proof.json" ]] && got="$(proof_verdict "$dir/proof.json")"
+    if [[ -z "$got" ]]; then
+      echo "::error::pgairlock exited $code but wrote no valid proof ($dir/proof.json missing, empty or not a pgairlock.proof/v1 document)" >&2
+      code=5
+    elif [[ "$got" != "$want" ]]; then
+      echo "::error::pgairlock exited $code but the proof says $got; refusing contradictory evidence" >&2
+      code=5
+    else
+      verdict="$got"
+    fi
+    ;;
+esac
 markdown=""
-[[ -s "$dir/proof.md" ]] && markdown="$dir/proof.md"
 sarif=""
-[[ -s "$dir/pgairlock.sarif" ]] && sarif="$dir/pgairlock.sarif"
+if [[ -n "$verdict" ]]; then
+  [[ -s "$dir/proof.md" ]] && markdown="$dir/proof.md"
+  [[ -s "$dir/pgairlock.sarif" ]] && sarif="$dir/pgairlock.sarif"
+fi
 
 {
   echo "exit-code=$code"

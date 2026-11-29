@@ -57,6 +57,34 @@ o="$tmp/out-env"; : > "$o"
 expect "run.sh environment error: exit-code" 5 "$(out_value "$o" exit-code)"
 expect "run.sh environment error: no markdown" "" "$(out_value "$o" markdown)"
 
+# Fail closed on missing, empty, schema-invalid or contradictory proof evidence: the binary
+# exits 0 (or 1/3) but there is no trustworthy proof. Environment error (5), no verdict, no
+# Markdown and no SARIF, so no comment or success is posted.
+bad_evidence=(
+  "no proof:FAKE_VERDICT=none FAKE_EXIT=0"
+  "garbage proof:FAKE_PROOF=garbage FAKE_EXIT=0"
+  "empty proof:FAKE_PROOF=empty FAKE_EXIT=0"
+  "schema-invalid proof:FAKE_PROOF=invalid FAKE_EXIT=0"
+  "exit 0 with a red proof:FAKE_VERDICT=red FAKE_EXIT=0"
+  "exit 1 with a green proof:FAKE_VERDICT=green FAKE_EXIT=1"
+  "garbage proof on exit 1:FAKE_PROOF=garbage FAKE_EXIT=1"
+)
+i=0
+for c in "${bad_evidence[@]}"; do
+  name="${c%%:*}"; vars="${c#*:}"; i=$((i + 1))
+  o="$tmp/out-bad$i"; : > "$o"
+  # shellcheck disable=SC2086 # vars is a list of NAME=value words on purpose
+  (cd "$tmp" && env GITHUB_OUTPUT="$o" PGAIRLOCK_BIN="$here/fake-pgairlock" OUT_DIR="$tmp/res-bad$i" $vars \
+    INPUT_FILES="mig/V2__idx.sql" INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null 2>&1)
+  expect "run.sh $name: step succeeds" 0 $?
+  expect "run.sh $name: environment exit-code" 5 "$(out_value "$o" exit-code)"
+  expect "run.sh $name: no verdict" "" "$(out_value "$o" verdict)"
+  expect "run.sh $name: no markdown" "" "$(out_value "$o" markdown)"
+  expect "run.sh $name: no sarif" "" "$(out_value "$o" sarif)"
+  (EXIT_CODE="$(out_value "$o" exit-code)" INPUT_FAIL_ON=never bash "$scripts/decide.sh" > /dev/null 2>&1)
+  expect "run.sh $name: job fails even with fail-on never" 1 $?
+done
+
 # --- decide.sh: fail-on matrix --------------------------------------------------------------
 decide() { EXIT_CODE="$1" INPUT_FAIL_ON="$2" bash "$scripts/decide.sh" > /dev/null 2>&1; echo $?; }
 for row in "0 red 0" "1 red 1" "3 red 0" "0 amber 0" "1 amber 1" "3 amber 1" "1 never 0" "3 never 0" \
