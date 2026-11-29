@@ -34,9 +34,11 @@ expect() { local want="$1" name="$2"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scrip
 one="[$(approve maintainer codex)]"
 pr '[]' "$checks_ok" "$one";                                                                       expect merge  "all green, reviewed (no label needed)"
 grep -q -- '--match-head-commit abc123' "$FAKE_MERGE_LOG" && echo "ok   merge bound to inspected head" || { echo "FAIL merge not bound to head"; fail=1; }
-ai_ok="$(jq -c '. + [{"name":"ai-review","conclusion":"SUCCESS"}]' <<<"$checks_ok")"
+ai_ok="$(jq -c '. + [{"__typename":"CheckRun","name":"ai-review","workflowName":"ai-review","conclusion":"SUCCESS"}]' <<<"$checks_ok")"
 ai_fail="$(jq -c '. + [{"name":"ai-review","conclusion":"FAILURE"}]' <<<"$checks_ok")"
 pr '[]' "$ai_ok" '[]';                                                                            expect merge  "green ai-review check without a marker"
+pr '[]' "$(jq -c '. + [{"__typename":"StatusContext","context":"ai-review","state":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "a commit status named ai-review cannot approve"
+pr '[]' "$(jq -c '. + [{"__typename":"CheckRun","name":"ai-review","workflowName":"other","conclusion":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "an ai-review check from another workflow cannot approve"
 pr '[]' "$ai_fail" '[]';                                                                          expect refuse "failed ai-review check without a marker"
 pr '[]' "$ai_fail" "$one";                                                                        expect merge  "maintainer marker overrides a failed ai-review"
 pr '[]' "$(jq -c '. + [{"name":"gitleaks extra","conclusion":"FAILURE"}]' <<<"$ai_fail")" "$one"; expect refuse "marker does not override other failed checks"

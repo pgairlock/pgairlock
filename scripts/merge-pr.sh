@@ -52,7 +52,10 @@ ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$
 [[ "$ct" =~ ^change:(reuse|combine|expand|new)$ ]] || { echo "refuse: exactly one change:* label required (have '${ct}')"; exit 1; }
 # Since #114 the review runs in CI: a green `ai-review` check on the head (cross-family reviewer, W7) is the approval.
 # A trusted maintainer marker remains the explicit override after a documented triage (W10/W11).
-ai="$(jq '[.statusCheckRollup[] | select((.name // .context) == "ai-review") | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
+# Only a check run produced by the ai-review workflow counts; a commit status or a same-name check from another
+# workflow cannot approve (statuses can be posted by any integration with statuses: write).
+ai="$(jq '[.statusCheckRollup[] | select((.__typename // "") == "CheckRun" and .name == "ai-review" and (.workflowName // "") == "ai-review")
+      | select(.conclusion == "SUCCESS")] | length' <<<"$j")"
 (( n >= 1 || ai >= 1 )) || { echo "refuse: needs a green ai-review check or a trusted review marker for head $head_sha"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
 # Stacked PRs: retarget children to this PR's base BEFORE the head branch is deleted, otherwise GitHub closes them
