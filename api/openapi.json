@@ -1487,7 +1487,10 @@
           },
           "value": {
             "format": "double",
-            "type": "number"
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "required": [

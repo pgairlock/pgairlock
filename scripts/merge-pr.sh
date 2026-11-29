@@ -9,7 +9,7 @@ set -euo pipefail
 pr="$1"
 # GitHub computes mergeability lazily (UNKNOWN right after the base branch moves): poll briefly, never treat UNKNOWN as mergeable.
 for ((attempt = 0; ; attempt++)); do
-  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body)"
+  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName)"
   [[ "$(jq -r .mergeable <<<"$j")" != "UNKNOWN" || attempt -ge ${PGAIRLOCK_MERGEABLE_POLLS:-12} ]] && break
   sleep "${PGAIRLOCK_MERGEABLE_WAIT:-5}"
 done
@@ -39,15 +39,21 @@ done
 [[ ",$labels," != *",ai-review:changes,"* ]] || { echo "refuse: ai-review:changes present"; exit 1; }
 # Approvals are comment markers posted by the trusted maintainer identity and bound to the reviewed head commit:
 #   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
-# A push after review invalidates them. risk:high (and change type `new`) needs two distinct reviewers.
+# A push after review invalidates them. Maintainer policy (since v0.1): one Codex review is the gate for every change;
+# a second-reviewer marker is accepted as information but never replaces the Codex approval.
 trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
 n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
-      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha) | .r] | unique | length' <<<"$j")"
-need=1; [[ ",$labels," == *",risk:high,"* ]] && need=2
-# Change type comes from exactly one maintainer-set label change:{reuse,combine,expand,new}; `new` needs two reviewers.
+      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
+# Change type comes from exactly one maintainer-set label change:{reuse,combine,expand,new}.
 ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$j")"
 [[ "$ct" =~ ^change:(reuse|combine|expand|new)$ ]] || { echo "refuse: exactly one change:* label required (have '${ct}')"; exit 1; }
-[[ "$ct" == "change:new" ]] && need=2
-(( n >= need )) || { echo "refuse: needs $need approval(s) from distinct trusted reviewers for head $head_sha (have $n)"; exit 1; }
+(( n >= 1 )) || { echo "refuse: needs a trusted Codex approval for head $head_sha"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
+# Stacked PRs: retarget children to this PR's base BEFORE the head branch is deleted, otherwise GitHub closes them
+# (and a closed PR whose head was later force-pushed cannot be reopened).
+head_ref="$(jq -r '.headRefName // empty' <<<"$j")"; base_ref="$(jq -r '.baseRefName // empty' <<<"$j")"
+if [[ -n "$head_ref" && -n "$base_ref" ]]; then
+  children="$(gh pr list --base "$head_ref" --state open --limit 1000 --json number --jq '.[].number')" || { echo "refuse: cannot list stacked PRs on $head_ref"; exit 1; }
+  for c in $children; do gh pr edit "$c" --base "$base_ref" >/dev/null || { echo "refuse: cannot retarget #$c to $base_ref"; exit 1; }; echo "retargeted #$c -> $base_ref"; done
+fi
 gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"
