@@ -61,7 +61,7 @@ func sumOf(t *testing.T, c *pgx.Conn, table string) string {
 		}
 		maps = append(maps, colMap{Before: n, After: n, State: st})
 	}
-	_, after, afterOrder := identityExprs(maps, pk)
+	_, after, _, afterOrder := identityExprs(maps, pk)
 	_, sha, err := checksumExprs(ctx, c, ident(table), after, afterOrder)
 	if err != nil {
 		t.Fatal(err)

@@ -64,7 +64,7 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - A touched object outside the comparison model (comment, domain, composite type, non-table grant) → `inconclusive` → `amber`, and listed in `not_checked`.
 - A comparison feature that returns `ErrNotImplemented` breaks only this attack's schema invariant check (`inconclusive`), not the whole proof run.
 - No U file → `inconclusive` with reason `no_down_migration` (one-way changes then need a DBA exception). U fails → `broke` with SQLSTATE. Non-empty plan or data differs → `broke`.
-- Invariant ids: `rollback_restores_schema`, `rollback_restores_data`.
+- Invariant ids: `rollback_restores_schema`, `rollback_restores_data`. Data observations: `rollback_checksum_reference` (R) and `rollback_checksum_restored` (W after V then U), distinct from the correctness trial's `table_checksum_before`/`table_checksum_after` so `data_preserved` never compares against them (#140).
 
 ### Adversary (P1, `pkg/llm` gateway + `pkg/engine/attack/adversary`)
 - Input: schema DDL, migration SQL (sanitized), the template catalog with parameter schemas, and engine-generated metadata (plan operations and locks, previous rounds' attack statuses with observation ids). Never row data, DSNs or secrets (see injection containment spec).
