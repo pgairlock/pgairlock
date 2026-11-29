@@ -207,7 +207,8 @@
         "file": "derived.sql",
         "statement": 1,
         "line": 1,
-        "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force"
+        "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA006",
@@ -215,7 +216,8 @@
         "file": "derived.sql",
         "statement": 2,
         "line": 2,
-        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force"
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA006",
@@ -223,7 +225,8 @@
         "file": "derived.sql",
         "statement": 3,
         "line": 3,
-        "message": "ACCESS EXCLUSIVE lock on public.audit_log without a lock_timeout in force"
+        "message": "ACCESS EXCLUSIVE lock on public.audit_log without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA008",
@@ -231,7 +234,8 @@
         "file": "derived.sql",
         "statement": 3,
         "line": 3,
-        "message": "drop_table on public.audit_log is one-way: data and old application queries are lost"
+        "message": "drop_table on public.audit_log is one-way: data and old application queries are lost",
+        "fix": "stop reading and writing it in the application, deploy that, then drop it in a later change"
       },
       {
         "rule": "PGA010",
@@ -247,7 +251,8 @@
         "file": "derived.sql",
         "statement": 5,
         "line": 5,
-        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force"
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA008",
@@ -255,7 +260,8 @@
         "file": "derived.sql",
         "statement": 5,
         "line": 5,
-        "message": "drop_column on public.customers is one-way: data and old application queries are lost"
+        "message": "drop_column on public.customers is one-way: data and old application queries are lost",
+        "fix": "stop reading and writing it in the application, deploy that, then drop it in a later change"
       },
       {
         "rule": "PGA006",
@@ -263,7 +269,8 @@
         "file": "derived.sql",
         "statement": 6,
         "line": 6,
-        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force"
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA010",
@@ -279,7 +286,8 @@
         "file": "derived.sql",
         "statement": 7,
         "line": 7,
-        "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force"
+        "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA001",
@@ -287,7 +295,8 @@
         "file": "derived.sql",
         "statement": 8,
         "line": 8,
-        "message": "CREATE INDEX on public.customers without CONCURRENTLY blocks writes for the whole build"
+        "message": "CREATE INDEX on public.customers without CONCURRENTLY blocks writes for the whole build",
+        "fix": "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
       },
       {
         "rule": "PGA006",
@@ -295,7 +304,8 @@
         "file": "derived.sql",
         "statement": 8,
         "line": 8,
-        "message": "SHARE lock on public.customers without a lock_timeout in force"
+        "message": "SHARE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA001",
@@ -303,7 +313,8 @@
         "file": "derived.sql",
         "statement": 9,
         "line": 9,
-        "message": "CREATE INDEX on public.orders without CONCURRENTLY blocks writes for the whole build"
+        "message": "CREATE INDEX on public.orders without CONCURRENTLY blocks writes for the whole build",
+        "fix": "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
       },
       {
         "rule": "PGA006",
@@ -311,7 +322,8 @@
         "file": "derived.sql",
         "statement": 9,
         "line": 9,
-        "message": "SHARE lock on public.orders without a lock_timeout in force"
+        "message": "SHARE lock on public.orders without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       }
     ],
     "unknown": [
