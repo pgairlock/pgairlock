@@ -17,6 +17,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules" // register lint rules
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/probe"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -599,8 +600,10 @@ func labLease(admin *pgx.Conn, holder string) clone.Config {
 	return clone.Config{
 		Server: fmt.Sprintf("%s:%d", ac.Host, ac.Port),
 		Holder: holder,
+		// A cancelled lease step (lost heartbeat, SIGINT) cancels the lab
+		// statement on the server and keeps the lab connection usable.
 		Connect: func(ctx context.Context) (*pgx.Conn, error) {
-			return pgx.ConnectConfig(ctx, admin.Config().Copy())
+			return pgx.ConnectConfig(ctx, pgcancel.Server(admin.Config().Copy()))
 		},
 	}
 }
@@ -694,10 +697,19 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 	}); err != nil {
 		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
 	}
-	cfg := r.o.Admin.Config().Copy()
+	return r.sessionConfig(name), drop, name, nil
+}
+
+// sessionConfig connects to database name as the rehearse role. Trials and
+// attacks derive every clone session from it (probes too, see probe.StartWith).
+// A cancelled call cancels its statement on the server (pgcancel.Server):
+// with the pgx default the call returns at once while a migration statement
+// queued for a lock can still commit on the clone afterwards.
+func (r *run) sessionConfig(name string) *pgx.ConnConfig {
+	cfg := pgcancel.Server(r.o.Admin.Config().Copy())
 	cfg.Database = name
 	cfg.User, cfg.Password = r.o.Roles.Rehearse.User, r.o.Roles.Rehearse.Password
-	return r.traced(cfg), drop, name, nil
+	return r.traced(cfg)
 }
 
 // twin creates a pristine reference clone and a work copy of it (CREATE
