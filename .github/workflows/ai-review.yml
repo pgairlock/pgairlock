@@ -129,6 +129,7 @@ jobs:
           REVIEW: ${{ needs.claude-review.outputs.review }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RESOLVERS: ${{ vars.AI_REVIEW_RESOLVERS }}
         run: |
           gate=scripts/ai-review-gate.sh; t="$RUNNER_TEMP"; R="$GITHUB_REPOSITORY"
           evidence() {  # all ai-review check runs for $1 plus the workflow runs they belong to; the current run is excluded
@@ -148,9 +149,15 @@ jobs:
                 if [[ "$FAMILY" == claude ]]; then
                   # Codex puts its P0-P3 badges in inline comments: keep each review's comment bodies as .inline and
                   # also append them to its body.
+                  # A thread resolved by a maintainer listed in AI_REVIEW_RESOLVERS drops out (#107); nobody else counts.
+                  gh api graphql --paginate --slurp -F o="${R%/*}" -F n="${R#*/}" -F p="$PR" -f query='query($o: String!, $n: String!, $p: Int!, $endCursor: String) {
+                    repository(owner: $o, name: $n) { pullRequest(number: $p) { reviewThreads(first: 100, after: $endCursor) {
+                      pageInfo { hasNextPage endCursor } nodes { isResolved resolvedBy { login } comments(first: 100) { nodes { databaseId } } } } } } }' \
+                      > "$t/th.json" && "$gate" resolved "$t/th.json" "$RESOLVERS" > "$t/resolved.json" || exit 1
                   gh api --paginate --slurp "repos/$R/pulls/$PR/reviews" > "$t/rv.json" \
                     && gh api --paginate --slurp "repos/$R/pulls/$PR/comments" > "$t/rc.json" \
-                    && jq -n --slurpfile r "$t/rv.json" --slurpfile c "$t/rc.json" '[$c[0][][]] as $cs | [$r[0][][]
+                    && jq -n --slurpfile r "$t/rv.json" --slurpfile c "$t/rc.json" --slurpfile x "$t/resolved.json" \
+                      '[$c[0][][] | select(.id as $id | $x[0] | index($id) | not)] as $cs | [$r[0][][]
                       | .id as $i | .inline = [$cs[] | select(.pull_request_review_id == $i) | .body]
                       | .body = ([.body // ""] + .inline | join("\n"))]' \
                       > "$t/reviews.json" || exit 1
