@@ -17,12 +17,13 @@ func TestRollbackToSavepointInvalidatesTimeout(t *testing.T) {
 			t.Errorf("%s: %d findings, want 1", name, len(f))
 		}
 	}
+	// Round 5: SAVEPOINT and RELEASE are not modeled either (conservative rule).
 	for name, sql := range map[string]string{
-		"SAVEPOINT keeps it": "SET LOCAL lock_timeout = '2s';\nSAVEPOINT s;" + ddl,
-		"RELEASE keeps it":   "SAVEPOINT s;\nSET LOCAL lock_timeout = '2s';\nRELEASE SAVEPOINT s;" + ddl,
+		"SAVEPOINT": "SET LOCAL lock_timeout = '2s';\nSAVEPOINT s;" + ddl,
+		"RELEASE":   "SAVEPOINT s;\nSET LOCAL lock_timeout = '2s';\nRELEASE SAVEPOINT s;" + ddl,
 	} {
-		if f := check(sql); len(f) != 0 {
-			t.Errorf("%s: %+v, want none", name, f)
+		if f := check(sql); len(f) != 1 {
+			t.Errorf("%s: %d findings, want 1", name, len(f))
 		}
 	}
 }

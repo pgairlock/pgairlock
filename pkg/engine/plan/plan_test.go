@@ -9,9 +9,13 @@ import (
 
 const ci = "public.customer_interactions"
 
+// confirmed builds the plan as rehearsal does after confirming that
+// current_schemas(false) is exactly {public}: unqualified names are public.
+func confirmed(f parse.File) Plan { return BuildWith(f, Options{PublicSearchPath: true}) }
+
 func one(t *testing.T, sql string) Statement {
 	t.Helper()
-	p := Build(parse.ParseFile("V2__x.sql", sql))
+	p := confirmed(parse.ParseFile("V2__x.sql", sql))
 	if len(p.Statements) != 1 {
 		t.Fatalf("%q: %d statements", sql, len(p.Statements))
 	}
@@ -72,19 +76,19 @@ func TestPlan_OperationTable(t *testing.T) {
 }
 
 func TestPlan_UtilityStatementsRequireNothing(t *testing.T) {
-	p := Build(parse.ParseFile("V.sql", "SET lock_timeout = '50ms'; BEGIN; COMMIT;"))
+	p := confirmed(parse.ParseFile("V.sql", "BEGIN; SET lock_timeout = '50ms'; COMMIT;"))
 	for _, s := range p.Statements {
 		if s.Unknown || len(s.Requires) != 0 || len(s.Subjects) != 0 {
 			t.Errorf("%s: %+v", s.SQL, s)
 		}
 	}
-	if p.Statements[0].Operation != SetOp || p.Statements[1].Operation != TransactionOp {
+	if p.Statements[0].Operation != TransactionOp || p.Statements[1].Operation != SetOp {
 		t.Errorf("ops: %s %s", p.Statements[0].Operation, p.Statements[1].Operation)
 	}
 }
 
 func TestPlan_TableCreatedInSameFileNeedsNoProbes(t *testing.T) {
-	p := Build(parse.ParseFile("V.sql", "CREATE TABLE notes (id bigint primary key, body text); CREATE INDEX ON notes (body); ALTER TABLE notes ADD COLUMN x int;"))
+	p := confirmed(parse.ParseFile("V.sql", "CREATE TABLE notes (id bigint primary key, body text); CREATE INDEX ON notes (body); ALTER TABLE notes ADD COLUMN x int;"))
 	for _, s := range p.Statements[1:] {
 		if len(s.Requires) != 0 || !s.NewTable {
 			t.Errorf("%s: requires %v on a table created in this file", s.SQL, s.Requires)
@@ -103,18 +107,18 @@ func TestPlan_MultipleSubcommandsUnion(t *testing.T) {
 }
 
 func TestPlan_ConcurrentlyInTransactionalFileIsAFinding(t *testing.T) {
-	p := Build(parse.ParseFile("V.sql", "CREATE INDEX CONCURRENTLY ON customer_interactions (kind);"))
+	p := confirmed(parse.ParseFile("V.sql", "CREATE INDEX CONCURRENTLY ON customer_interactions (kind);"))
 	if len(p.Findings) != 1 || p.Findings[0].Code != "concurrently_in_transaction" || p.Findings[0].Statement != 1 {
 		t.Fatalf("findings = %+v", p.Findings)
 	}
-	q := Build(parse.ParseFile("V.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);"))
+	q := confirmed(parse.ParseFile("V.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);"))
 	if len(q.Findings) != 0 || q.File.Transactional {
 		t.Fatalf("no-transaction file: findings = %+v transactional=%v", q.Findings, q.File.Transactional)
 	}
 }
 
 func TestPlan_ProofStatement(t *testing.T) {
-	p := Build(parse.ParseFile("V2__idx.sql", "CREATE INDEX ON customer_interactions (kind);"))
+	p := confirmed(parse.ParseFile("V2__idx.sql", "CREATE INDEX ON customer_interactions (kind);"))
 	ps := p.Statements[0].Proof()
 	if ps.File != "V2__idx.sql" || ps.N != 1 || ps.Operation != "create_index" || ps.Lock != "SHARE" || ps.Subjects[0] != ci {
 		t.Fatalf("proof statement = %+v", ps)
@@ -122,7 +126,7 @@ func TestPlan_ProofStatement(t *testing.T) {
 	if p.Unknown() {
 		t.Fatal("plan without unknown statements reported unknown")
 	}
-	if !Build(parse.ParseFile("V.sql", "THIS IS NOT SQL")).Unknown() {
+	if !confirmed(parse.ParseFile("V.sql", "THIS IS NOT SQL")).Unknown() {
 		t.Fatal("unknown statement not reported")
 	}
 }

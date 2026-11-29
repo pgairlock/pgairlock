@@ -19,7 +19,7 @@ func TestPlan_TempTableDoesNotExemptPublic(t *testing.T) {
 		"TEMPORARY":      "CREATE TEMPORARY TABLE customers (id int);",
 		"pg_temp schema": "CREATE TABLE pg_temp.customers (id int);",
 	} {
-		p := Build(parse.ParseFile("V2__x.sql", create+"\nCREATE INDEX ON public.customers (id);\nCREATE INDEX ON customers (id);"))
+		p := confirmed(parse.ParseFile("V2__x.sql", create+"\nCREATE INDEX ON public.customers (id);\nCREATE INDEX ON customers (id);"))
 		if len(p.Statements) != 3 {
 			t.Fatalf("%s: %d statements", name, len(p.Statements))
 		}
@@ -39,7 +39,7 @@ func TestPlan_TempTableDoesNotExemptPublic(t *testing.T) {
 // Review #64 round 4 (reviewer B): a CREATE TABLE that is itself unknown (here:
 // unqualified after search_path changed) records no exemption either.
 func TestPlan_SearchPathCreateDoesNotExemptQualifiedHomonym(t *testing.T) {
-	p := Build(parse.ParseFile("V2__x.sql", "SET search_path = app;\nCREATE TABLE fresh (id int);\nCREATE INDEX ON public.fresh (id);"))
+	p := confirmed(parse.ParseFile("V2__x.sql", "SET search_path = app;\nCREATE TABLE fresh (id int);\nCREATE INDEX ON public.fresh (id);"))
 	if s := p.Statements[2]; s.NewTable || !slices.Equal(s.Subjects, []string{"public.fresh"}) || len(s.Requires) == 0 {
 		t.Fatalf("CREATE INDEX ON public.fresh exempted by an unresolved CREATE TABLE: %+v", s)
 	}
@@ -50,7 +50,7 @@ func TestPlan_SearchPathCreateDoesNotExemptQualifiedHomonym(t *testing.T) {
 // proof that is green for the resolved statement was green for it too.
 func TestPlan_ProofKeepsUnknown(t *testing.T) {
 	const idx = "CREATE INDEX CONCURRENTLY ON customer_interactions (customer_id);"
-	resolved := Build(parse.ParseFile("V2__x.sql", "-- pgairlock:no-transaction\n"+idx)).Statements[0]
+	resolved := confirmed(parse.ParseFile("V2__x.sql", "-- pgairlock:no-transaction\n"+idx)).Statements[0]
 	if resolved.Unknown {
 		t.Fatalf("resolved statement is unknown: %+v", resolved)
 	}
@@ -58,7 +58,7 @@ func TestPlan_ProofKeepsUnknown(t *testing.T) {
 		t.Fatalf("resolved statement: %+v", ps)
 	}
 	unresolved := map[string]Statement{
-		"unqualified after search_path":     Build(parse.ParseFile("V2__x.sql", "-- pgairlock:no-transaction\nSET search_path = app;\n"+idx)).Statements[1],
+		"unqualified after search_path":     confirmed(parse.ParseFile("V2__x.sql", "-- pgairlock:no-transaction\nSET search_path = app;\n"+idx)).Statements[1],
 		"validate of an unknown constraint": one(t, "ALTER TABLE customer_interactions VALIDATE CONSTRAINT k"),
 		"identifier with a dot":             one(t, `CREATE INDEX ON "a.b" (id)`),
 	}

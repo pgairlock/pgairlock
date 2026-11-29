@@ -45,15 +45,23 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 
 // timeouts tracks whether a non-zero lock_timeout is in force, statement by
 // statement: SET (session), SET LOCAL (until the end of the transaction, and
-// nothing outside one), RESET, RESET ALL, an explicit COMMIT or ROLLBACK,
-// and ROLLBACK TO SAVEPOINT, which forgets every timeout.
+// nothing outside one), RESET, RESET ALL, a leading BEGIN and a trailing
+// COMMIT. Any other transaction control (the plan marks it unknown: COMMIT or
+// ROLLBACK in the middle, AND CHAIN, SAVEPOINT, ROLLBACK TO, RELEASE) forgets
+// every timeout for the rest of the file.
 // Anything uncertain counts as no timeout.
 type timeouts struct {
 	session, sessionAtBegin bool
 	local, localSet         bool
+	// lost: transaction control the plan does not model (unknown) appeared;
+	// from there on no lock_timeout counts, whatever is SET later.
+	lost bool
 }
 
 func (t *timeouts) inForce() bool {
+	if t.lost {
+		return false
+	}
 	if t.localSet {
 		return t.local
 	}
@@ -62,19 +70,16 @@ func (t *timeouts) inForce() bool {
 
 func (t *timeouts) apply(s plan.Statement) {
 	switch {
+	case s.Txn != "" && s.Unknown:
+		t.lost = true
 	case s.Txn == "begin":
 		t.sessionAtBegin = t.session
 	case s.Txn == "commit":
 		t.localSet = false
 	case s.Txn == "rollback":
 		t.localSet, t.session = false, t.sessionAtBegin
-	case s.Txn == "savepoint" || s.Txn == "release":
-		// no setting changes
 	case s.Txn != "":
-		// ROLLBACK TO SAVEPOINT undoes SET and SET LOCAL made after the
-		// savepoint, and other transaction commands are not modeled: what
-		// is known about lock_timeout is gone, so none counts (fail safe).
-		t.session, t.local, t.localSet = false, false, false
+		t.lost = true // not modeled (fail safe)
 	case s.Set == nil:
 	case s.Set.Name == "ALL":
 		t.session, t.localSet = false, false

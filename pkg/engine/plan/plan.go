@@ -160,15 +160,39 @@ type state struct {
 	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
 	searchPath  bool                  // search_path was touched: unqualified names are unresolved from here on
 	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
+	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
+	txnBroken   bool                  // transaction control in the middle of the file: nothing later is known
 }
 
-// Build classifies every statement of the parsed file.
-func Build(f parse.File) Plan {
+// Options are facts about the rehearsal environment the plan cannot see.
+type Options struct {
+	// PublicSearchPath: rehearsal confirmed that current_schemas(false) of
+	// the rehearsal role is exactly {public}, so an unqualified name means
+	// public.<name>. Without it unqualified names are unresolved (unknown).
+	PublicSearchPath bool
+}
+
+// Build classifies every statement of the parsed file with no confirmed
+// environment: unqualified names are unresolved.
+func Build(f parse.File) Plan { return BuildWith(f, Options{}) }
+
+// BuildWith classifies every statement of the parsed file.
+func BuildWith(f parse.File, o Options) Plan {
 	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
-	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, temp: map[string]bool{}}
+	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
 	explicit := false // inside an explicit BEGIN of a no-transaction file
-	for _, ps := range f.Statements {
+	last := len(f.Statements) - 1
+	for i, ps := range f.Statements {
 		s := classify(ps, &st)
+		// Only a leading BEGIN and a trailing COMMIT are modeled. Any other
+		// transaction control (COMMIT or ROLLBACK in the middle, AND CHAIN,
+		// SAVEPOINT, ROLLBACK TO, RELEASE, PREPARE …) can undo DDL and
+		// settings the plan already counted, so it and every later
+		// statement are unknown (fail safe instead of modeling rollback).
+		if ps.Kind == parse.KindTransaction && !modeledTxn(ps, i, last) {
+			st.txnBroken = true
+			s.Unknown = true
+		}
 		s.File = f.Name
 		s.InTransaction = p.File.Transactional || explicit
 		if ps.Kind == parse.KindTransaction && !p.File.Transactional {
@@ -280,7 +304,9 @@ func classify(ps parse.Statement, st *state) Statement {
 		s.Operations = []Operation{Unknown}
 	}
 
-	if ps.Ambiguous != "" || (st.searchPath && ps.Unqualified) {
+	// An unqualified name is public only with a confirmed {public}
+	// search_path that the file has not touched since.
+	if ps.Ambiguous != "" || st.txnBroken || (ps.Unqualified && (!st.publicPath || st.searchPath)) {
 		unresolved = true
 	}
 	// pg_temp is searched first: after a temporary table of a name, an
@@ -327,6 +353,12 @@ func classify(ps parse.Statement, st *state) Statement {
 		s.Requires = append(s.Requires, RowsPreserved, DataPreserved)
 	}
 	return s
+}
+
+// modeledTxn reports whether a transaction statement is one the plan models:
+// BEGIN as the first statement or COMMIT as the last, without AND CHAIN.
+func modeledTxn(ps parse.Statement, i, last int) bool {
+	return !ps.Chain && ((ps.Txn == "begin" && i == 0) || (ps.Txn == "commit" && i == last))
 }
 
 // relName is the relation name of a qualified schema.relname.
