@@ -73,7 +73,7 @@ type Statement struct {
 	Rename *Rename
 	Drop   *Drop
 	Set    *Set
-	Txn    string // begin | commit | rollback
+	Txn    string // begin | commit | rollback | savepoint | release | rollback_to | other
 	Chain  bool   // COMMIT AND CHAIN / ROLLBACK AND CHAIN: a new transaction starts
 	Create *CreateTable
 }
@@ -81,6 +81,7 @@ type Statement struct {
 // CreateTable describes CREATE TABLE.
 type CreateTable struct {
 	IfNotExists bool
+	Temp        bool     // TEMP/TEMPORARY or created in pg_temp: not a permanent table
 	Refs        []string // tables referenced by inline or table-level foreign keys (qualified)
 	Unsupported string   // a form the plan does not model (INHERITS, PARTITION OF, …)
 }
@@ -435,6 +436,12 @@ func facts(s *Statement, n *pg.Node) {
 			s.Txn = "commit"
 		case pg.TransactionStmtKind_TRANS_STMT_ROLLBACK:
 			s.Txn = "rollback"
+		case pg.TransactionStmtKind_TRANS_STMT_SAVEPOINT:
+			s.Txn = "savepoint"
+		case pg.TransactionStmtKind_TRANS_STMT_RELEASE:
+			s.Txn = "release"
+		case pg.TransactionStmtKind_TRANS_STMT_ROLLBACK_TO:
+			s.Txn = "rollback_to"
 		default:
 			s.Txn = "other"
 		}
@@ -442,7 +449,12 @@ func facts(s *Statement, n *pg.Node) {
 		x := n.GetCreateStmt()
 		s.Kind, s.Table = KindCreateTable, s.qualify(x.GetRelation())
 		ct := &CreateTable{IfNotExists: x.GetIfNotExists()}
+		if rv := x.GetRelation(); rv != nil && (rv.GetRelpersistence() == "t" || strings.HasPrefix(rv.GetSchemaname(), "pg_temp")) {
+			ct.Temp = true
+		}
 		switch {
+		case ct.Temp:
+			ct.Unsupported = "TEMPORARY"
 		case len(x.GetInhRelations()) > 0 && x.GetPartbound() != nil:
 			ct.Unsupported = "PARTITION OF"
 		case len(x.GetInhRelations()) > 0:
