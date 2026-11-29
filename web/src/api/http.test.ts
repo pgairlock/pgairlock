@@ -162,3 +162,83 @@ describe("http api client", () => {
     expect(list.map((c) => [c.request.id, c.request.project, c.verdict])).toEqual([["CR-8", "billing", "green"], ["CR-7", "orders", "green"]]);
   });
 });
+
+describe("http api client: project CRUD", () => {
+  const me = { "GET /me": { data: { user_id: 12, kind: "session", roles: { "1": "dba", "2": "developer" }, csrf_token: "c" } } };
+
+  it("reads the viewer's role per team", async () => {
+    const v = await createHttpApi({ fetch: fakeServer(me).fetch }).me();
+    expect(v.roles).toEqual({ "1": "dba", "2": "developer" });
+    expect(v.role).toBe("dba");
+  });
+
+  it("creates a change with forward and undo files, then lints and rehearses with the version it got", async () => {
+    const s = fakeServer({
+      ...me,
+      "POST /projects/3/changes": { status: 201, data: { ...change, status: "draft", version: 1 } },
+      "POST /changes/7/lint": { data: { ...change, status: "linted", version: 2, findings: [{ rule: "PGA001", statement: 1, message: "m" }] } },
+      "POST /changes/7/rehearse": { data: { ...change, status: "rehearsed_green", version: 3 } },
+    });
+    const api = createHttpApi({ fetch: s.fetch });
+    const files = [
+      { kind: "V" as const, name: "V2__idx.sql", sql: "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY i ON t (c);", transactional: false },
+      { kind: "U" as const, name: "U2__idx.sql", sql: "DROP INDEX i;", transactional: true },
+    ];
+    const created = await api.createChange("3", { title: "index", files });
+    expect(created).toEqual({ id: "CR-7", status: "draft", version: 1, findings: [] });
+    expect(s.calls.find((c) => c.path === "/projects/3/changes")!.body).toEqual({ title: "index", files });
+    const linted = await api.lint("CR-7", 1);
+    expect(linted.findings).toEqual([{ rule: "PGA001", statement: 1, message: "m" }]);
+    expect(s.calls.find((c) => c.path === "/changes/7/lint")!.body).toEqual({ expected_version: 1 });
+    expect((await api.rehearse("CR-7", 2)).status).toBe("rehearsed_green");
+    expect(s.calls.filter((c) => c.method === "POST").every((c) => c.headers["x-csrf-token"] === "c")).toBe(true);
+  });
+
+  it("edits files with the expected version", async () => {
+    const s = fakeServer({ ...me, "PUT /changes/7/files": { data: { ...change, status: "draft", version: 5 } } });
+    const step = await createHttpApi({ fetch: s.fetch }).editChange("CR-7", 4, [{ kind: "V", name: "V2.sql", sql: "SELECT 2;", transactional: true }]);
+    expect(step.version).toBe(5);
+    expect(s.calls.at(-1)!.body).toEqual({ expected_version: 4, files: [{ kind: "V", name: "V2.sql", sql: "SELECT 2;", transactional: true }] });
+  });
+
+  it("lists connections masked and creates one without echoing the secret", async () => {
+    const s = fakeServer({
+      ...me,
+      "GET /projects/3/connections": { data: [{ id: 5, env: "staging", kind: "lab_target", dsn: "postgres://app:***@db/x" }] },
+      "POST /projects/3/connections": { status: 201, data: { id: 6, env: "prod", kind: "other", dsn: "postgres://app:***@db/p" } },
+    });
+    const api = createHttpApi({ fetch: s.fetch });
+    expect(await api.listConnections("3")).toEqual([{ id: "5", env: "staging", kind: "lab_target", dsn_masked: "postgres://app:***@db/x" }]);
+    const c = await api.createConnection("3", { env: "prod", kind: "other", dsn: "postgres://app:pw@db/p" });
+    expect(c.dsn_masked).toBe("postgres://app:***@db/p");
+    expect(s.calls.at(-1)!.body).toEqual({ env: "prod", kind: "other", dsn: "postgres://app:pw@db/p" });
+  });
+
+  it("lists and sets budgets", async () => {
+    const s = fakeServer({
+      ...me,
+      "GET /projects/3/budgets": { data: { "write_stall_budget.public.b": 200, "read_stall_budget.public.a": 100 } },
+      "PUT /projects/3/budgets/write_stall_budget.public.b": { data: { "write_stall_budget.public.b": 500 } },
+    });
+    const api = createHttpApi({ fetch: s.fetch });
+    expect(await api.listBudgets("3")).toEqual([
+      { invariant: "read_stall_budget.public.a", budget_ms: 100 },
+      { invariant: "write_stall_budget.public.b", budget_ms: 200 },
+    ]);
+    expect(await api.setBudget("3", "write_stall_budget.public.b", 500)).toEqual([{ invariant: "write_stall_budget.public.b", budget_ms: 500 }]);
+    expect(s.calls.at(-1)).toMatchObject({ method: "PUT", body: { budget_ms: 500 } });
+  });
+
+  it("lists projects and a project's changes", async () => {
+    const s = fakeServer({
+      ...me,
+      "GET /projects": { data: [{ id: 3, team_id: 1, name: "orders", inputs_rev: 0 }] },
+      "GET /projects/3": { data: { id: 3, team_id: 1, name: "orders", inputs_rev: 0 } },
+      "GET /projects/3/changes": { data: [change] },
+    });
+    const api = createHttpApi({ fetch: s.fetch });
+    expect(await api.listProjects()).toEqual([{ id: "3", name: "orders", team_id: "1" }]);
+    const cs = await api.listProjectChanges("3");
+    expect(cs.map((c) => [c.request.id, c.project_id, c.team_id])).toEqual([["CR-7", "3", "1"]]);
+  });
+});
