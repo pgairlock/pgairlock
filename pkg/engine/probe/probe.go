@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 )
 
 // Kind is the probe type.
@@ -135,7 +136,10 @@ func StartWith(ctx context.Context, cfg *pgx.ConnConfig, targets []Target, o Opt
 
 func newRunning(ctx context.Context, cfg *pgx.ConnConfig, t Target, o Options) (*running, error) {
 	o = o.withDefaults()
-	c := cfg.Copy()
+	// The client deadline stays exact (a hung sample is bounded by MaxSample)
+	// even when cfg cancels on the server: statement_timeout bounds the probe
+	// statement on the server, and the clone's DROP ... WITH (FORCE) ends it.
+	c := pgcancel.Client(cfg.Copy())
 	c.RuntimeParams["statement_timeout"] = fmt.Sprint(o.StatementTimeout.Milliseconds())
 	c.RuntimeParams["application_name"] = "pgairlock_probe_" + string(t.Kind)
 	c.ConnectTimeout = o.ConnectTimeout

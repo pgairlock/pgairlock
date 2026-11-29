@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
+	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 )
 
 // freezer is a TCP proxy that forwards traffic until frozen. While frozen it
@@ -130,7 +132,18 @@ func (f *freezer) close() {
 // the connection is replaced once the server answers again, and Stop()
 // returns within a bound even while the server is still unresponsive.
 func TestHungConnectionIsBoundedAndReplaced(t *testing.T) {
-	cfg := cloneCfg(t, "it_probe_hang")
+	hungConnection(t, cloneCfg(t, "it_probe_hang"))
+}
+
+// The engine's clone configs cancel on the server (pgcancel.Server, which
+// waits up to pgcancel.Grace for the server's answer). A probe built from
+// such a config must still keep its exact client deadline.
+func TestHungConnectionIsBoundedWithServerCancelConfig(t *testing.T) {
+	hungConnection(t, pgcancel.Server(cloneCfg(t, "it_probe_hang_sc")))
+}
+
+func hungConnection(t *testing.T, cfg *pgx.ConnConfig) {
+	t.Helper()
 	f := newFreezer(t, net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))))
 	viaProxy := cfg.Copy()
 	viaProxy.Host, viaProxy.Port, viaProxy.Fallbacks = "127.0.0.1", f.port(), nil
