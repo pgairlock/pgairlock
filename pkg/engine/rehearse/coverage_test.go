@@ -23,7 +23,7 @@ func TestStallInvariantNeedsWindowCoverage(t *testing.T) {
 		"window hole":           {attack.ProbeIDs{Stall: "O-1", Extra: []string{"O-2"}, Max: 12, Gaps: 1}, proof.StatusUnobserved},
 		"over budget":           {attack.ProbeIDs{Stall: "O-1", Max: 900}, proof.StatusBroken},
 	} {
-		r := &run{o: Options{BudgetMS: 200}, plan: pl, perfProbes: map[string]attack.ProbeIDs{"write:public.customer_interactions": c.ids}}
+		r := &run{o: Options{BudgetMS: 200}, plan: pl, b: &book{}, perfProbes: map[string]attack.ProbeIDs{"write:public.customer_interactions": c.ids}}
 		var got proof.InvariantStatus
 		for _, inv := range r.invariants(nil) {
 			if inv.ID == id {
