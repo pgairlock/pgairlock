@@ -701,12 +701,27 @@ func TestCorrectness_DeclaredRowCountDelta(t *testing.T) {
 	if inv := invariant(p, id); inv.Status != proof.StatusHeld {
 		t.Fatalf("declared delta -10: %s = %+v, want held\n%s", id, inv, reasonsOf(p))
 	}
+	// The declared delta changes the table's data, so data_preserved is not
+	// compared for it: listed in not_checked, never broken, never held.
+	const dataID = "data_preserved.public.customer_interactions"
+	if inv := invariant(p, dataID); inv.Status == proof.StatusBroken || inv.Status == proof.StatusHeld {
+		t.Fatalf("declared delta: %s = %+v, want neither broken nor held", dataID, inv)
+	}
+	if p.Verdict != proof.VerdictAmber {
+		t.Fatalf("declared delta: verdict %s, want amber\n%s", p.Verdict, reasonsOf(p))
+	}
+	listed := false
 	for _, nc := range p.NotChecked {
-		if strings.Contains(nc.Why, "row_count_delta") {
+		if strings.Contains(nc.Why, "not supported") && strings.Contains(nc.Why, "row_count_delta") {
 			t.Fatalf("row_count_delta is supported; not_checked must not say otherwise: %+v", nc)
 		}
+		listed = listed || (nc.What == "data of public.customer_interactions" && strings.Contains(nc.Why, "declared row_count_delta"))
 	}
-	if inv := invariant(rehearseDeclared(t, golden.TestOptions, "V22__delete.sql", sql, decl(-9)), id); inv.Status != proof.StatusBroken {
-		t.Fatalf("declared delta -9 for 10 deleted rows: %s = %+v, want broken", id, inv)
+	if !listed {
+		t.Fatalf("the uncompared table must be listed in not_checked: %+v", p.NotChecked)
+	}
+	wrong := rehearseDeclared(t, golden.TestOptions, "V22__delete.sql", sql, decl(-9))
+	if inv := invariant(wrong, id); inv.Status != proof.StatusBroken || wrong.Verdict != proof.VerdictRed {
+		t.Fatalf("declared delta -9 for 10 deleted rows: %s = %+v, verdict %s, want broken and red", id, inv, wrong.Verdict)
 	}
 }

@@ -451,6 +451,8 @@ func declaredNotChecked(ts []proof.Transformation, subjects []string) []proof.No
 		switch {
 		case !slices.Contains(subjects, t.Table):
 			out = append(out, proof.NotChecked{What: "declared " + t.Kind + " on " + t.Table, Why: "the plan does not touch this table; the declaration was not applied"})
+		case t.Kind == proof.RowCountDelta:
+			out = append(out, proof.NotChecked{What: "data of " + t.Table, Why: "declared row_count_delta: data_preserved is not compared for this table, so it cannot hold"})
 		case t.Kind == proof.ColumnChanged:
 			out = append(out, proof.NotChecked{What: "column " + t.Table + "." + t.Column, Why: "declared column_changed: excluded from data_preserved; every other column must match"})
 		}
@@ -977,6 +979,11 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 		}
 		r.counts[tbl], r.countOK[tbl] = cnt, b.err == nil && aerr == nil && b.count+delta == afterCount
 		r.countMeasured[tbl] = b.err == nil && aerr == nil
+		if declaredDelta(r.o.Transformations, tbl) != nil {
+			// The declared delta changes this table's data: data_preserved is not
+			// compared (no checksum, so unobserved and amber; listed in not_checked).
+			continue
+		}
 
 		var shaB, shaA string
 		var nB, nA int64

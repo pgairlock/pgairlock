@@ -58,7 +58,7 @@
   },
   "$defs": {
     "transformation": {
-      "description": "A declared expected data transformation. row_count_delta {table, delta}: rows_preserved expects after = before + delta. column_changed {table, column}: the column is excluded from data_preserved (for example a backfill); all other columns must match. column_dropped {table, column}: declared drop (not supported yet by the engine; listed in not_checked). Table is schema-qualified, as in invariant ids. Nothing else is excused.",
+      "description": "A declared expected data transformation. row_count_delta {table, delta}: rows_preserved expects after = before + delta; data_preserved is not compared for that table (unobserved, listed in not_checked). column_changed {table, column}: the column is excluded from data_preserved (for example a backfill); all other columns must match. column_dropped {table, column}: declared drop (not supported yet by the engine; listed in not_checked). Table is schema-qualified, as in invariant ids. Nothing else is excused.",
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "table"],
