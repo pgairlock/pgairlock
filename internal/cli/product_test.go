@@ -5,18 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/pgairlock/pgairlock/internal/envelope"
 	"github.com/pgairlock/pgairlock/pkg/proof/render"
+	"github.com/pgairlock/pgairlock/schema"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files in testdata/")
@@ -62,14 +66,30 @@ func goldenJSON(t *testing.T, name, got string) {
 	if got != string(want) {
 		t.Errorf("%s differs from golden:\n%s", name, got)
 	}
-	var env map[string]any
-	if err := json.Unmarshal([]byte(got), &env); err != nil {
-		t.Fatalf("%s is not JSON: %v", name, err)
+	parseEnvelope(t, got)
+}
+
+// Unmarshal rejects both a second JSON value and any trailing non-JSON data.
+func parseEnvelope(t *testing.T, out string) envelope.Envelope {
+	t.Helper()
+	var env envelope.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("stdout must be exactly one JSON envelope: %v\n%s", err, out)
 	}
-	for _, k := range []string{"ok", "data", "error", "next_action", "recovery", "hints", "diagnostics"} {
-		if _, ok := env[k]; !ok && k != "next_action" {
-			t.Errorf("%s: envelope field %q missing", name, k)
-		}
+	if err := schema.Validate("envelope.v1.json", []byte(out)); err != nil {
+		t.Fatalf("stdout violates the envelope schema: %v\n%s", err, out)
+	}
+	return env
+}
+
+func assertRefusal(t *testing.T, out, wantCode string) {
+	t.Helper()
+	env := parseEnvelope(t, out)
+	if env.OK || env.Error == nil || env.Error.Code != wantCode {
+		t.Fatalf("want refusal code %q, got %s", wantCode, out)
+	}
+	if strings.TrimSpace(env.NextAction) == "" {
+		t.Errorf("refusal must include a non-empty next_action: %s", out)
 	}
 }
 
@@ -144,6 +164,8 @@ func TestUsageErrorsExit2(t *testing.T) {
 		{"lint", "--format", "xml", redFixture},
 		{"lint"},
 		{"plan"},
+		{"lint", "--unknown"},
+		{"rehearse", "unexpected"},
 		{"rehearse", "--json"},
 		{"prove", "--json"},
 		{"prove", "--json", "--out", t.TempDir(), "--", redFixture, greenFixture},
@@ -151,9 +173,17 @@ func TestUsageErrorsExit2(t *testing.T) {
 		{"rehearse", "--json", "--file", greenFixture, "--budget", "a=100", "--budget", "b=200"},
 	}
 	for _, args := range cases {
-		if _, stderr, code := runCLI(t, nil, args...); code != 2 {
-			t.Errorf("%v: exit %d, want 2 (%s)", args, code, stderr)
-		}
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			if _, stderr, code := runCLI(t, nil, args...); code != 2 {
+				t.Errorf("%v: exit %d, want 2 (%s)", args, code, stderr)
+			}
+			jsonArgs := append([]string{args[0], "--json"}, args[1:]...)
+			out, stderr, code := runCLI(t, nil, jsonArgs...)
+			if code != 2 {
+				t.Errorf("%v: exit %d, want 2 (%s)", jsonArgs, code, stderr)
+			}
+			assertRefusal(t, out, "usage")
+		})
 	}
 }
 
@@ -166,9 +196,10 @@ func TestRehearseRefusesNonLabDSN(t *testing.T) {
 		"host=127.0.0.1,10.1.2.3 port=55432 dbname=postgres user=postgres", // fallback host
 	} {
 		out, _, code := runCLI(t, nil, "rehearse", "--json", "--lab-dsn", dsn, "--file", greenFixture)
-		if code != 4 || !strings.Contains(out, `"code": "policy_refused"`) {
+		if code != 4 {
 			t.Errorf("%s: exit %d, want 4 policy_refused\n%s", dsn, code, out)
 		}
+		assertRefusal(t, out, "policy_refused")
 		if strings.Contains(out, "secret") {
 			t.Errorf("DSN password leaked: %s", out)
 		}
@@ -176,6 +207,29 @@ func TestRehearseRefusesNonLabDSN(t *testing.T) {
 	out, _, code := runCLI(t, map[string]string{EnvLabDSN: "postgres://x@prod:5432/postgres"}, "prove", "--json", "--out", t.TempDir(), "--", greenFixture)
 	if code != 4 {
 		t.Errorf("prove via $%s: exit %d, want 4\n%s", EnvLabDSN, code, out)
+	}
+	assertRefusal(t, out, "policy_refused")
+}
+
+func TestRehearseClosedLabPortExit5(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dsn := "postgres://postgres:lab@127.0.0.1:" + strconv.Itoa(port) + "/postgres?sslmode=disable&connect_timeout=1"
+	out, stderr, code := runCLI(t, nil, "rehearse", "--json", "--lab-dsn", dsn,
+		"--lab-port", strconv.Itoa(port), "--file", greenFixture)
+	if code != 5 {
+		t.Errorf("closed lab port: exit %d, want 5 (%s)", code, stderr)
+	}
+	assertRefusal(t, out, "environment")
+	env := parseEnvelope(t, out)
+	if !strings.Contains(env.Error.Message, "cannot connect to the lab") {
+		t.Errorf("expected connection failure, got %s", out)
 	}
 }
 

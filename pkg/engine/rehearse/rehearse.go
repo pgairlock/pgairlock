@@ -13,6 +13,8 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/attack/catalog" // register catalog attacks
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
+	"github.com/pgairlock/pgairlock/pkg/engine/lint"
+	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules" // register lint rules
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/probe"
@@ -413,6 +415,9 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 		WorkloadSHA: probesOnlyWorkload, Attacks: pa.refs, AttackParams: pa.params, Budgets: map[string]int64{},
 		ServerVersionNum: serverVersion, EngineVersion: EngineVersion, Rules: []proof.ComponentRef{},
 		Files: []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}
+	for _, rule := range lint.Rules() {
+		m.Rules = append(m.Rules, proof.ComponentRef{ID: rule.ID(), Version: rule.Version()})
+	}
 	if undo != nil {
 		m.Files = append(m.Files, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
 	}
@@ -444,7 +449,7 @@ func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string
 
 // Manifest computes the manifest a rehearsal of o will run under, without
 // rehearsing: files, golden schema hash (from a short-lived clone), fixture
-// seed, workload, attacks with their parameters, budgets per invariant,
+// seed, workload, lint rule versions, attacks with their parameters, budgets per invariant,
 // server and engine version.
 func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
 	o.defaults()

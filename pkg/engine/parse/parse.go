@@ -165,12 +165,18 @@ type Set struct {
 	Local bool
 }
 
+// NoTransaction reports whether the trimmed first line is NoTransactionHeader.
+// A leading UTF-8 BOM is ignored; markers on later lines have no effect.
+func NoTransaction(text string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(text, "\ufeff"), "\n")
+	return strings.TrimSpace(first) == NoTransactionHeader
+}
+
 // ParseFile parses a migration file. It never panics and never fails: a
 // statement the parser does not understand is returned with Err set.
 func ParseFile(name, text string) (f File) {
-	f = File{Name: name, Text: text}
-	first, _, _ := strings.Cut(text, "\n")
-	f.NoTransaction = strings.TrimSpace(first) == NoTransactionHeader
+	f = File{Name: name, Text: strings.TrimPrefix(text, "\ufeff"), NoTransaction: NoTransaction(text)}
+	text = f.Text
 	defer func() {
 		if r := recover(); r != nil { // the parser is foreign code: contain it
 			f.Statements = []Statement{{N: 1, Line: 1, EndLine: lineOf(text, len(text)), SQL: text, Kind: KindUnknown, Err: fmt.Sprintf("parser panic: %v", r)}}

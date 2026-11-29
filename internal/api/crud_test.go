@@ -436,3 +436,57 @@ func TestChange_MetadataEditByTokens(t *testing.T) {
 		t.Fatalf("DBA's human token on a developer's draft: %d %s", r.Status, r.Raw)
 	}
 }
+
+func TestChange_TransactionHeader(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	for _, tc := range []struct {
+		name, sql     string
+		transactional bool
+	}{
+		{"header", "-- pgairlock:no-transaction\nSELECT 1;", false},
+		{"plain", "SELECT 1;", true},
+		{"bom_header", "\ufeff-- pgairlock:no-transaction\nSELECT 1;", false},
+		{"bom_plain", "\ufeffSELECT 1;", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := map[string]any{"kind": "V", "name": "V1__test.sql", "sql": tc.sql, "transactional": tc.transactional}
+			create := func() reply {
+				return dev.do("POST", fmt.Sprintf("/projects/%d/changes", w.pa.ID), map[string]any{"files": []any{file}})
+			}
+			r := create()
+			if r.Status != 201 {
+				t.Fatalf("create: %d %s", r.Status, r.Raw)
+			}
+			var ch changeOut
+			r.data(t, &ch)
+			path := fmt.Sprintf("/changes/%d/files", ch.ID)
+			assertStored := func(path string) {
+				t.Helper()
+				var files []FileView
+				response := dev.do("GET", path, nil)
+				if response.Status != 200 {
+					t.Fatalf("read files: %d %s", response.Status, response.Raw)
+				}
+				response.data(t, &files)
+				if len(files) != 1 || files[0].Transactional != tc.transactional || files[0].SQL != tc.sql {
+					t.Fatalf("stored files: %+v", files)
+				}
+			}
+			assertStored(path)
+			file["transactional"] = !tc.transactional
+			r = create()
+			if r.Status != 201 {
+				t.Fatalf("mismatching create: %d %s", r.Status, r.Raw)
+			}
+			var mismatched changeOut
+			r.data(t, &mismatched)
+			assertStored(fmt.Sprintf("/changes/%d/files", mismatched.ID))
+			r = dev.do("PUT", path, map[string]any{"expected_version": ch.Version, "files": []any{file}})
+			if r.Status != 200 {
+				t.Fatalf("mismatching replace: %d %s", r.Status, r.Raw)
+			}
+			assertStored(path)
+		})
+	}
+}

@@ -66,6 +66,47 @@ case_ fail "approval on head by someone else" "[$(rv 1 'pgairlock-claude-b[bot]'
 case_ fail "no reviews" '[]' codex "$tmp/in" $H
 case_ fail "reviews not JSON" 'oops' codex "$tmp/in" $H
 
+# Claude-authored PR, no-findings path: Codex posts no review, only an issue comment with a codex-review-state line;
+# the latest such comment from the connector must say completed, no unresolved findings, for the head SHA.
+st() { jq -cn --arg sha "$1" --arg st "$2" --argjson u "$3" '{code_review: {commit_sha: $sha, has_any_findings: $u,
+  has_unresolved_findings: $u, status: $st}, security_review: {commit_sha: null, has_any_findings: null, has_unresolved_findings: null, status: null}}'; }
+ic() { jq -cn --argjson id "$1" --arg u "$2" --arg t "$3" --arg b "$4" '{id: $id, user: {login: $u}, updated_at: $t, body: $b}'; }
+sb() { printf '<!-- codex-review-state:v1 %s -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: Completed</summary>\n</details>' "$1"; }
+receipt=$'<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn\'t find any major issues. Another round soon, please!\n\n**Reviewed commit:** `1111111111`'
+# cc <pass|fail> <name> <reviews json> <issue comments json>
+cc() { printf '%s' "$4" > "$tmp/ic"; case_ "$1" "$2" "$3" codex "$tmp/in" $H "$tmp/ic"; }
+good="$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st $H completed false)")")"
+cc pass "state comment: completed, no unresolved findings" '[]' "[$good]"
+cc pass "state comment updated after a later receipt comment" '[]' "[$good,$(ic 2 "$cx" 2026-11-29T09:55:35Z "$receipt")]"
+cc pass "review path still passes with no state comment" "[$(rv 1 "$cx" $H APPROVED "$ok")]" '[]'
+cc fail "state comment for another SHA" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st 2222 completed false)")")]"
+if grep -q "waiting for Codex review on $H" "$tmp/out"; then echo "ok   another SHA still asks for a review of the head"; else echo "FAIL another SHA message"; cat "$tmp/out"; fail=1; fi
+cc fail "latest state comment for another SHA, older for head" '[]' "[$good,$(ic 2 "$cx" 2026-11-29T10:10:00Z "$(sb "$(st 2222 completed false)")")]"
+cc fail "state comment still in progress" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st $H in_progress false)")")]"
+cc fail "state comment with unresolved findings" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st $H completed true)")")]"
+cc fail "state comment without has_unresolved_findings" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "{\"code_review\":{\"commit_sha\":\"$H\",\"status\":\"completed\"}}")")]"
+cc fail "state comment with malformed JSON" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "{\"code_review\":{\"commit_sha\":\"$H\",")")]"
+cc fail "state comment from someone else" '[]' "[$(ic 1 'pgairlock-claude-b[bot]' 2026-11-29T09:55:37Z "$(sb "$(st $H completed false)")")]"
+cc fail "receipt comment only" '[]' "[$(ic 2 "$cx" 2026-11-29T09:55:35Z "$receipt")]"
+cc fail "state completed but a P1 review on head" "[$(rv 1 "$cx" $H COMMENTED "$p1")]" "[$good]"
+cc fail "state completed but an approved review with a P0 inline comment" "[$(rv 1 "$cx" $H APPROVED "$ok\\n$p0c")]" "[$good]"
+cc fail "no reviews and no comments" '[]' '[]'
+cc fail "issue comments not JSON" '[]' 'oops'
+# Review and state comment both present for the head: the newer signal decides (P0/P1 still fails first).
+rt() { printf '{"id":%s,"user":{"login":"%s"},"commit_id":"%s","state":"%s","body":"%s","submitted_at":"%s"}' "$@"; }
+gs() { ic 1 "$cx" "$1" "$(sb "$(st $H "$2" "$3")")"; }
+T1=2026-11-29T10:00:00Z; T2=2026-11-29T11:00:00Z
+cc fail "newer empty review overrides an older passing state" "[$(rt 1 "$cx" $H APPROVED '' $T2)]" "[$(gs $T1 completed false)]"
+cc fail "newer incomplete review overrides an older passing state" "[$(rt 1 "$cx" $H COMMENTED 'Codex could not complete this review.' $T2)]" "[$(gs $T1 completed false)]"
+cc fail "newer dismissed review overrides an older passing state" "[$(rt 1 "$cx" $H DISMISSED "$ok" $T2)]" "[$(gs $T1 completed false)]"
+cc pass "newer passing state overrides an older incomplete review" "[$(rt 1 "$cx" $H COMMENTED 'Codex could not complete this review.' $T1)]" "[$(gs $T2 completed false)]"
+cc pass "newer passing review overrides an older in-progress state" "[$(rt 1 "$cx" $H APPROVED "$ok" $T2)]" "[$(gs $T1 in_progress false)]"
+cc fail "newer state with unresolved findings overrides an older passing review" "[$(rt 1 "$cx" $H APPROVED "$ok" $T1)]" "[$(gs $T2 completed true)]"
+cc pass "both signals pass" "[$(rt 1 "$cx" $H APPROVED "$ok" $T1)]" "[$(gs $T2 completed false)]"
+cc fail "same time, review fails and state passes" "[$(rt 1 "$cx" $H APPROVED '' $T1)]" "[$(gs $T1 completed false)]"
+cc fail "failing review without a time and a passing state" "[$(rv 1 "$cx" $H APPROVED '')]" "[$(gs $T2 completed false)]"
+cc fail "newer passing state does not hide a P1 in an older review" "[$(rt 1 "$cx" $H COMMENTED "$p1" $T1)]" "[$(gs $T2 completed false)]"
+
 # Evidence (merge_group, or a review event without a model call): the LATEST ai-review check run for the SHA,
 # from a run of .github/workflows/ai-review.yml on a pull_request event for that SHA, must have succeeded.
 # cr <id> <suite> <status> <conclusion> [app] [name]; wr <run id> <suite> [workflow name] [path] [event] [sha]
@@ -111,4 +152,18 @@ out="$(bash -e -c 't=$(mktemp -d); { echo gate; exit 3; } 2>&1 | tee "$t/g.txt";
 wf="$root/.github/workflows/ai-review.yml"
 if grep -q '| tee "$t/gate.txt"; rc=${PIPESTATUS\[0\]}' "$wf" && ! grep -q '| tee "$t/gate.txt" || rc=' "$wf"; then echo "ok   gate exit status survives the tee pipeline"; else echo "FAIL gate exit status is lost in the tee pipeline"; fail=1; fi
 if grep -q 'del(."$schema")' "$wf" && grep -q 'jq -ce .del(."\$schema"). .ai/review-output.schema.json)" || {' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
+# Re-run after the Codex state comment (no review event fires in the no-findings case).
+rr="$root/.github/workflows/ai-review-rerun.yml"
+chk() { if [[ -f "$rr" ]] && grep -qE -- "$2" "$rr"; then echo "ok   rerun workflow: $1"; else echo "FAIL rerun workflow: $1"; fail=1; fi; }
+chk "issue_comment trigger" '^  issue_comment:$'
+chk "created and edited comments" '^    types: \[created, edited\]$'
+chk "PR comments only" "github\.event\.issue\.pull_request"
+chk "connector bot only" "github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'"
+chk "state comments only" "contains\(github\.event\.comment\.body, 'codex-review-state:v1'\)"
+chk "actions: write" '^  actions: write$'
+chk "pull-requests: read" '^  pull-requests: read$'
+chk "contents: read" '^  contents: read$'
+chk "re-runs the ai-review workflow" 'gh run list .*--workflow ai-review\.yml --commit'
+if [[ -f "$rr" ]] && [[ "$(grep -cE '^  [a-z-]+: (read|write|none)$' "$rr")" == 3 ]] && ! grep -qE 'pull_request\.head|refs/pull|github\.head_ref' "$rr"; then
+  echo "ok   rerun workflow: no other permission, nothing from the PR checked out"; else echo "FAIL rerun workflow: extra permission or PR ref"; fail=1; fi
 exit $fail

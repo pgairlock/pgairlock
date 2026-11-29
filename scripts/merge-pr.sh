@@ -9,7 +9,7 @@ set -euo pipefail
 pr="$1"
 # GitHub computes mergeability lazily (UNKNOWN right after the base branch moves): poll briefly, never treat UNKNOWN as mergeable.
 for ((attempt = 0; ; attempt++)); do
-  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName)"
+  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName,files,changedFiles)"
   [[ "$(jq -r .mergeable <<<"$j")" != "UNKNOWN" || attempt -ge ${PGAIRLOCK_MERGEABLE_POLLS:-12} ]] && break
   sleep "${PGAIRLOCK_MERGEABLE_WAIT:-5}"
 done
@@ -28,7 +28,13 @@ j="$(jq '.statusCheckRollup |= (
 labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .isDraft <<<"$j")" == "false" ]] || { echo "refuse: draft"; exit 1; }
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
-bad="$(jq -r '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))] | length' <<<"$j")"
+# A trusted maintainer marker (posted after a documented triage, W10/W11) overrides a failed AI review run only;
+# every other check must still be green.
+trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
+n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
+      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
+bad="$(jq -r --argjson override "$n" '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))
+      | select(($override > 0 and ((.name // .context) | test("^(ai-review|ai-review prepare|claude-review)$"))) | not)] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
 # Branch rulesets are unavailable for private repositories on the free plan, so required checks are enforced here.
 required=("build + unit" "integration (postgres 17)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
@@ -41,13 +47,22 @@ done
 #   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
 # A push after review invalidates them. Maintainer policy (since v0.1): one Codex review is the gate for every change;
 # a second-reviewer marker is accepted as information but never replaces the Codex approval.
-trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
-n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
-      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
 # Change type comes from exactly one maintainer-set label change:{reuse,combine,expand,new}.
 ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$j")"
 [[ "$ct" =~ ^change:(reuse|combine|expand|new)$ ]] || { echo "refuse: exactly one change:* label required (have '${ct}')"; exit 1; }
-(( n >= 1 )) || { echo "refuse: needs a trusted Codex approval for head $head_sha"; exit 1; }
+# Since #114 the review runs in CI: a green `ai-review` check on the head (cross-family reviewer, W7) is the approval.
+# A trusted maintainer marker remains the explicit override after a documented triage (W10/W11).
+# Only a check run produced by the ai-review workflow counts; a commit status or a same-name check from another
+# workflow cannot approve (statuses can be posted by any integration with statuses: write).
+ai="$(jq '[.statusCheckRollup[] | select((.__typename // "") == "CheckRun" and .name == "ai-review" and (.workflowName // "") == "ai-review")
+      | select(.conclusion == "SUCCESS")] | length' <<<"$j")"
+# A PR that changes a workflow could redefine the check it is judged by, so a green ai-review check alone
+# never approves it: such a PR needs the trusted maintainer marker.
+# Fail closed: the GraphQL file list is capped (100 entries), so an incomplete or missing list counts as a workflow change.
+wf="$(jq 'if (.files | type) != "array" or (.changedFiles | type) != "number" or (.files | length) < .changedFiles then 1
+          else [.files[].path | select(startswith(".github/workflows/"))] | length end' <<<"$j")"
+(( wf == 0 || n >= 1 )) || { echo "refuse: PR changes .github/workflows; needs a trusted maintainer marker"; exit 1; }
+(( n >= 1 || ai >= 1 )) || { echo "refuse: needs a green ai-review check or a trusted review marker for head $head_sha"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
 # Stacked PRs: retarget children to this PR's base BEFORE the head branch is deleted, otherwise GitHub closes them
 # (and a closed PR whose head was later force-pushed cannot be reopened).
