@@ -1,0 +1,423 @@
+package plan
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/proof"
+)
+
+// Operation is the classified operation of a statement (rehearsal spec, operation table).
+type Operation string
+
+const (
+	CreateIndex               Operation = "create_index"
+	CreateIndexConcurrently   Operation = "create_index_concurrently"
+	AddColumnOp               Operation = "add_column" // nullable or with a default
+	AddColumnNotNullNoDefault Operation = "add_column_not_null_no_default"
+	SetNotNullOp              Operation = "set_not_null"
+	AddCheckOp                Operation = "add_check"
+	AddCheckNotValid          Operation = "add_check_not_valid"
+	AddFK                     Operation = "add_fk"
+	AddFKNotValid             Operation = "add_fk_not_valid"
+	ValidateConstraintOp      Operation = "validate_constraint"
+	RenameOp                  Operation = "rename"
+	DropColumnOp              Operation = "drop_column"
+	DropTableOp               Operation = "drop_table"
+	AlterTypeOp               Operation = "alter_type"
+	CreateTableOp             Operation = "create_table"
+	SetOp                     Operation = "set"
+	TransactionOp             Operation = "transaction"
+	Unknown                   Operation = "unknown"
+)
+
+// Lock is a table lock mode.
+type Lock string
+
+const (
+	LockNone                 Lock = ""
+	LockShareUpdateExclusive Lock = "SHARE UPDATE EXCLUSIVE"
+	LockShare                Lock = "SHARE"
+	LockShareRowExclusive    Lock = "SHARE ROW EXCLUSIVE"
+	LockAccessExclusive      Lock = "ACCESS EXCLUSIVE"
+)
+
+var lockRank = map[Lock]int{LockNone: 0, LockShareUpdateExclusive: 1, LockShare: 2, LockShareRowExclusive: 3, LockAccessExclusive: 4}
+
+// Required invariant kinds and attacks.
+const (
+	ReadStall     = "read_stall_budget"
+	WriteStall    = "write_stall_budget"
+	RowsPreserved = "rows_preserved"
+	DataPreserved = "data_preserved"
+	ATK001        = "ATK-001"
+	ATK003        = "ATK-003"
+	ATK004        = "ATK-004"
+	ATK005a       = "ATK-005a"
+	ATK005b       = "ATK-005b"
+	// Understood is required by every statement the plan does not understand
+	// (Statement.Proof). No evidence can satisfy it: undeclared it is
+	// unchecked, declared its kind cannot be verified by code. Either way the
+	// proof is amber, never green.
+	Understood = "statement_understood"
+)
+
+// rule is one row of the operation table.
+type rule struct {
+	lock     Lock
+	requires []string
+}
+
+var table = map[Operation]rule{
+	CreateIndex:               {LockShare, []string{WriteStall, ATK005b}},
+	CreateIndexConcurrently:   {LockShareUpdateExclusive, []string{WriteStall, ATK003}},
+	AddColumnOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddColumnNotNullNoDefault: {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
+	SetNotNullOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
+	AddCheckOp:                {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddCheckNotValid:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddFK:                     {LockShareRowExclusive, []string{WriteStall}},
+	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall}},
+	ValidateConstraintOp:      {LockShareUpdateExclusive, []string{ReadStall, WriteStall}},
+	RenameOp:                  {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	DropColumnOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	DropTableOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+	AlterTypeOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
+}
+
+// Statement is a classified statement.
+type Statement struct {
+	parse.Statement
+	File       string
+	Operations []Operation // one per ALTER TABLE subcommand, else one
+	Operation  Operation   // Operations joined with "+"
+	Lock       Lock        // strongest lock of the statement
+	Subjects   []string    // existing tables the statement locks
+	Requires   []string    // invariant kinds and attack ids
+	NewTable   bool        // the table was created earlier in the same file (nothing to protect)
+	Unknown    bool        // the statement is not understood: the proof cannot be green
+	// InTransaction reports that the statement runs inside a transaction
+	// block: the file's own, or an explicit BEGIN in a no-transaction file.
+	InTransaction bool
+}
+
+// Finding is a plan-level problem with the file itself.
+type Finding struct {
+	Code      string
+	Statement int
+	Line      int
+	Message   string
+}
+
+// FileInfo describes the planned file.
+type FileInfo struct {
+	Name          string
+	Transactional bool
+	SHA           string
+}
+
+// Plan is the classified forward migration.
+type Plan struct {
+	File       FileInfo
+	Parsed     parse.File
+	Statements []Statement
+	Findings   []Finding
+}
+
+// Unknown reports whether any statement is not understood.
+func (p Plan) Unknown() bool {
+	return slices.ContainsFunc(p.Statements, func(s Statement) bool { return s.Unknown })
+}
+
+// Subjects returns every existing table the plan touches, in first-seen order.
+func (p Plan) Subjects() []string {
+	var out []string
+	for _, s := range p.Statements {
+		for _, t := range s.Subjects {
+			if !slices.Contains(out, t) {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// Requires reports whether any statement requires req.
+func (p Plan) Requires(req string) bool {
+	return slices.ContainsFunc(p.Statements, func(s Statement) bool { return slices.Contains(s.Requires, req) })
+}
+
+// constraint is a constraint added earlier in the file, for VALIDATE CONSTRAINT.
+type constraint struct {
+	op  parse.AlterOp
+	ref string // add_fk: referenced table
+}
+
+// state is what earlier statements of the file established.
+type state struct {
+	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
+	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
+	searchPath  bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
+	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
+	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
+	txnBroken   bool                  // transaction control in the middle of the file: nothing later is known
+}
+
+// Options are facts about the rehearsal environment the plan cannot see.
+type Options struct {
+	// PublicSearchPath: rehearsal confirmed that current_schemas(false) of
+	// the rehearsal role is exactly {public}, so an unqualified name means
+	// public.<name>. Without it unqualified names are unresolved (unknown).
+	PublicSearchPath bool
+}
+
+// Build classifies every statement of the parsed file with no confirmed
+// environment: unqualified names are unresolved.
+func Build(f parse.File) Plan { return BuildWith(f, Options{}) }
+
+// BuildWith classifies every statement of the parsed file.
+func BuildWith(f parse.File, o Options) Plan {
+	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
+	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
+	explicit := false // inside an explicit BEGIN of a no-transaction file
+	last := len(f.Statements) - 1
+	onlySettings := true // every statement so far is SET or RESET
+	for i, ps := range f.Statements {
+		s := classify(ps, &st)
+		// Only a leading BEGIN (only SET/RESET before it) and a trailing
+		// COMMIT are modeled. Any other
+		// transaction control (COMMIT or ROLLBACK in the middle, AND CHAIN,
+		// SAVEPOINT, ROLLBACK TO, RELEASE, PREPARE …) can undo DDL and
+		// settings the plan already counted, so it and every later
+		// statement are unknown (fail safe instead of modeling rollback).
+		if ps.Kind == parse.KindTransaction && !modeledTxn(ps, i, last, onlySettings) {
+			st.txnBroken = true
+			s.Unknown = true
+		}
+		onlySettings = onlySettings && ps.Kind == parse.KindSet
+		s.File = f.Name
+		s.InTransaction = p.File.Transactional || explicit
+		if ps.Kind == parse.KindTransaction && !p.File.Transactional {
+			switch ps.Txn {
+			case "begin":
+				explicit = true
+			case "commit", "rollback":
+				explicit = ps.Chain // AND CHAIN opens the next transaction at once
+			}
+		}
+		// Only a create the plan understands exempts its table: never a
+		// temporary table, an unresolved name or an unsupported form.
+		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" && !s.Unknown {
+			st.created[ps.Table] = true
+		}
+		if ps.Kind == parse.KindCreateTable && ps.Create != nil && ps.Create.Temp {
+			st.temp[relName(ps.Table)] = true
+		}
+		// A renamed table no longer has a known identity under either name:
+		// the exemption ends for both (fail safe instead of tracking identity).
+		if ps.Kind == parse.KindRename && ps.Rename != nil && ps.Rename.Object == "table" {
+			schema, _, _ := strings.Cut(ps.Table, ".")
+			delete(st.created, ps.Table)
+			delete(st.created, schema+"."+ps.Rename.To)
+		}
+		if s.Operation == CreateIndexConcurrently && s.InTransaction {
+			msg := "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader
+			if !p.File.Transactional {
+				msg = "CREATE INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
+			}
+			p.Findings = append(p.Findings, Finding{Code: "concurrently_in_transaction", Statement: s.N, Line: s.Line, Message: msg})
+		}
+		p.Statements = append(p.Statements, s)
+	}
+	return p
+}
+
+func constraintKey(table, name string) string { return table + "\x00" + name }
+
+func classify(ps parse.Statement, st *state) Statement {
+	s := Statement{Statement: ps}
+	var subjects []string
+	unresolved := false
+	switch ps.Kind {
+	case parse.KindIndex:
+		op := CreateIndex
+		if ps.Index.Concurrent {
+			op = CreateIndexConcurrently
+		}
+		s.Operations, subjects = []Operation{op}, []string{ps.Table}
+	case parse.KindAlterTable:
+		subjects = []string{ps.Table}
+		for _, c := range ps.Alter {
+			op := alterOp(c) // an inline constraint of an added column is its own entry
+			ref := c.RefTable
+			if c.Op == parse.ValidateConstraint {
+				k, ok := st.constraints[constraintKey(ps.Table, c.Name)]
+				switch {
+				case !ok:
+					unresolved = true // its kind, and so its locks, are not known
+				case k.op == parse.AddForeignKey:
+					ref = k.ref
+				}
+			}
+			s.Operations = append(s.Operations, op)
+			if ref != "" && !slices.Contains(subjects, ref) {
+				subjects = append(subjects, ref)
+			}
+		}
+		for _, c := range ps.Alter {
+			if (c.Op == parse.AddForeignKey || c.Op == parse.AddCheck || c.Op == parse.AddOtherConstraint) && c.Name != "" {
+				st.constraints[constraintKey(ps.Table, c.Name)] = constraint{op: c.Op, ref: c.RefTable}
+			}
+		}
+	case parse.KindRename:
+		if ps.Rename.Object == "table" || ps.Rename.Object == "column" {
+			s.Operations, subjects = []Operation{RenameOp}, []string{ps.Table}
+		} else {
+			s.Operations = []Operation{Unknown}
+		}
+	case parse.KindDrop:
+		if ps.Drop.Object == "table" {
+			s.Operations, subjects = []Operation{DropTableOp}, ps.Drop.Names
+		} else {
+			s.Operations = []Operation{Unknown}
+		}
+	case parse.KindSet:
+		s.Operations = []Operation{SetOp}
+		// Any search_path change (SET, SET LOCAL, RESET, TO DEFAULT) leaves
+		// later unqualified names unresolved for the rest of the file: RESET
+		// and ROLLBACK restore values the plan cannot know (fail safe).
+		// RESET ALL, SET/RESET ROLE and SET/RESET SESSION AUTHORIZATION can
+		// change the effective path too ("$user" is the new role's schema).
+		switch strings.ToLower(ps.Set.Name) {
+		case "search_path", "all", "role", "session_authorization":
+			st.searchPath = true
+		}
+	case parse.KindTransaction:
+		s.Operations = []Operation{TransactionOp}
+	case parse.KindCreateTable:
+		s.Operations = []Operation{CreateTableOp}
+		if ct := ps.Create; ct != nil {
+			if ct.Unsupported != "" {
+				s.Operations = append(s.Operations, Unknown)
+			}
+			if len(ct.Refs) > 0 { // a foreign key locks each referenced table
+				s.Operations = append(s.Operations, AddFK)
+				subjects = append(subjects, ct.Refs...)
+			}
+		}
+	default:
+		s.Operations = []Operation{Unknown}
+	}
+
+	// An unqualified name is public only with a confirmed {public}
+	// search_path that the file has not touched since.
+	if ps.Ambiguous != "" || st.txnBroken || (ps.Unqualified && (!st.publicPath || st.searchPath)) {
+		unresolved = true
+	}
+	// pg_temp is searched first: after a temporary table of a name, an
+	// unqualified reference to that name may mean the temporary table.
+	if ps.Unqualified && len(st.temp) > 0 {
+		for _, n := range append([]string{ps.Table}, subjects...) {
+			if st.temp[relName(n)] {
+				unresolved = true
+			}
+		}
+	}
+	var names []string
+	for _, op := range s.Operations {
+		names = append(names, string(op))
+		if op == Unknown {
+			s.Unknown = true
+		}
+		r := table[op]
+		if lockRank[r.lock] > lockRank[s.Lock] {
+			s.Lock = r.lock
+		}
+		for _, q := range r.requires {
+			if !slices.Contains(s.Requires, q) {
+				s.Requires = append(s.Requires, q)
+			}
+		}
+	}
+	s.Operation = Operation(strings.Join(names, "+"))
+	if unresolved {
+		s.Unknown = true
+	}
+
+	for _, t := range subjects {
+		if st.created[t] && !s.Unknown {
+			continue
+		}
+		s.Subjects = append(s.Subjects, t)
+	}
+	// NewTable: every subject was created earlier in this file.
+	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
+	if len(s.Subjects) == 0 {
+		s.Requires = nil
+	} else if len(s.Requires) > 0 {
+		s.Requires = append(s.Requires, RowsPreserved, DataPreserved)
+	}
+	return s
+}
+
+// modeledTxn reports whether a transaction statement is one the plan models,
+// without AND CHAIN: the leading BEGIN (the first transaction control, with
+// only SET/RESET before it, whose session settings stay in force for the
+// transaction) or COMMIT as the last statement.
+func modeledTxn(ps parse.Statement, i, last int, onlySettings bool) bool {
+	return !ps.Chain && ((ps.Txn == "begin" && onlySettings) || (ps.Txn == "commit" && i == last))
+}
+
+// relName is the relation name of a qualified schema.relname.
+func relName(q string) string {
+	if i := strings.LastIndex(q, "."); i >= 0 {
+		return q[i+1:]
+	}
+	return q
+}
+
+func alterOp(c parse.AlterCmd) Operation {
+	switch c.Op {
+	case parse.AddColumn:
+		if c.NotNull && !c.HasDefault {
+			return AddColumnNotNullNoDefault
+		}
+		return AddColumnOp
+	case parse.SetNotNull:
+		return SetNotNullOp
+	case parse.AddCheck:
+		if c.NotValid {
+			return AddCheckNotValid
+		}
+		return AddCheckOp
+	case parse.AddForeignKey:
+		if c.NotValid {
+			return AddFKNotValid
+		}
+		return AddFK
+	case parse.ValidateConstraint:
+		return ValidateConstraintOp
+	case parse.DropColumn:
+		return DropColumnOp
+	case parse.AlterType:
+		return AlterTypeOp
+	}
+	return Unknown
+}
+
+// Proof converts the statement to the proof contract. A statement the plan
+// does not understand keeps that in the contract: its operation is unknown and
+// it requires Understood, which no evidence satisfies, so the proof cannot be
+// green whatever was measured.
+func (s Statement) Proof() proof.Statement {
+	ps := proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: string(s.Lock), Operation: string(s.Operation),
+		Subjects: slices.Clone(s.Subjects), Requires: slices.Clone(s.Requires)}
+	if s.Unknown {
+		ps.Operation = string(Unknown)
+		if !slices.Contains(ps.Requires, Understood) {
+			ps.Requires = append(ps.Requires, Understood)
+		}
+	}
+	return ps
+}

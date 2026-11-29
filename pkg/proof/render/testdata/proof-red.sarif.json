@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "pgairlock",
+          "informationUri": "https://pgairlock.dev",
+          "version": "0.0.0-test",
+          "rules": [
+            {
+              "id": "ATK-005b",
+              "name": "ATK-005b",
+              "shortDescription": {
+                "text": "Attack ATK-005b broke an invariant"
+              },
+              "helpUri": "https://pgairlock.dev/docs/attacks/ATK-005b",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "PGA001",
+              "name": "index-without-concurrently",
+              "shortDescription": {
+                "text": "CREATE INDEX without CONCURRENTLY blocks writes"
+              },
+              "helpUri": "https://pgairlock.dev/docs/rules/PGA001",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            },
+            {
+              "id": "write_stall_budget",
+              "name": "write_stall_budget",
+              "shortDescription": {
+                "text": "Invariant write_stall_budget broken"
+              },
+              "helpUri": "https://pgairlock.dev/docs/invariants/write_stall_budget",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "PGA001",
+          "ruleIndex": 1,
+          "level": "error",
+          "message": {
+            "text": "CREATE INDEX without CONCURRENTLY holds SHARE and blocks writes. Use CREATE INDEX CONCURRENTLY in a -- pgairlock:no-transaction file."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "V2__idx.sql"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "pgairlockStatement/v1": "603fab3faf95633079cfc9b66f67a4fc35320586cb4e03ba5af5ba03d50a1dcd"
+          }
+        },
+        {
+          "ruleId": "write_stall_budget",
+          "ruleIndex": 2,
+          "level": "error",
+          "message": {
+            "text": "write_stall_budget.public.customer_interactions broken: write stall 1,580 ms vs budget 200 ms (O-7). evidence from this workload on this clone."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "V2__idx.sql"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "pgairlockStatement/v1": "269251ff8b9747234658c6c5278f4d2266a49e276478d26689d27818e58bfe94"
+          }
+        },
+        {
+          "ruleId": "ATK-005b",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "ATK-005b broke write_stall_budget.public.customer_interactions: Ran 16 writers during the index build, expected write stalls under 200 ms, got a 1580 ms stall with 37 blocked writers."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "V2__idx.sql"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "pgairlockStatement/v1": "c207e48d2b81edb9b5bfb099841f193131fd36affe4b15f87dcf2cc24df99855"
+          }
+        }
+      ]
+    }
+  ]
+}
