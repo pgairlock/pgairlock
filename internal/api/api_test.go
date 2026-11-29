@@ -175,6 +175,9 @@ func TestDeveloper_DBAActions403(t *testing.T) {
 		"set budget":        {"PUT", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey), map[string]any{"budget_ms": 500}},
 		"create connection": {"POST", fmt.Sprintf("/projects/%d/connections", w.pa.ID), map[string]any{"env": "x", "kind": "other", "dsn": "postgres://a:b@c/d"}},
 		"read audit":        {"GET", fmt.Sprintf("/projects/%d/audit", w.pa.ID), nil},
+		"delete budget":     {"DELETE", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey), nil},
+		"update connection": {"PATCH", fmt.Sprintf("/connections/%d", w.envA.ID), map[string]any{"env": "x"}},
+		"delete connection": {"DELETE", fmt.Sprintf("/connections/%d", w.envA.ID), nil},
 	} {
 		if r := dev.do(req[0].(string), req[1].(string), req[2]); r.Status != 403 || r.code() != "role_required_dba" {
 			t.Errorf("%s: %d %s", name, r.Status, r.Raw)
@@ -206,6 +209,10 @@ func TestAgentToken_Denied(t *testing.T) {
 		{"list connections", "GET", fmt.Sprintf("/projects/%d/connections", w.pa.ID), nil, "scope_denied"},
 		{"read audit", "GET", fmt.Sprintf("/projects/%d/audit", w.pa.ID), nil, "scope_denied"},
 		{"revoke token", "DELETE", fmt.Sprintf("/tokens/%d", w.agentAID), nil, "scope_denied"},
+		{"delete budget", "DELETE", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey), nil, "scope_denied"},
+		{"update connection", "PATCH", fmt.Sprintf("/connections/%d", w.envA.ID), map[string]any{"env": "x"}, "scope_denied"},
+		{"delete connection", "DELETE", fmt.Sprintf("/connections/%d", w.envA.ID), nil, "scope_denied"},
+		{"delete change", "DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", ch.ID, ch.Version), nil, "scope_denied"},
 		{"roles", "POST", "/roles", map[string]any{}, "scope_denied"},
 	}
 	for _, c := range cases {

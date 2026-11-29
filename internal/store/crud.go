@@ -1,0 +1,271 @@
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/pgairlock/pgairlock/internal/policy"
+)
+
+// ErrDuplicateEnv is an environment name already used in the project.
+var ErrDuplicateEnv = errors.New("store: an environment with this name already exists in the project")
+
+func duplicateEnv(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" {
+		return ErrDuplicateEnv
+	}
+	return err
+}
+
+// ChangeMeta is a title and intent edit; nil fields are unchanged.
+type ChangeMeta struct {
+	Title  *string
+	Intent *string
+}
+
+// draftWrite locks the project row (shared) and the change row, checks the
+// version (proof_changed) and the drafts-only rule, runs fn, bumps the version
+// and writes the audit row. Lock order: project, then change (approval spec).
+// A change that ever had a proof is not a draft, whatever its status.
+func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion int64, action string, allowed func(policy.Status, bool) error,
+	fn func(tx pgx.Tx, c Change) error) (Change, error) {
+	var out Change
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := lockProjectOf(ctx, tx, crID); err != nil {
+			return err
+		}
+		c, err := getChange(ctx, tx, crID, true)
+		if err != nil {
+			return err
+		}
+		if c.Version != expectedVersion {
+			return policy.Refuse(policy.CodeProofChanged)
+		}
+		var hadProof bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM proofs WHERE cr_id = $1)`, crID).Scan(&hadProof); err != nil {
+			return err
+		}
+		if err := allowed(c.Status, hadProof); err != nil {
+			return err
+		}
+		if err := fn(tx, c); err != nil {
+			return err
+		}
+		out = c
+		out.Version++
+		return audit(ctx, tx, a, AuditEntry{Action: action, ResourceKind: "change", ResourceID: id(crID), ProjectID: &c.ProjectID,
+			TeamID: &c.TeamID, ChangeID: &crID, BeforeStatus: string(c.Status), AfterStatus: string(c.Status)})
+	})
+	return out, err
+}
+
+// UpdateChangeMeta edits the title and intent of a draft. They are not manifest
+// inputs: the status is unchanged and no proof is affected.
+func (s *Store) UpdateChangeMeta(ctx context.Context, a Actor, crID, expectedVersion int64, m ChangeMeta) (Change, error) {
+	var updated Change
+	_, err := s.draftWrite(ctx, a, crID, expectedVersion, "change.update", policy.CanEditMetadata, func(tx pgx.Tx, c Change) error {
+		tag, err := tx.Exec(ctx, `UPDATE change_requests SET title = coalesce($2, title), intent = coalesce($3, intent),
+			version = version + 1, updated_at = now() WHERE id = $1 AND version = $4`, crID, m.Title, m.Intent, c.Version)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return policy.Refuse(policy.CodeProofChanged)
+		}
+		updated, err = getChange(ctx, tx, crID, false)
+		return err
+	})
+	return updated, err
+}
+
+// DeleteChange soft-deletes a draft (draft or linted). Afterwards every read answers not found.
+func (s *Store) DeleteChange(ctx context.Context, a Actor, crID, expectedVersion int64) error {
+	_, err := s.draftWrite(ctx, a, crID, expectedVersion, "change.delete", policy.CanDeleteDraft, func(tx pgx.Tx, c Change) error {
+		tag, err := tx.Exec(ctx, `UPDATE change_requests SET deleted_at = now(), version = version + 1, updated_at = now()
+			WHERE id = $1 AND version = $2 AND deleted_at IS NULL`, crID, c.Version)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return policy.Refuse(policy.CodeProofChanged)
+		}
+		return nil
+	})
+	return err
+}
+
+// GetConnection reads a connection (masked DSN) and its project's team.
+func (s *Store) GetConnection(ctx context.Context, connID int64) (Connection, int64, error) {
+	var c Connection
+	var teamID int64
+	err := s.pool.QueryRow(ctx, `SELECT c.id, c.project_id, c.env, c.kind, c.dsn_masked, coalesce(c.system_identifier,''), p.team_id
+		FROM connections c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, connID).
+		Scan(&c.ID, &c.ProjectID, &c.Env, &c.Kind, &c.DSNMasked, &c.SystemIdentifier, &teamID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, 0, ErrNotFound
+	}
+	return c, teamID, err
+}
+
+// ConnectionPatch changes an environment; nil fields are unchanged. The DSN is
+// sealed and never returned.
+type ConnectionPatch struct {
+	Env              *string
+	DSN              *string
+	SystemIdentifier *string
+}
+
+// UpdateConnection applies p and returns how many approvals it revoked. A new
+// DSN revokes every live (not yet executed) approval bound to the environment:
+// the change goes stale through the CAS stale write and each revoked approval
+// gets an approval.revoke audit row. A name or system identifier edit alone
+// revokes nothing; approvals keep the system identifier they recorded.
+func (s *Store) UpdateConnection(ctx context.Context, a Actor, connID int64, p ConnectionPatch) (Connection, int, error) {
+	var sealed []byte
+	var masked *string
+	if p.DSN != nil {
+		if s.opts.Sealer == nil {
+			return Connection{}, 0, errors.New("store: no sealer configured for connection secrets")
+		}
+		var err error
+		if sealed, err = s.opts.Sealer.Seal([]byte(*p.DSN)); err != nil {
+			return Connection{}, 0, err
+		}
+		m := MaskDSN(*p.DSN)
+		masked = &m
+	}
+	var out Connection
+	revoked := 0
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		// Lock order: project row (FOR UPDATE, as an input mutation; decisions hold it FOR SHARE), then change rows.
+		var projectID, teamID int64
+		err := tx.QueryRow(ctx, `SELECT p.id, p.team_id FROM projects p WHERE p.id = (SELECT project_id FROM connections WHERE id = $1)
+			FOR UPDATE OF p`, connID).Scan(&projectID, &teamID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `UPDATE connections c SET env = coalesce($2, c.env), dsn_enc = coalesce($3, c.dsn_enc),
+			dsn_masked = coalesce($4, c.dsn_masked), system_identifier = CASE WHEN $5::text IS NULL THEN c.system_identifier
+			ELSE nullif($5::text, '') END WHERE c.id = $1
+			RETURNING c.id, c.env, c.kind, c.dsn_masked, coalesce(c.system_identifier,'')`,
+			connID, p.Env, sealed, masked, p.SystemIdentifier).
+			Scan(&out.ID, &out.Env, &out.Kind, &out.DSNMasked, &out.SystemIdentifier)
+		if err != nil {
+			return duplicateEnv(err)
+		}
+		out.ProjectID = projectID
+		if err := audit(ctx, tx, a, AuditEntry{Action: "connection.update", ResourceKind: "connection", ResourceID: id(connID),
+			ProjectID: &projectID, TeamID: &teamID}); err != nil {
+			return err
+		}
+		if !policy.ConnectionEditRevokesApprovals(p.Env != nil, p.DSN != nil, p.SystemIdentifier != nil) {
+			return nil
+		}
+		revoked, err = revokeApprovalsOn(ctx, tx, a, connID, projectID, teamID)
+		return err
+	})
+	return out, revoked, err
+}
+
+type liveApproval struct{ id, crID int64 }
+
+// revokeApprovalsOn supersedes the live approvals bound to an environment: each
+// change goes stale through the CAS stale write (which supersedes its approvals
+// and marks its proofs stale), with one approval.revoke audit row per approval.
+func revokeApprovalsOn(ctx context.Context, tx pgx.Tx, a Actor, connID, projectID, teamID int64) (int, error) {
+	rows, err := tx.Query(ctx, `SELECT a.id, a.cr_id FROM approvals a WHERE a.environment_id = $1 AND a.superseded_at IS NULL
+		AND a.decision IN ('approved', 'approved_with_exception') ORDER BY a.cr_id, a.id`, connID)
+	if err != nil {
+		return 0, err
+	}
+	live, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (liveApproval, error) {
+		var l liveApproval
+		return l, r.Scan(&l.id, &l.crID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	revoked := 0
+	staled := map[int64]policy.Status{}
+	for _, l := range live {
+		before, done := staled[l.crID]
+		if !done {
+			c, err := getChange(ctx, tx, l.crID, true)
+			if err != nil {
+				return revoked, err
+			}
+			if !policy.ApprovalRevocable(c.Status) {
+				continue // executed (deployed) or already left the approved state
+			}
+			won, err := markStale(ctx, tx, c)
+			if err != nil {
+				return revoked, err
+			}
+			if !won {
+				return revoked, policy.Refuse(policy.CodeProofChanged)
+			}
+			before = c.Status
+			staled[l.crID] = before
+		}
+		crID := l.crID
+		if err := audit(ctx, tx, a, AuditEntry{Action: "approval.revoke", ResourceKind: "approval", ResourceID: id(l.id), ProjectID: &projectID,
+			TeamID: &teamID, ChangeID: &crID, BeforeStatus: string(before), AfterStatus: string(policy.Stale),
+			Reason: "connection_dsn_changed"}); err != nil {
+			return revoked, err
+		}
+		revoked++
+	}
+	return revoked, nil
+}
+
+// DeleteConnection removes an environment no approval points at
+// (approvals are never deleted): otherwise connection_in_use.
+func (s *Store) DeleteConnection(ctx context.Context, a Actor, connID int64) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		var projectID, teamID int64
+		err := tx.QueryRow(ctx, `SELECT c.project_id, p.team_id FROM connections c JOIN projects p ON p.id = c.project_id
+			WHERE c.id = $1 FOR UPDATE OF c`, connID).Scan(&projectID, &teamID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var used bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM approvals WHERE environment_id = $1)`, connID).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return policy.Refuse(policy.CodeConnectionInUse)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM connections WHERE id = $1`, connID); err != nil {
+			return err
+		}
+		return audit(ctx, tx, a, AuditEntry{Action: "connection.delete", ResourceKind: "connection", ResourceID: id(connID),
+			ProjectID: &projectID, TeamID: &teamID})
+	})
+}
+
+// DeleteBudget removes a lock budget: a manifest-input mutation like SetBudget
+// (inputs_rev + 1, the project's proofs stale through the same CAS stale write).
+func (s *Store) DeleteBudget(ctx context.Context, a Actor, projectID int64, invariant string) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		return s.mutateInputs(ctx, tx, a, projectID, "budget.delete", func() error {
+			tag, err := tx.Exec(ctx, `DELETE FROM lock_budgets WHERE project_id = $1 AND invariant = $2`, projectID, invariant)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return ErrNotFound
+			}
+			return nil
+		})
+	})
+}

@@ -50,6 +50,7 @@ const (
 	RouteBudgetSet       Route = "budget.set"
 	RouteChangePropose   Route = "change.propose" // create / edit change request, lint, rehearse, attack
 	RouteChangeRead      Route = "change.read"    // read changes, plans, proofs
+	RouteChangeDelete    Route = "change.delete"  // delete a draft (author or DBA; policy layer)
 	RouteDecide          Route = "change.decide"  // approve, approve with exception, reject
 	RouteApply           Route = "change.apply"   // P2, lab only
 	RouteTokenCreate     Route = "token.create"
@@ -61,7 +62,7 @@ const (
 // AllRoutes lists every matrix row; tests require a row per route.
 var AllRoutes = []Route{
 	RouteProjectRead, RouteProjectWrite, RouteConnectionList, RouteConnectionWrite, RouteBudgetRead, RouteBudgetSet,
-	RouteChangePropose, RouteChangeRead, RouteDecide, RouteApply, RouteTokenCreate, RouteTokenRevoke, RouteAuditRead,
+	RouteChangePropose, RouteChangeRead, RouteChangeDelete, RouteDecide, RouteApply, RouteTokenCreate, RouteTokenRevoke, RouteAuditRead,
 	RouteAdmin,
 }
 

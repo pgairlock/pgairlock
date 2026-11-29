@@ -10,8 +10,10 @@ package app
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/policy"
@@ -233,7 +235,11 @@ func (a *App) CreateConnection(ctx context.Context, p auth.Principal, in store.C
 	if in.Env == "" || in.DSN == "" {
 		return store.Connection{}, invalid("env and dsn are required")
 	}
-	return a.st.CreateConnection(ctx, a.actor(ctx, p), in)
+	c, err := a.st.CreateConnection(ctx, a.actor(ctx, p), in)
+	if errors.Is(err, store.ErrDuplicateEnv) {
+		return c, invalid("an environment with this name already exists in the project")
+	}
+	return c, err
 }
 
 func (a *App) Budgets(ctx context.Context, p auth.Principal, projectID int64) (map[string]int64, error) {
@@ -275,14 +281,110 @@ func validFiles(files []store.File) error {
 	return nil
 }
 
-func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title string, files []store.File) (store.Change, error) {
+// MaxIntent is the longest intent, in characters.
+const MaxIntent = 2000
+
+func validIntent(intent string) error {
+	if utf8.RuneCountInString(intent) > MaxIntent {
+		return invalid("intent is limited to 2000 characters")
+	}
+	return nil
+}
+
+func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, files []store.File) (store.Change, error) {
 	if err := a.authorizeProject(ctx, p, auth.RouteChangePropose, projectID); err != nil {
 		return store.Change{}, err
 	}
-	if err := validFiles(files); err != nil {
+	if err := errors.Join(validFiles(files), validIntent(intent)); err != nil {
+		return store.Change{}, invalid(err.Error())
+	}
+	return a.st.CreateChange(ctx, a.actor(ctx, p), store.ChangeInput{ProjectID: projectID, Title: title, Intent: intent, Files: files})
+}
+
+// authorOrDBA applies the author-or-DBA rule to a loaded change, auditing a refusal.
+func (a *App) authorOrDBA(ctx context.Context, p auth.Principal, r auth.Route, c store.Change) error {
+	// An agent:propose token never uses its owner's DBA role (authz: owner must be the author); a human
+	// token acts as its owner, DBA role included.
+	err := policy.AuthorOrDBA(c.AuthorOwner == p.UserID, !p.IsAgent() && p.Roles[c.TeamID] == store.RoleDBA)
+	if err != nil {
+		crID := c.ID
+		if aerr := a.st.RecordAudit(ctx, a.actor(ctx, p), store.AuditEntry{Action: string(r), ResourceKind: "change", ResourceID: strconv.FormatInt(c.ID, 10),
+			ProjectID: &c.ProjectID, TeamID: &c.TeamID, ChangeID: &crID, Result: "denied", ErrorCode: policy.CodeAuthorOrDBARequired}); aerr != nil {
+			return aerr
+		}
+	}
+	return err
+}
+
+// UpdateChangeMeta edits the title and intent of a draft (author or DBA).
+func (a *App) UpdateChangeMeta(ctx context.Context, p auth.Principal, id, expectedVersion int64, m store.ChangeMeta) (store.Change, error) {
+	c, err := a.authorizeChange(ctx, p, auth.RouteChangePropose, id)
+	if err != nil {
 		return store.Change{}, err
 	}
-	return a.st.CreateChange(ctx, a.actor(ctx, p), store.ChangeInput{ProjectID: projectID, Title: title, Files: files})
+	if err := a.authorOrDBA(ctx, p, auth.RouteChangePropose, c); err != nil {
+		return store.Change{}, err
+	}
+	if m.Intent != nil {
+		if err := validIntent(*m.Intent); err != nil {
+			return store.Change{}, err
+		}
+	}
+	return a.st.UpdateChangeMeta(ctx, a.actor(ctx, p), id, expectedVersion, m)
+}
+
+// DeleteChange deletes a draft (author or DBA; never an agent token).
+func (a *App) DeleteChange(ctx context.Context, p auth.Principal, id, expectedVersion int64) error {
+	c, err := a.authorizeChange(ctx, p, auth.RouteChangeDelete, id)
+	if err != nil {
+		return err
+	}
+	if err := a.authorOrDBA(ctx, p, auth.RouteChangeDelete, c); err != nil {
+		return err
+	}
+	return a.st.DeleteChange(ctx, a.actor(ctx, p), id, expectedVersion)
+}
+
+func (a *App) authorizeConnection(ctx context.Context, p auth.Principal, connID int64) error {
+	c, team, err := a.st.GetConnection(ctx, connID)
+	if errors.Is(err, store.ErrNotFound) {
+		return a.authorize(ctx, p, auth.RouteConnectionWrite, auth.Resource{})
+	}
+	if err != nil {
+		return err
+	}
+	return a.authorize(ctx, p, auth.RouteConnectionWrite, auth.Resource{Exists: true, ProjectID: c.ProjectID, TeamID: team})
+}
+
+// UpdateConnection changes an environment (DBA). The DSN is never returned.
+func (a *App) UpdateConnection(ctx context.Context, p auth.Principal, connID int64, patch store.ConnectionPatch) (store.Connection, int, error) {
+	if err := a.authorizeConnection(ctx, p, connID); err != nil {
+		return store.Connection{}, 0, err
+	}
+	if (patch.Env != nil && *patch.Env == "") || (patch.DSN != nil && *patch.DSN == "") {
+		return store.Connection{}, 0, invalid("env and dsn cannot be empty")
+	}
+	c, revoked, err := a.st.UpdateConnection(ctx, a.actor(ctx, p), connID, patch)
+	if errors.Is(err, store.ErrDuplicateEnv) {
+		return c, 0, invalid("an environment with this name already exists in the project")
+	}
+	return c, revoked, err
+}
+
+// DeleteConnection removes an environment (DBA) that no approval points at.
+func (a *App) DeleteConnection(ctx context.Context, p auth.Principal, connID int64) error {
+	if err := a.authorizeConnection(ctx, p, connID); err != nil {
+		return err
+	}
+	return a.st.DeleteConnection(ctx, a.actor(ctx, p), connID)
+}
+
+// DeleteBudget removes a lock budget (DBA); the project's proofs become stale.
+func (a *App) DeleteBudget(ctx context.Context, p auth.Principal, projectID int64, invariant string) error {
+	if err := a.authorizeProject(ctx, p, auth.RouteBudgetSet, projectID); err != nil {
+		return err
+	}
+	return a.st.DeleteBudget(ctx, a.actor(ctx, p), projectID, invariant)
 }
 
 func (a *App) ListChanges(ctx context.Context, p auth.Principal, projectID int64) ([]store.Change, error) {

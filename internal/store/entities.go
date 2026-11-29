@@ -286,7 +286,7 @@ func (s *Store) CreateConnection(ctx context.Context, a Actor, in ConnectionInpu
 		if err := tx.QueryRow(ctx, `INSERT INTO connections (project_id, env, kind, dsn_enc, dsn_masked, system_identifier)
 			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, in.ProjectID, in.Env, in.Kind, sealed, c.DSNMasked,
 			emptyNil(in.SystemIdentifier)).Scan(&c.ID); err != nil {
-			return err
+			return duplicateEnv(err)
 		}
 		return audit(ctx, tx, a, AuditEntry{Action: "connection.create", ResourceKind: "connection", ResourceID: id(c.ID),
 			ProjectID: &in.ProjectID})

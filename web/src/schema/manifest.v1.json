@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/manifest.v1.json",
+  "title": "pgairlock Manifest v1",
+  "description": "Everything that determines a rehearsal's outcome. manifest_sha = sha256 of the canonical JSON (sorted keys, no insignificant whitespace, rules and attacks sorted by id then version). Clone names and timestamps are deliberately absent: the same inputs on a different clone or day give the same sha.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "files", "golden_schema_sha", "fixture_seed", "workload_sha", "qps", "concurrency",
+    "rules", "attacks", "attack_params", "budgets", "server_version_num", "engine_version"
+  ],
+  "properties": {
+    "schema": { "const": "pgairlock.manifest/v1" },
+    "files": {
+      "description": "Migration files in execution order: the forward (V) file first, then the undo (U) file if any.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "role", "transactional", "sha"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "role": { "enum": ["forward", "undo"] },
+          "transactional": { "type": "boolean" },
+          "sha": { "description": "sha256 of the file bytes.", "$ref": "#/$defs/sha256" }
+        }
+      }
+    },
+    "golden_schema_sha": { "$ref": "#/$defs/sha256" },
+    "fixture_seed": { "type": "integer" },
+    "workload_sha": { "$ref": "#/$defs/sha256" },
+    "qps": { "type": "integer", "minimum": 0 },
+    "concurrency": { "type": "integer", "minimum": 1 },
+    "rules": { "description": "Lint rules used.", "$ref": "#/$defs/components" },
+    "attacks": { "description": "Attacks used.", "$ref": "#/$defs/components" },
+    "attack_params": {
+      "description": "Parameters per attack id.",
+      "type": "object",
+      "additionalProperties": { "$ref": "attack-params.v1.json" }
+    },
+    "budgets": {
+      "description": "Budget in milliseconds per invariant id.",
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "server_version_num": { "type": "integer", "minimum": 1 },
+    "engine_version": { "type": "string", "minLength": 1 }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

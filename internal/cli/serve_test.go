@@ -67,6 +67,18 @@ func TestServe_MigratesAndServes(t *testing.T) {
 	if code, body := get("/"); code != 200 || !strings.Contains(body, "console") {
 		t.Fatalf("web: %d %s", code, body)
 	}
+	// Same origin: the console route and the API answer from this server, with the security headers.
+	for _, path := range []string{"/console/changes/CR-1", "/openapi.json"} {
+		r, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != 200 || r.Header.Get("X-Frame-Options") != "DENY" ||
+			!strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") || r.Header.Get("Strict-Transport-Security") != "" {
+			t.Errorf("%s: %d headers %v", path, r.StatusCode, r.Header)
+		}
+	}
 	cancel()
 	select {
 	case code := <-done:

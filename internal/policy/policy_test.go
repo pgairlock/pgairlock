@@ -257,3 +257,36 @@ func TestErrorHTTPStatus(t *testing.T) {
 		t.Fatal("errors.Is must match on code")
 	}
 }
+
+// Delete and title/intent edits apply only to drafts (no proof yet): draft and linted.
+func TestDraftOnlyActions(t *testing.T) {
+	for _, s := range AllStatuses {
+		for _, hadProof := range []bool{false, true} {
+			want := ""
+			if (s != Draft && s != Linted) || hadProof {
+				want = CodeInvalidTransition
+			}
+			if got := code(CanDeleteDraft(s, hadProof)); got != want {
+				t.Errorf("delete from %s (had proof %v): %q, want %q", s, hadProof, got, want)
+			}
+			if got := code(CanEditMetadata(s, hadProof)); got != want {
+				t.Errorf("edit title/intent from %s (had proof %v): %q, want %q", s, hadProof, got, want)
+			}
+		}
+	}
+}
+
+func TestAuthorOrDBA(t *testing.T) {
+	cases := []struct {
+		author, dba bool
+		want        string
+	}{{true, false, ""}, {false, true, ""}, {true, true, ""}, {false, false, CodeAuthorOrDBARequired}}
+	for _, c := range cases {
+		if got := code(AuthorOrDBA(c.author, c.dba)); got != c.want {
+			t.Errorf("author=%v dba=%v: %q, want %q", c.author, c.dba, got, c.want)
+		}
+	}
+	if Refuse(CodeAuthorOrDBARequired).HTTP != 403 || Refuse(CodeConnectionInUse).HTTP != 409 {
+		t.Fatal("HTTP status of the new codes")
+	}
+}

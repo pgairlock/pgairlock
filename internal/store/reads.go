@@ -22,7 +22,7 @@ func (s *Store) ListProjects(ctx context.Context, teamIDs []int64) ([]Project, e
 // ListChanges returns a project's change requests, newest first.
 func (s *Store) ListChanges(ctx context.Context, projectID int64) ([]Change, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+changeCols+` FROM change_requests c JOIN projects p ON p.id = c.project_id
-		WHERE c.project_id = $1 ORDER BY c.id DESC`, projectID)
+		WHERE c.project_id = $1 AND c.deleted_at IS NULL ORDER BY c.id DESC`, projectID)
 	if err != nil {
 		return nil, err
 	}

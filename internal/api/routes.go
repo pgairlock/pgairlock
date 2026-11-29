@@ -36,22 +36,32 @@ type ConnectionView struct {
 	SystemIdentifier string `json:"system_identifier,omitempty"`
 }
 
+// ConnectionUpdateView is a connection after an edit and the number of live
+// approvals the edit revoked (a new DSN revokes those bound to the environment).
+type ConnectionUpdateView struct {
+	ConnectionView
+	RevokedApprovals int `json:"revoked_approvals"`
+}
+
 type ChangeView struct {
 	ID          int64         `json:"id"`
 	ProjectID   int64         `json:"project_id"`
 	Title       string        `json:"title"`
+	Intent      string        `json:"intent,omitempty" doc:"why, in the author's words; not a manifest input"`
 	Status      string        `json:"status"`
 	Version     int64         `json:"version"`
 	ManifestSHA string        `json:"manifest_sha,omitempty"`
 	ProofDigest string        `json:"proof_digest,omitempty"`
 	AuthorUser  *int64        `json:"author_user,omitempty"`
 	AuthorToken *int64        `json:"author_token,omitempty"`
+	AuthorOwner int64         `json:"author_owner" doc:"the author, or the owner of the token that authored it (R02)"`
+	UpdatedAt   time.Time     `json:"updated_at"`
 	Findings    []app.Finding `json:"findings,omitempty"`
 }
 
 func changeView(c store.Change) ChangeView {
-	return ChangeView{ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Status: string(c.Status), Version: c.Version,
-		ManifestSHA: c.ManifestSHA, ProofDigest: c.ProofDigest, AuthorUser: c.AuthorUser, AuthorToken: c.AuthorToken}
+	return ChangeView{ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Intent: c.Intent, Status: string(c.Status), Version: c.Version,
+		ManifestSHA: c.ManifestSHA, ProofDigest: c.ProofDigest, AuthorUser: c.AuthorUser, AuthorToken: c.AuthorToken, AuthorOwner: c.AuthorOwner, UpdatedAt: c.UpdatedAt}
 }
 
 type FileBody struct {
@@ -69,10 +79,16 @@ func toFiles(in []FileBody) []store.File {
 	return out
 }
 
-func fileViews(in []store.File) []FileBody {
-	out := make([]FileBody, len(in))
+// FileView is a stored migration file with the sha its manifest records.
+type FileView struct {
+	FileBody
+	SHA string `json:"sha"`
+}
+
+func fileViews(in []store.File) []FileView {
+	out := make([]FileView, len(in))
 	for i, f := range in {
-		out[i] = FileBody{Kind: f.Kind, Name: f.Name, SQL: string(f.Body), Transactional: f.Transactional}
+		out[i] = FileView{FileBody: FileBody{Kind: f.Kind, Name: f.Name, SQL: string(f.Body), Transactional: f.Transactional}, SHA: proof.FileSHA(f.Body)}
 	}
 	return out
 }
@@ -101,6 +117,28 @@ type decisionInput struct {
 	ID             int64  `path:"id"`
 	IdempotencyKey string `header:"Idempotency-Key" maxLength:"200"`
 	Body           decisionBody
+}
+
+type LoginData struct {
+	CSRFToken string    `json:"csrf_token" doc:"send as X-CSRF-Token on unsafe requests"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type MeData struct {
+	UserID       int64             `json:"user_id"`
+	Kind         string            `json:"kind"`
+	Scope        string            `json:"scope,omitempty"`
+	TokenProject int64             `json:"token_project,omitempty"`
+	Roles        map[string]string `json:"roles" doc:"team id → role"`
+	CSRFToken    string            `json:"csrf_token,omitempty"`
+}
+
+type TokenData struct {
+	ID        int64     `json:"id"`
+	Scope     string    `json:"scope"`
+	ProjectID int64     `json:"project_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Token     string    `json:"token" doc:"shown once; only its hash is stored"`
 }
 
 type DecisionView struct {
@@ -148,13 +186,9 @@ func (s *Server) routes() {
 			Password string `json:"password" minLength:"1"`
 		}
 	}
-	type loginData struct {
-		CSRFToken string    `json:"csrf_token" doc:"send as X-CSRF-Token on unsafe requests"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
 	type loginOut struct {
 		SetCookie http.Cookie `header:"Set-Cookie"`
-		Body      Env[loginData]
+		Body      Env[LoginData]
 	}
 	reg(s, http.MethodPost, "/sessions", "login", "Log in (session cookie)", 200, func(ctx context.Context, in *loginIn) (*loginOut, error) {
 		value, exp, err := s.app.Login(ctx, in.Body.Email, in.Body.Password)
@@ -163,7 +197,7 @@ func (s *Server) routes() {
 		}
 		c := auth.SessionCookie(value, exp)
 		c.Secure = !s.opts.InsecureCookies
-		return &loginOut{SetCookie: *c, Body: ok(ctx, loginData{CSRFToken: csrfToken(value), ExpiresAt: exp}, "").Body}, nil
+		return &loginOut{SetCookie: *c, Body: ok(ctx, LoginData{CSRFToken: csrfToken(value), ExpiresAt: exp}, "").Body}, nil
 	})
 	type logoutOut struct {
 		SetCookie http.Cookie `header:"Set-Cookie"`
@@ -181,17 +215,9 @@ func (s *Server) routes() {
 		c.Secure = !s.opts.InsecureCookies
 		return &logoutOut{SetCookie: *c, Body: ok(ctx, struct{}{}, "").Body}, nil
 	})
-	type meData struct {
-		UserID       int64             `json:"user_id"`
-		Kind         string            `json:"kind"`
-		Scope        string            `json:"scope,omitempty"`
-		TokenProject int64             `json:"token_project,omitempty"`
-		Roles        map[string]string `json:"roles" doc:"team id → role"`
-		CSRFToken    string            `json:"csrf_token,omitempty"`
-	}
-	reg(s, http.MethodGet, "/me", "me", "The authenticated principal", 200, func(ctx context.Context, _ *struct{}) (*Resp[meData], error) {
+	reg(s, http.MethodGet, "/me", "me", "The authenticated principal", 200, func(ctx context.Context, _ *struct{}) (*Resp[MeData], error) {
 		p := principal(ctx)
-		d := meData{UserID: p.UserID, Kind: string(p.Kind), Scope: p.Scope, TokenProject: p.TokenProject, Roles: map[string]string{}}
+		d := MeData{UserID: p.UserID, Kind: string(p.Kind), Scope: p.Scope, TokenProject: p.TokenProject, Roles: map[string]string{}}
 		for t, r := range p.Roles {
 			d.Roles[fmt.Sprint(t)] = r
 		}
@@ -283,19 +309,20 @@ func (s *Server) routes() {
 	type createChangeIn struct {
 		ID   int64 `path:"id"`
 		Body struct {
-			Title string     `json:"title,omitempty"`
-			Files []FileBody `json:"files" minItems:"1" maxItems:"2"`
+			Title  string     `json:"title,omitempty"`
+			Intent string     `json:"intent,omitempty" maxLength:"2000"`
+			Files  []FileBody `json:"files" minItems:"1" maxItems:"2"`
 		}
 	}
 	reg(s, http.MethodPost, "/projects/{id}/changes", "create-change", "Propose a change (V and optional U file)", 201, func(ctx context.Context, in *createChangeIn) (*Resp[ChangeView], error) {
-		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, toFiles(in.Body.Files))
+		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files))
 		return ok(ctx, changeView(c), fmt.Sprintf("pgairlock lint CR-%d", c.ID)), err
 	})
 	reg(s, http.MethodGet, "/changes/{id}", "get-change", "Read a change request", 200, func(ctx context.Context, in *idPath) (*Resp[ChangeView], error) {
 		c, err := s.app.GetChange(ctx, principal(ctx), in.ID)
 		return ok(ctx, changeView(c), ""), err
 	})
-	reg(s, http.MethodGet, "/changes/{id}/files", "get-change-files", "Migration files of a change", 200, func(ctx context.Context, in *idPath) (*Resp[[]FileBody], error) {
+	reg(s, http.MethodGet, "/changes/{id}/files", "get-change-files", "Migration files of a change", 200, func(ctx context.Context, in *idPath) (*Resp[[]FileView], error) {
 		fs, err := s.app.ChangeFiles(ctx, principal(ctx), in.ID)
 		return ok(ctx, fileViews(fs), ""), err
 	})
@@ -342,6 +369,64 @@ func (s *Server) routes() {
 		"Approve an amber proof with a reason (DBA, not the author); the proof stays amber", 200, decide(policy.ApproveWithException))
 	reg(s, http.MethodPost, "/changes/{id}/reject", "reject-change", "Reject a rehearsed change (DBA)", 200, decide(policy.Reject))
 
+	// drafts: title, intent and delete (author or DBA, draft or linted only)
+	type patchChangeIn struct {
+		ID   int64 `path:"id"`
+		Body struct {
+			ExpectedVersion int64   `json:"expected_version" minimum:"1"`
+			Title           *string `json:"title,omitempty" doc:"unchanged when absent"`
+			Intent          *string `json:"intent,omitempty" maxLength:"2000" doc:"unchanged when absent"`
+		}
+	}
+	reg(s, http.MethodPatch, "/changes/{id}", "update-change", "Edit the title or intent of a draft (author or DBA)", 200,
+		func(ctx context.Context, in *patchChangeIn) (*Resp[ChangeView], error) {
+			c, err := s.app.UpdateChangeMeta(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion, store.ChangeMeta{Title: in.Body.Title, Intent: in.Body.Intent})
+			return ok(ctx, changeView(c), ""), err
+		})
+	type deleteChangeIn struct {
+		ID              int64 `path:"id"`
+		ExpectedVersion int64 `query:"expected_version" minimum:"1" required:"true"`
+	}
+	reg(s, http.MethodDelete, "/changes/{id}", "delete-change", "Delete a draft (author or DBA; draft or linted only)", 200,
+		func(ctx context.Context, in *deleteChangeIn) (*Resp[struct{}], error) {
+			return ok(ctx, struct{}{}, ""), s.app.DeleteChange(ctx, principal(ctx), in.ID, in.ExpectedVersion)
+		})
+
+	// connection update and delete (DBA); the DSN is never returned
+	type patchConnIn struct {
+		ID   int64 `path:"id"`
+		Body struct {
+			Env              *string `json:"env,omitempty" minLength:"1"`
+			DSN              *string `json:"dsn,omitempty" minLength:"1" doc:"encrypted at rest; never returned"`
+			SystemIdentifier *string `json:"system_identifier,omitempty" doc:"empty clears it"`
+		}
+	}
+	reg(s, http.MethodPatch, "/connections/{id}", "update-connection", "Change an environment (DBA); a new DSN revokes its live approvals", 200,
+		func(ctx context.Context, in *patchConnIn) (*Resp[ConnectionUpdateView], error) {
+			c, revoked, err := s.app.UpdateConnection(ctx, principal(ctx), in.ID, store.ConnectionPatch{Env: in.Body.Env, DSN: in.Body.DSN,
+				SystemIdentifier: in.Body.SystemIdentifier})
+			return ok(ctx, ConnectionUpdateView{ConnectionView: ConnectionView{ID: c.ID, Env: c.Env, Kind: c.Kind, DSN: c.DSNMasked,
+				SystemIdentifier: c.SystemIdentifier}, RevokedApprovals: revoked}, ""), err
+		})
+	reg(s, http.MethodDelete, "/connections/{id}", "delete-connection", "Remove an environment no approval points at (DBA)", 200,
+		func(ctx context.Context, in *idPath) (*Resp[struct{}], error) {
+			return ok(ctx, struct{}{}, ""), s.app.DeleteConnection(ctx, principal(ctx), in.ID)
+		})
+
+	type budgetPath struct {
+		ID        int64  `path:"id"`
+		Invariant string `path:"invariant"`
+	}
+	reg(s, http.MethodDelete, "/projects/{id}/budgets/{invariant}", "delete-budget", "Remove a lock budget (DBA); makes proofs of the project stale", 200,
+		func(ctx context.Context, in *budgetPath) (*Resp[map[string]int64], error) {
+			p := principal(ctx)
+			if err := s.app.DeleteBudget(ctx, p, in.ID, in.Invariant); err != nil {
+				return nil, err
+			}
+			b, err := s.app.Budgets(ctx, p, in.ID)
+			return ok(ctx, b, ""), err
+		})
+
 	// tokens and audit
 	type createTokenIn struct {
 		ID   int64 `path:"id"`
@@ -351,17 +436,10 @@ func (s *Server) routes() {
 			ExpiresInHours int    `json:"expires_in_hours" minimum:"1" maximum:"2160"`
 		}
 	}
-	type tokenData struct {
-		ID        int64     `json:"id"`
-		Scope     string    `json:"scope"`
-		ProjectID int64     `json:"project_id"`
-		ExpiresAt time.Time `json:"expires_at"`
-		Token     string    `json:"token" doc:"shown once; only its hash is stored"`
-	}
-	reg(s, http.MethodPost, "/projects/{id}/tokens", "create-token", "Create an API token owned by the caller", 201, func(ctx context.Context, in *createTokenIn) (*Resp[tokenData], error) {
+	reg(s, http.MethodPost, "/projects/{id}/tokens", "create-token", "Create an API token owned by the caller", 201, func(ctx context.Context, in *createTokenIn) (*Resp[TokenData], error) {
 		exp := time.Now().Add(time.Duration(in.Body.ExpiresInHours) * time.Hour)
 		t, value, err := s.app.CreateToken(ctx, principal(ctx), in.ID, in.Body.Scope, in.Body.Name, exp)
-		return ok(ctx, tokenData{ID: t.ID, Scope: t.Scope, ProjectID: t.ProjectID, ExpiresAt: t.ExpiresAt, Token: value}, ""), err
+		return ok(ctx, TokenData{ID: t.ID, Scope: t.Scope, ProjectID: t.ProjectID, ExpiresAt: t.ExpiresAt, Token: value}, ""), err
 	})
 	reg(s, http.MethodDelete, "/tokens/{id}", "revoke-token", "Revoke a token (owner, or a DBA of the team)", 200, func(ctx context.Context, in *idPath) (*Resp[struct{}], error) {
 		return ok(ctx, struct{}{}, ""), s.app.RevokeToken(ctx, principal(ctx), in.ID)

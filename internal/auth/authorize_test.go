@@ -51,6 +51,7 @@ var matrix = map[Route][4]string{
 	RouteBudgetSet:       {role, ok, scope, role},
 	RouteChangePropose:   {ok, ok, ok, ok},
 	RouteChangeRead:      {ok, ok, ok, ok},
+	RouteChangeDelete:    {ok, ok, scope, ok}, // author or DBA and drafts only: checked by the policy layer
 	RouteDecide:          {role, ok, noApp, role},
 	RouteApply:           {role, ok, scope, role},
 	RouteTokenCreate:     {ok, ok, scope, ok},

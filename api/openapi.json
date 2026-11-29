@@ -170,6 +170,11 @@
       "ChangeView": {
         "additionalProperties": false,
         "properties": {
+          "author_owner": {
+            "description": "the author, or the owner of the token that authored it (R02)",
+            "format": "int64",
+            "type": "integer"
+          },
           "author_token": {
             "format": "int64",
             "type": "integer"
@@ -191,6 +196,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "intent": {
+            "description": "why, in the author's words; not a manifest input",
+            "type": "string"
+          },
           "manifest_sha": {
             "type": "string"
           },
@@ -207,6 +216,10 @@
           "title": {
             "type": "string"
           },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "version": {
             "format": "int64",
             "type": "integer"
@@ -217,7 +230,43 @@
           "project_id",
           "title",
           "status",
-          "version"
+          "version",
+          "author_owner",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ConnectionUpdateView": {
+        "additionalProperties": false,
+        "properties": {
+          "dsn": {
+            "description": "masked; the secret is never returned",
+            "type": "string"
+          },
+          "env": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "revoked_approvals": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "system_identifier": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revoked_approvals",
+          "id",
+          "env",
+          "kind",
+          "dsn"
         ],
         "type": "object"
       },
@@ -263,6 +312,10 @@
               "array",
               "null"
             ]
+          },
+          "intent": {
+            "maxLength": 2000,
+            "type": "string"
           },
           "title": {
             "type": "string"
@@ -456,6 +509,53 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ChangeView"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/Diagnostics"
+          },
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "hints": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_action": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "recovery": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data",
+          "error",
+          "recovery",
+          "hints",
+          "diagnostics"
+        ],
+        "type": "object"
+      },
+      "EnvConnectionUpdateView": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConnectionUpdateView"
           },
           "diagnostics": {
             "$ref": "#/components/schemas/Diagnostics"
@@ -751,12 +851,12 @@
         ],
         "type": "object"
       },
-      "EnvListFileBody": {
+      "EnvListFileView": {
         "additionalProperties": false,
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/FileBody"
+              "$ref": "#/components/schemas/FileView"
             },
             "type": [
               "array",
@@ -857,7 +957,7 @@
         ],
         "type": "object"
       },
-      "EnvLoginData·2": {
+      "EnvLoginData": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -955,7 +1055,7 @@
         ],
         "type": "object"
       },
-      "EnvMeData·5": {
+      "EnvMeData": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -1147,7 +1247,7 @@
         "additionalProperties": false,
         "type": "object"
       },
-      "EnvTokenData·13": {
+      "EnvTokenData": {
         "additionalProperties": false,
         "properties": {
           "data": {
@@ -1306,6 +1406,41 @@
           }
         },
         "required": [
+          "kind",
+          "name",
+          "sql",
+          "transactional"
+        ],
+        "type": "object"
+      },
+      "FileView": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "V",
+              "U"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "sql": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "transactional": {
+            "description": "false for a -- pgairlock:no-transaction file",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sha",
           "kind",
           "name",
           "sql",
@@ -1503,6 +1638,48 @@
           "started_at",
           "sha"
         ],
+        "type": "object"
+      },
+      "PatchChangeInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "intent": {
+            "description": "unchanged when absent",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "title": {
+            "description": "unchanged when absent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "type": "object"
+      },
+      "PatchConnInBody": {
+        "additionalProperties": false,
+        "properties": {
+          "dsn": {
+            "description": "encrypted at rest; never returned",
+            "minLength": 1,
+            "type": "string"
+          },
+          "env": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "system_identifier": {
+            "description": "empty clears it",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "ProjectView": {
@@ -1889,6 +2066,54 @@
   "openapi": "3.1.0",
   "paths": {
     "/changes/{id}": {
+      "delete": {
+        "operationId": "delete-change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "expected_version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvStruct {}"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a draft (author or DBA; draft or linted only)"
+      },
       "get": {
         "operationId": "get-change",
         "parameters": [
@@ -1925,6 +2150,53 @@
           }
         },
         "summary": "Read a change request"
+      },
+      "patch": {
+        "operationId": "update-change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchChangeInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvChangeView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Edit the title or intent of a draft (author or DBA)"
       }
     },
     "/changes/{id}/approve": {
@@ -2060,7 +2332,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvListFileBody"
+                  "$ref": "#/components/schemas/EnvListFileView"
                 }
               }
             },
@@ -2321,6 +2593,92 @@
         "summary": "Reject a rehearsed change (DBA)"
       }
     },
+    "/connections/{id}": {
+      "delete": {
+        "operationId": "delete-connection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvStruct {}"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove an environment no approval points at (DBA)"
+      },
+      "patch": {
+        "operationId": "update-connection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchConnInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvConnectionUpdateView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Change an environment (DBA); a new DSN revokes its live approvals"
+      }
+    },
     "/me": {
       "get": {
         "operationId": "me",
@@ -2329,7 +2687,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvMeData·5"
+                  "$ref": "#/components/schemas/EnvMeData"
                 }
               }
             },
@@ -2531,6 +2889,51 @@
       }
     },
     "/projects/{id}/budgets/{invariant}": {
+      "delete": {
+        "operationId": "delete-budget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "invariant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvMapStringInt64"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Remove a lock budget (DBA); makes proofs of the project stale"
+      },
       "put": {
         "operationId": "set-budget",
         "parameters": [
@@ -2788,7 +3191,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvTokenData·13"
+                  "$ref": "#/components/schemas/EnvTokenData"
                 }
               }
             },
@@ -2826,7 +3229,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvLoginData·2"
+                  "$ref": "#/components/schemas/EnvLoginData"
                 }
               }
             },

@@ -19,6 +19,7 @@ type Change struct {
 	ProjectID   int64
 	TeamID      int64
 	Title       string
+	Intent      string
 	AuthorUser  *int64
 	AuthorToken *int64
 	AuthorOwner int64
@@ -26,6 +27,7 @@ type Change struct {
 	Version     int64
 	ManifestSHA string
 	ProofDigest string
+	UpdatedAt   time.Time
 }
 
 // File is a migration file of a change: V (forward) or U (undo).
@@ -39,6 +41,7 @@ type File struct {
 type ChangeInput struct {
 	ProjectID int64
 	Title     string
+	Intent    string
 	Files     []File
 }
 
@@ -57,14 +60,14 @@ type Approval struct {
 	SupersededAt     *time.Time
 }
 
-const changeCols = `c.id, c.project_id, p.team_id, c.title, c.author_user, c.author_token, c.author_owner, c.status,
-	c.version, coalesce(c.manifest_sha,''), coalesce(c.proof_digest,'')`
+const changeCols = `c.id, c.project_id, p.team_id, c.title, c.intent, c.author_user, c.author_token, c.author_owner, c.status,
+	c.version, coalesce(c.manifest_sha,''), coalesce(c.proof_digest,''), c.updated_at`
 
 func scanChange(r pgx.Row) (Change, error) {
 	var c Change
 	var st string
-	err := r.Scan(&c.ID, &c.ProjectID, &c.TeamID, &c.Title, &c.AuthorUser, &c.AuthorToken, &c.AuthorOwner, &st,
-		&c.Version, &c.ManifestSHA, &c.ProofDigest)
+	err := r.Scan(&c.ID, &c.ProjectID, &c.TeamID, &c.Title, &c.Intent, &c.AuthorUser, &c.AuthorToken, &c.AuthorOwner, &st,
+		&c.Version, &c.ManifestSHA, &c.ProofDigest, &c.UpdatedAt)
 	c.Status = policy.Status(st)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
@@ -73,7 +76,8 @@ func scanChange(r pgx.Row) (Change, error) {
 }
 
 func getChange(ctx context.Context, q Querier, crID int64, forUpdate bool) (Change, error) {
-	sql := `SELECT ` + changeCols + ` FROM change_requests c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`
+	sql := `SELECT ` + changeCols + ` FROM change_requests c JOIN projects p ON p.id = c.project_id
+		WHERE c.id = $1 AND c.deleted_at IS NULL`
 	if forUpdate {
 		sql += ` FOR UPDATE OF c`
 	}
@@ -134,8 +138,8 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 			user = nullable(a.UserID)
 		}
 		var crID int64
-		if err := tx.QueryRow(ctx, `INSERT INTO change_requests (project_id, title, author_user, author_token, author_owner)
-			VALUES ($1,$2,$3,$4,$5) RETURNING id`, in.ProjectID, in.Title, user, token, a.UserID).Scan(&crID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO change_requests (project_id, title, intent, author_user, author_token, author_owner)
+			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, in.ProjectID, in.Title, in.Intent, user, token, a.UserID).Scan(&crID); err != nil {
 			return err
 		}
 		if err := writeFiles(ctx, tx, crID, in.Files); err != nil {
@@ -276,7 +280,7 @@ func (s *Store) mutateInputs(ctx context.Context, tx pgx.Tx, a Actor, projectID 
 		return err
 	}
 	rows, err := tx.Query(ctx, `SELECT id, status, version, coalesce(proof_digest, '') FROM change_requests
-		WHERE project_id = $1 FOR UPDATE`, projectID)
+		WHERE project_id = $1 AND deleted_at IS NULL FOR UPDATE`, projectID)
 	if err != nil {
 		return err
 	}

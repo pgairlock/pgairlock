@@ -15,9 +15,13 @@ import (
 	"github.com/pgairlock/pgairlock/internal/store"
 )
 
-// ids are one team's resources.
+// ids are one team's resources. Destructive routes act on their own
+// resources (doomed*) so the positive control of a delete does not remove
+// what later routes need.
 type ids struct {
-	project, change, token int64
+	project, change, token, connection int64
+	doomedChange, doomedConnection     int64
+	doomedBudget                       string
 }
 
 // idorRoute is one route with a resource id. path and body are built from ids.
@@ -61,6 +65,12 @@ func idorRoutes() []idorRoute {
 		{"POST", "/changes/{id}/approve-with-exception", c("/changes/%d/approve-with-exception"), decision},
 		{"POST", "/changes/{id}/reject", c("/changes/%d/reject"), decision},
 		{"DELETE", "/tokens/{id}", func(i ids) string { return fmt.Sprintf("/tokens/%d", i.token) }, none},
+		{"PATCH", "/changes/{id}", c("/changes/%d"), func(ids) any { return map[string]any{"expected_version": 1, "title": "renamed"} }},
+		{"DELETE", "/changes/{id}", func(i ids) string { return fmt.Sprintf("/changes/%d?expected_version=1", i.doomedChange) }, none},
+		{"PATCH", "/connections/{id}", func(i ids) string { return fmt.Sprintf("/connections/%d", i.connection) },
+			func(ids) any { return map[string]any{"system_identifier": fmt.Sprintf("%d", time.Now().UnixNano())} }},
+		{"DELETE", "/connections/{id}", func(i ids) string { return fmt.Sprintf("/connections/%d", i.doomedConnection) }, none},
+		{"DELETE", "/projects/{id}/budgets/{invariant}", func(i ids) string { return fmt.Sprintf("/projects/%d/budgets/%s", i.project, i.doomedBudget) }, none},
 	}
 }
 
@@ -73,7 +83,22 @@ func (w *world) teamIDs(t *testing.T, dev *client, project int64, owner store.Us
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ids{project: project, change: ch.ID, token: tok.ID}
+	doomed := dev.createChange(project)
+	admin := store.Actor{Kind: store.ActorAdminCLI, Name: "t"}
+	conn, err := w.st.CreateConnection(context.Background(), admin, store.ConnectionInput{ProjectID: project, Env: "idor-keep", Kind: store.KindOther, DSN: "postgres://a:b@c/d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := w.st.CreateConnection(context.Background(), admin, store.ConnectionInput{ProjectID: project, Env: "idor-doomed", Kind: store.KindOther, DSN: "postgres://a:b@c/d"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const doomedBudget = "read_stall_budget.public.idor"
+	if err := w.st.SetBudget(context.Background(), admin, project, doomedBudget, 100); err != nil {
+		t.Fatal(err)
+	}
+	return ids{project: project, change: ch.ID, token: tok.ID, connection: conn.ID,
+		doomedChange: doomed.ID, doomedConnection: gone.ID, doomedBudget: doomedBudget}
 }
 
 // Z-AC1, Z-AC2: every route with a resource id answers 404 across teams, with
@@ -83,7 +108,8 @@ func TestIDOR_CrossTeam(t *testing.T) {
 	devA, dbaA, devB, dbaB := w.login("dev@a.test"), w.login("dba@a.test"), w.login("dev@b.test"), w.login("dba@b.test")
 	a := w.teamIDs(t, devA, w.pa.ID, w.devA)
 	b := w.teamIDs(t, devB, w.pb.ID, w.devB)
-	missing := ids{project: 9_999_999, change: 9_999_999, token: 9_999_999}
+	missing := ids{project: 9_999_999, change: 9_999_999, token: 9_999_999, connection: 9_999_999,
+		doomedChange: 9_999_999, doomedConnection: 9_999_999, doomedBudget: "read_stall_budget.public.idor"}
 
 	for _, rt := range idorRoutes() {
 		t.Run(rt.method+" "+rt.template, func(t *testing.T) {
