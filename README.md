@@ -178,6 +178,9 @@ Three entry points, one proof:
 
 The REST API (OpenAPI 3.1, [api/openapi.json](api/openapi.json)) and the web console serve change requests and approvals. MCP has no approve or apply tools.
 
+## Real-world example
+[docs/case-studies/ecommerce-migrations.md](docs/case-studies/ecommerce-migrations.md): rehearsing real migrations adapted from an open-source e-commerce platform: a plain index, a full-table backfill and a column rename, before and after fixing them.
+
 ## Limitations
 What v0.1 does not check, and statements that make a proof amber: see [Limitations in v0.1](.github/release-notes/v0.1.0.md#limitations-in-v01).
 
