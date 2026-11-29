@@ -279,7 +279,11 @@ func classify(ps parse.Statement, st *state) Statement {
 		s.Operations, subjects = []Operation{op}, []string{ps.Table}
 		if ps.Index.Name != "" {
 			schema, _, _ := strings.Cut(ps.Table, ".")
-			st.indexes[schema+"."+ps.Index.Name] = ps.Table
+			// IF NOT EXISTS is skipped when the name exists, so it establishes
+			// no owner: a known owner stays, an unknown one stays unknown.
+			if !ps.Index.IfNotExists {
+				st.indexes[schema+"."+ps.Index.Name] = ps.Table
+			}
 		}
 	case parse.KindAlterTable:
 		subjects = []string{ps.Table}
@@ -332,6 +336,9 @@ func classify(ps parse.Statement, st *state) Statement {
 				}
 			}
 			unresolved = unresolved || ps.Drop.Cascade // CASCADE also drops dependent constraints
+			for _, n := range ps.Drop.Names {
+				delete(st.indexes, n) // a dropped name has no owner until a create establishes one
+			}
 		default:
 			s.Operations = []Operation{Unknown}
 		}

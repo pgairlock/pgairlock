@@ -88,9 +88,10 @@ type CreateTable struct {
 
 // Index describes CREATE INDEX.
 type Index struct {
-	Name       string
-	Concurrent bool
-	Unique     bool
+	Name        string
+	Concurrent  bool
+	Unique      bool
+	IfNotExists bool // skipped when the name exists: it does not prove the index is new
 }
 
 // AlterOp is one ALTER TABLE subcommand kind.
@@ -380,7 +381,7 @@ func facts(s *Statement, n *pg.Node) {
 	case n.GetIndexStmt() != nil:
 		x := n.GetIndexStmt()
 		s.Kind, s.Table = KindIndex, s.qualify(x.GetRelation())
-		s.Index = &Index{Name: x.GetIdxname(), Concurrent: x.GetConcurrent(), Unique: x.GetUnique()}
+		s.Index = &Index{Name: x.GetIdxname(), Concurrent: x.GetConcurrent(), Unique: x.GetUnique(), IfNotExists: x.GetIfNotExists()}
 	case n.GetAlterTableStmt() != nil:
 		x := n.GetAlterTableStmt()
 		s.Kind, s.Table = KindAlterTable, s.qualify(x.GetRelation())
