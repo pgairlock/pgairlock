@@ -19,6 +19,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -282,7 +283,7 @@ func (a *App) SetBudget(ctx context.Context, p auth.Principal, projectID int64, 
 
 func validFiles(files []store.File) error {
 	kinds := map[string]bool{}
-	for _, f := range files {
+	for i, f := range files {
 		if f.Kind != "V" && f.Kind != "U" {
 			return invalid("file kind must be V or U")
 		}
@@ -292,6 +293,13 @@ func validFiles(files []store.File) error {
 		if f.Name == "" || len(f.Body) == 0 {
 			return invalid("file name and sql are required")
 		}
+		// Match ParseFile's first-line semantics without parsing the SQL.
+		first, _, _ := strings.Cut(string(f.Body), "\n")
+		transactional := strings.TrimSpace(first) != parse.NoTransactionHeader
+		if f.Transactional != transactional {
+			return invalid("transactional must match the file header: false only when the first line is -- pgairlock:no-transaction")
+		}
+		files[i].Transactional = transactional
 		kinds[f.Kind] = true
 	}
 	if !kinds["V"] {

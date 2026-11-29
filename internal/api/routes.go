@@ -68,7 +68,7 @@ type FileBody struct {
 	Kind          string `json:"kind" enum:"V,U"`
 	Name          string `json:"name" minLength:"1"`
 	SQL           string `json:"sql" minLength:"1"`
-	Transactional bool   `json:"transactional" doc:"false for a -- pgairlock:no-transaction file"`
+	Transactional bool   `json:"transactional" doc:"Server derives the mode from the first line (trimmed): false for -- pgairlock:no-transaction, true otherwise. This required assertion must match; create and replacement reject contradictions with 422 invalid_input."`
 }
 
 func toFiles(in []FileBody) []store.File {
