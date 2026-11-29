@@ -3154,6 +3154,16 @@
         "operationId": "create-change",
         "parameters": [
           {
+            "description": "Optional retry key scoped to the owner and project route. The same body replays the original 201 change snapshot; a different body returns 409 idempotency_key_reused. The response body, including creation diagnostics, is replayed unchanged.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "description": "Optional retry key scoped to the owner and project route. The same body replays the original 201 change snapshot; a different body returns 409 idempotency_key_reused. The response body, including creation diagnostics, is replayed unchanged.",
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
             "in": "path",
             "name": "id",
             "required": true,

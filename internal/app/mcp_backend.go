@@ -152,7 +152,7 @@ func (b *MCPBackend) ProposeChange(ctx context.Context, mp mcp.Principal, in mcp
 		}
 		files = append(files, store.File{Kind: k, Name: f.Name, Body: []byte(f.SQL)})
 	}
-	c, err := b.a.CreateChange(ctx, p, p.TokenProject, in.Title, "", files)
+	c, err := b.a.CreateChange(ctx, p, p.TokenProject, in.Title, "", files, "")
 	return summary(c), mcpErr(err)
 }
 

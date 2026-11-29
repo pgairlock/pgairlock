@@ -334,14 +334,23 @@ func validIntent(intent string) error {
 	return nil
 }
 
-func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, files []store.File) (store.Change, error) {
+func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, files []store.File, idempotencyKey string) (store.Change, error) {
 	if err := a.authorizeProject(ctx, p, auth.RouteChangePropose, projectID); err != nil {
 		return store.Change{}, err
+	}
+	in := store.ChangeInput{ProjectID: projectID, Title: title, Intent: intent, Files: files, IdempotencyKey: idempotencyKey}
+	if idempotencyKey != "" {
+		// Fingerprint before validFiles derives the transactional flags.
+		body, err := proof.CanonicalJSON(in)
+		if err != nil {
+			return store.Change{}, err
+		}
+		in.RequestBody = body
 	}
 	if err := errors.Join(validFiles(files), validIntent(intent)); err != nil {
 		return store.Change{}, invalid(err.Error())
 	}
-	return a.st.CreateChange(ctx, a.actor(ctx, p), store.ChangeInput{ProjectID: projectID, Title: title, Intent: intent, Files: files})
+	return a.st.CreateChange(ctx, a.actor(ctx, p), in)
 }
 
 // authorOrDBA applies the author-or-DBA rule to a loaded change, auditing a refusal.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,19 +16,21 @@ import (
 
 // Change is a change request row.
 type Change struct {
-	ID          int64
-	ProjectID   int64
-	TeamID      int64
-	Title       string
-	Intent      string
-	AuthorUser  *int64
-	AuthorToken *int64
-	AuthorOwner int64
-	Status      policy.Status
-	Version     int64
-	ManifestSHA string
-	ProofDigest string
-	UpdatedAt   time.Time
+	// CreationRequestID is retained only in keyed creation snapshots, for replay diagnostics.
+	CreationRequestID string `json:",omitempty"`
+	ID                int64
+	ProjectID         int64
+	TeamID            int64
+	Title             string
+	Intent            string
+	AuthorUser        *int64
+	AuthorToken       *int64
+	AuthorOwner       int64
+	Status            policy.Status
+	Version           int64
+	ManifestSHA       string
+	ProofDigest       string
+	UpdatedAt         time.Time
 }
 
 // File is a migration file of a change: V (forward) or U (undo).
@@ -39,10 +42,12 @@ type File struct {
 }
 
 type ChangeInput struct {
-	ProjectID int64
-	Title     string
-	Intent    string
-	Files     []File
+	IdempotencyKey string `json:"-"`
+	RequestBody    []byte `json:"-"` // canonical input before adapter normalization
+	ProjectID      int64
+	Title          string
+	Intent         string
+	Files          []File
 }
 
 type Approval struct {
@@ -140,6 +145,43 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 		if err != nil {
 			return err
 		}
+		// Reserve the existing table's unique key in the creation transaction.
+		// ON CONFLICT waits for a concurrent creator to commit or roll back.
+		route := fmt.Sprintf("POST /projects/%d/changes", in.ProjectID)
+		owner := fmt.Sprintf("user:%d", a.UserID)
+		if in.IdempotencyKey != "" {
+			body := in.RequestBody
+			if body == nil {
+				var err error
+				body, err = proof.CanonicalJSON(in)
+				if err != nil {
+					return err
+				}
+			}
+			bodySHA := fmt.Sprintf("%x", sha256.Sum256(body))
+			tag, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (actor, route, key, body_sha, response)
+				VALUES ($1,$2,$3,$4,'null') ON CONFLICT (actor, route, key) DO NOTHING`, owner, route, in.IdempotencyKey, bodySHA)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				var rec policy.IdempotencyRecord
+				if err := tx.QueryRow(ctx, `SELECT body_sha, response FROM idempotency_keys
+					WHERE actor=$1 AND route=$2 AND key=$3`, owner, route, in.IdempotencyKey).Scan(&rec.BodySHA, &rec.Response); err != nil {
+					return err
+				}
+				if _, err := policy.Idempotency(&rec, bodySHA); err != nil {
+					return &policy.Error{Code: policy.CodeIdempotencyKeyReused, HTTP: 409}
+				}
+				if err := json.Unmarshal(rec.Response, &c); err != nil {
+					return err
+				}
+				if c.ID == 0 {
+					return errors.New("store: unusable create-change idempotency record")
+				}
+				return nil
+			}
+		}
 		var user, token *int64
 		if a.Kind == ActorToken {
 			token = nullable(a.TokenID)
@@ -157,8 +199,20 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 		if c, err = getChange(ctx, tx, crID, false); err != nil {
 			return err
 		}
-		return audit(ctx, tx, a, AuditEntry{Action: "change.create", ResourceKind: "change", ResourceID: id(crID),
-			ProjectID: &c.ProjectID, TeamID: &c.TeamID, ChangeID: &crID, AfterStatus: string(c.Status)})
+		if err := audit(ctx, tx, a, AuditEntry{Action: "change.create", ResourceKind: "change", ResourceID: id(crID),
+			ProjectID: &c.ProjectID, TeamID: &c.TeamID, ChangeID: &crID, AfterStatus: string(c.Status)}); err != nil {
+			return err
+		}
+		if in.IdempotencyKey != "" {
+			c.CreationRequestID = a.RequestID
+			response, err := json.Marshal(c)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `UPDATE idempotency_keys SET response=$4 WHERE actor=$1 AND route=$2 AND key=$3`, owner, route, in.IdempotencyKey, response)
+			return err
+		}
+		return nil
 	})
 	return c, err
 }

@@ -773,3 +773,138 @@ func TestProject_DeleteStatuses(t *testing.T) {
 		})
 	}
 }
+
+func TestChange_Idempotency(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	path := fmt.Sprintf("/projects/%d/changes", w.pa.ID)
+	body := map[string]any{"title": "retry", "intent": "safe retries", "files": []any{vFile}}
+	create := func(c *client, path, key string, body any) reply {
+		return c.do("POST", path, body, "Idempotency-Key", key)
+	}
+	first := create(dev, path, "sequential", body)
+	if first.Status != 201 {
+		t.Fatalf("create: %d %s", first.Status, first.Raw)
+	}
+	var original changeOut
+	first.data(t, &original)
+	dev.step("lint", original)
+	replay := create(dev, path, "sequential", body)
+	if replay.Status != first.Status || replay.Raw != first.Raw {
+		t.Fatalf("replay changed: %s / %s", first.Raw, replay.Raw)
+	}
+	for _, field := range []string{"title", "intent", "files", "transactional"} {
+		changed := map[string]any{"title": "retry", "intent": "safe retries", "files": []any{vFile}}
+		changed[field] = "changed"
+		if field == "files" {
+			changed[field] = []any{map[string]any{"kind": "V", "name": "V3__other.sql", "sql": "SELECT 2;", "transactional": false}}
+		}
+		if field == "transactional" {
+			delete(changed, field)
+			file := map[string]any{}
+			for k, v := range vFile {
+				file[k] = v
+			}
+			file["transactional"] = true
+			changed["files"] = []any{file}
+		}
+		r := create(dev, path, "sequential", changed)
+		if r.Status != 409 || r.code() != "idempotency_key_reused" {
+			t.Fatalf("%s conflict: %d %s", field, r.Status, r.Raw)
+		}
+	}
+	for _, tc := range []struct {
+		c    *client
+		path string
+	}{
+		{w.login("dev2@a.test"), path}, {dev, fmt.Sprintf("/projects/%d/changes", w.pa2.ID)},
+	} {
+		r := create(tc.c, tc.path, "sequential", body)
+		var other changeOut
+		r.data(t, &other)
+		if r.Status != 201 || other.ID == original.ID {
+			t.Fatalf("scope: %s", r.Raw)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		r := create(dev, path, "", body)
+		var other changeOut
+		r.data(t, &other)
+		if r.Status != 201 || other.ID == original.ID {
+			t.Fatalf("unkeyed: %s", r.Raw)
+		}
+	}
+	// A token and session owned by the same user share the owner namespace.
+	dba := w.login("dba@a.test")
+	owned := create(dba, path, "owner", body)
+	token := create(w.token(w.agentA), path, "owner", body)
+	if owned.Status != 201 || token.Status != 201 || owned.Raw != token.Raw {
+		t.Fatalf("owner replay: %s / %s", owned.Raw, token.Raw)
+	}
+}
+
+func TestChange_IdempotencyConcurrent(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	path := fmt.Sprintf("/projects/%d/changes", w.pa.ID)
+	body := map[string]any{"title": "concurrent", "files": []any{vFile}}
+	start := make(chan struct{})
+	replies := make(chan reply, 8)
+	for i := 0; i < 8; i++ {
+		go func() { <-start; replies <- dev.do("POST", path, body, "Idempotency-Key", "concurrent") }()
+	}
+	close(start)
+	first := <-replies
+	if first.Status != 201 {
+		t.Fatalf("first: %s", first.Raw)
+	}
+	for i := 1; i < 8; i++ {
+		r := <-replies
+		if r.Status != 201 || r.Raw != first.Raw {
+			t.Errorf("concurrent replay: %s / %s", first.Raw, r.Raw)
+		}
+	}
+	changes, err := w.st.ListChanges(context.Background(), w.pa.ID)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("changes: %v %v", changes, err)
+	}
+	entries, err := w.st.Audit(context.Background(), store.AuditFilter{ProjectID: w.pa.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, e := range entries {
+		if e.Action == "change.create" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("create audit count: %d", count)
+	}
+}
+
+func TestChange_IdempotencyConcurrentConflict(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	path := fmt.Sprintf("/projects/%d/changes", w.pa.ID)
+	start := make(chan struct{})
+	replies := make(chan reply, 2)
+	for _, title := range []string{"first", "second"} {
+		go func() {
+			<-start
+			replies <- dev.do("POST", path, map[string]any{"title": title, "files": []any{vFile}}, "Idempotency-Key", "conflict")
+		}()
+	}
+	close(start)
+	a, b := <-replies, <-replies
+	if a.Status == 409 {
+		a, b = b, a
+	}
+	if a.Status != 201 || b.Status != 409 || b.code() != "idempotency_key_reused" {
+		t.Fatalf("concurrent conflict: %s / %s", a.Raw, b.Raw)
+	}
+	changes, err := w.st.ListChanges(context.Background(), w.pa.ID)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("changes: %v %v", changes, err)
+	}
+}
