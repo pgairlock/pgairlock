@@ -183,3 +183,78 @@ jobs:
             e2e/.e2e/results/
             e2e-server.log
           retention-days: 14
+
+  action-e2e:
+    name: action e2e (postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: lab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGAIRLOCK_LAB_DSN: postgres://postgres:lab@localhost:5432/postgres?sslmode=disable
+      PGAIRLOCK_LAB_PORT: "5432"
+      PGAIRLOCK_TEMPLATE: pgairlock_golden
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build pgairlock
+        run: go build -o "$RUNNER_TEMP/bin/pgairlock" ./cmd/pgairlock
+      - name: Build the lab template
+        run: go run ./lab/cmd/labgen -dsn "$PGAIRLOCK_LAB_DSN" -lab-port 5432 -db "$PGAIRLOCK_TEMPLATE" -rows 100000 -customers 5000
+
+      - name: Red migration through the action
+        id: red
+        continue-on-error: true
+        uses: ./action
+        with:
+          binary-path: ${{ runner.temp }}/bin/pgairlock
+          files: action/test/fixtures/red/V4__idx.sql
+          comment: "false"
+          sarif: "false"
+          artifact-name: pgairlock-proof-red
+      - name: Red run failed after publishing the proof
+        env:
+          OUTCOME: ${{ steps.red.outcome }}
+          VERDICT: ${{ steps.red.outputs.verdict }}
+          EXIT_CODE: ${{ steps.red.outputs.exit-code }}
+          OUT: ${{ steps.red.outputs.out-dir }}
+        run: |
+          set -eux
+          test "$OUTCOME" = failure
+          test "$VERDICT" = red
+          test "$EXIT_CODE" = 1
+          jq -e '.verdict == "red"' "$OUT/proof.json"
+          jq -e '.version == "2.1.0" and (.runs[0].results | length) > 0' "$OUT/pgairlock.sarif"
+          test "$(head -n 1 "$OUT/proof.md")" = "<!-- pgairlock-proof -->"
+          grep -q "RED: do not approve" "$OUT/proof.md"
+          cp "$OUT/proof.md" "$RUNNER_TEMP/comment-red.md"
+
+      - name: Green migration through the action
+        id: green
+        uses: ./action
+        with:
+          binary-path: ${{ runner.temp }}/bin/pgairlock
+          files: action/test/fixtures/green/V3__col.sql
+          pg-version: "17"
+          comment: "false"
+          sarif: "false"
+          artifact-name: pgairlock-proof-green
+      - name: Green run passed with a green proof
+        env:
+          VERDICT: ${{ steps.green.outputs.verdict }}
+          EXIT_CODE: ${{ steps.green.outputs.exit-code }}
+          OUT: ${{ steps.green.outputs.out-dir }}
+        run: |
+          set -eux
+          test "$VERDICT" = green
+          test "$EXIT_CODE" = 0
+          jq -e '.verdict == "green"' "$OUT/proof.json"
+          jq -e '.version == "2.1.0"' "$OUT/pgairlock.sarif"
+          grep -q "GREEN: evidence holds" "$OUT/proof.md"

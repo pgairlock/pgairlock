@@ -1,0 +1,93 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/pgairlock/pgairlock/internal/envelope"
+)
+
+type planStatement struct {
+	N         int      `json:"n"`
+	Line      int      `json:"line"`
+	Operation string   `json:"operation"`
+	Lock      string   `json:"lock"`
+	Subjects  []string `json:"subjects"`
+	Requires  []string `json:"requires"`
+	Unknown   bool     `json:"unknown"`
+	SQL       string   `json:"sql"`
+}
+
+type planFinding struct {
+	Code    string `json:"code"`
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+}
+
+type planData struct {
+	File          string          `json:"file"`
+	Transactional bool            `json:"transactional"`
+	Statements    []planStatement `json:"statements"`
+	Findings      []planFinding   `json:"findings"`
+}
+
+func planCommand(d *Deps) *cobra.Command {
+	var asJSON bool
+	c := &cobra.Command{
+		Use:   "plan FILE",
+		Short: "Show each statement's operation, lock and required invariants and attacks",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			start := d.Now()
+			p, _, err := loadFile(args[0])
+			if err != nil {
+				return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, fmt.Sprintf("cannot read %s: %v", args[0], err), "Pass an existing migration file."), 0, nil)
+			}
+			data := planData{File: args[0], Transactional: p.File.Transactional, Statements: []planStatement{}, Findings: []planFinding{}}
+			unknown := false
+			for _, s := range p.Statements {
+				ps := planStatement{N: s.N, Line: s.Line, Operation: string(s.Operation), Lock: string(s.Lock),
+					Subjects: orEmpty(s.Subjects), Requires: orEmpty(s.Requires), Unknown: s.Unknown, SQL: s.SQL}
+				unknown = unknown || s.Unknown
+				data.Statements = append(data.Statements, ps)
+			}
+			for _, f := range p.Findings {
+				data.Findings = append(data.Findings, planFinding{Code: f.Code, Line: f.Line, Message: f.Message})
+			}
+			env := envelope.OK(data)
+			env.NextAction = "pgairlock rehearse --file " + args[0] + " to measure these locks on a lab clone."
+			if unknown {
+				env.Hints = append(env.Hints, "Some statements are not modelled without a lab (an unqualified name is resolved only when rehearse confirms search_path {public}); what rehearse cannot resolve keeps the proof from being green.")
+			}
+			return emit(d, asJSON, start, env, envelope.ExitOK, func(w io.Writer) {
+				mode := "transactional"
+				if !data.Transactional {
+					mode = "no-transaction"
+				}
+				fmt.Fprintf(w, "%s (%s)\n", data.File, mode)
+				for _, s := range data.Statements {
+					op := s.Operation
+					if s.Unknown {
+						op += " (unknown)"
+					}
+					fmt.Fprintf(w, "  %d  line %d  %-28s %-24s requires %s\n", s.N, s.Line, op, s.Lock, strings.Join(s.Requires, ", "))
+				}
+				for _, f := range data.Findings {
+					fmt.Fprintf(w, "  ! line %d %s: %s\n", f.Line, f.Code, f.Message)
+				}
+			})
+		},
+	}
+	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope")
+	return c
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

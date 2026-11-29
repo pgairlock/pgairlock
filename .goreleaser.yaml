@@ -1,0 +1,77 @@
+# GoReleaser v2. Verify locally without publishing:
+#   docker run --rm -v "$PWD:/src" -w /src goreleaser/goreleaser:v2.20.3 release --snapshot --clean --skip=docker
+version: 2
+project_name: pgairlock
+
+before:
+  hooks:
+    # Build the console into web/dist; the webdist tag embeds it via the web package.
+    - pnpm --dir web install --frozen-lockfile
+    - pnpm --dir web build
+
+builds:
+  - id: pgairlock
+    main: ./cmd/pgairlock
+    binary: pgairlock
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    tags:
+      - webdist
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    # pgairlock_<version>_<os>_<arch>.tar.gz with the binary at the root (the GitHub Action relies on this).
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - artifacts: archive
+
+dockers_v2:
+  - id: image
+    ids: [pgairlock]
+    # Dockerfile (multi-stage, docker compose demo) builds from source; the release image uses the prebuilt binary.
+    dockerfile: Dockerfile.release
+    images:
+      - ghcr.io/pgairlock/pgairlock
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.source: https://github.com/pgairlock/pgairlock
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.description: Rehearse Postgres migrations on a lab clone and produce a Change Proof.
+
+changelog:
+  # Release notes come from CHANGELOG.md (git-cliff), not from GoReleaser.
+  disable: true
+
+release:
+  github:
+    owner: pgairlock
+    name: pgairlock
+  draft: false
+  prerelease: auto

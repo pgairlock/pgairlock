@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "data": {
+    "files": 1,
+    "findings": []
+  },
+  "error": null,
+  "next_action": "pgairlock rehearse --file \u003cV file\u003e to measure the change on a lab clone.",
+  "recovery": [],
+  "hints": [],
+  "diagnostics": {
+    "request_id": "cli-X",
+    "duration_ms": 0
+  }
+}
