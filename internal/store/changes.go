@@ -358,10 +358,16 @@ func (s *Store) currentManifest(ctx context.Context, q Querier, c Change, base p
 	if err != nil {
 		return m, err
 	}
-	m.Budgets = map[string]int64{}
-	for k := range base.Budgets {
+	// Every budget invariant the engine lists keeps the engine's value (its
+	// default policy) unless the project configured that budget, which then
+	// wins. Dropping an unconfigured budget would leave the proof evaluated
+	// against a value the manifest does not record.
+	m.Budgets = make(map[string]int64, len(base.Budgets))
+	for k, def := range base.Budgets {
 		if v, ok := cur[k]; ok {
 			m.Budgets[k] = v
+		} else {
+			m.Budgets[k] = def
 		}
 	}
 	if s.opts.EngineOverlay != nil {
