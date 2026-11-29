@@ -183,7 +183,7 @@ func (e *Engine) options(ctx context.Context, c app.Change) (rehearse.Options, f
 		return rehearse.Options{}, nil, fmt.Errorf("engine: lab: %w", err)
 	}
 	o := rehearse.Options{Admin: admin, Roles: e.cfg.Roles, Template: e.cfg.Template, ChangeID: fmt.Sprintf("CR-%d", c.ID), Forward: fwd, Undo: undo,
-		FixtureSeed: e.cfg.FixtureSeed, HoldMS: e.cfg.HoldMS, OldQueries: e.cfg.OldQueries}
+		Transformations: c.ExpectedTransformations, FixtureSeed: e.cfg.FixtureSeed, HoldMS: e.cfg.HoldMS, OldQueries: e.cfg.OldQueries}
 	o.Adversary = e.adversaryFor(c)
 	return o, func() { _ = admin.Close(context.Background()) }, nil
 }

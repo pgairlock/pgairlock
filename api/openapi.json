@@ -183,6 +183,15 @@
             "format": "int64",
             "type": "integer"
           },
+          "expected_transformations": {
+            "items": {
+              "$ref": "#/components/schemas/Transformation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/Finding"
@@ -302,6 +311,15 @@
       "CreateChangeInBody": {
         "additionalProperties": false,
         "properties": {
+          "expected_transformations": {
+            "items": {
+              "$ref": "#/components/schemas/Transformation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/FileBody"
@@ -1649,6 +1667,13 @@
       "PatchChangeInBody": {
         "additionalProperties": false,
         "properties": {
+          "expected_transformations": {
+            "description": "unchanged when absent; empty array clears declarations",
+            "items": {
+              "$ref": "#/components/schemas/Transformation"
+            },
+            "type": "array"
+          },
           "expected_version": {
             "format": "int64",
             "minimum": 1,
@@ -1990,6 +2015,29 @@
         ],
         "type": "object"
       },
+      "Transformation": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "delta": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "table"
+        ],
+        "type": "object"
+      },
       "Trial": {
         "additionalProperties": false,
         "properties": {
@@ -2225,7 +2273,7 @@
             "description": "Error"
           }
         },
-        "summary": "Edit the title or intent of a draft (author or DBA)"
+        "summary": "Edit draft metadata or expected transformations (author or DBA)"
       }
     },
     "/changes/{id}/approve": {

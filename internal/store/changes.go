@@ -16,6 +16,7 @@ import (
 
 // Change is a change request row.
 type Change struct {
+	ExpectedTransformations []proof.Transformation `json:",omitempty"`
 	// CreationRequestID is retained only in keyed creation snapshots, for replay diagnostics.
 	CreationRequestID string `json:",omitempty"`
 	ID                int64
@@ -42,12 +43,13 @@ type File struct {
 }
 
 type ChangeInput struct {
-	IdempotencyKey string `json:"-"`
-	RequestBody    []byte `json:"-"` // canonical input before adapter normalization
-	ProjectID      int64
-	Title          string
-	Intent         string
-	Files          []File
+	ExpectedTransformations []proof.Transformation `json:",omitempty"`
+	IdempotencyKey          string                 `json:"-"`
+	RequestBody             []byte                 `json:"-"` // canonical input before adapter normalization
+	ProjectID               int64
+	Title                   string
+	Intent                  string
+	Files                   []File
 }
 
 type Approval struct {
@@ -66,13 +68,13 @@ type Approval struct {
 }
 
 const changeCols = `c.id, c.project_id, p.team_id, c.title, c.intent, c.author_user, c.author_token, c.author_owner, c.status,
-	c.version, coalesce(c.manifest_sha,''), coalesce(c.proof_digest,''), c.updated_at`
+	c.version, coalesce(c.manifest_sha,''), coalesce(c.proof_digest,''), c.updated_at, c.expected_transformations`
 
 func scanChange(r pgx.Row) (Change, error) {
 	var c Change
 	var st string
 	err := r.Scan(&c.ID, &c.ProjectID, &c.TeamID, &c.Title, &c.Intent, &c.AuthorUser, &c.AuthorToken, &c.AuthorOwner, &st,
-		&c.Version, &c.ManifestSHA, &c.ProofDigest, &c.UpdatedAt)
+		&c.Version, &c.ManifestSHA, &c.ProofDigest, &c.UpdatedAt, &c.ExpectedTransformations)
 	c.Status = policy.Status(st)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
@@ -128,6 +130,9 @@ func writeFiles(ctx context.Context, tx pgx.Tx, crID int64, files []File) error 
 
 // CreateChange creates a draft. The author is the user, or the token and its owner.
 func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Change, error) {
+	if err := proof.ValidateTransformations(in.ExpectedTransformations); err != nil {
+		return Change{}, err
+	}
 	if err := validateFiles(in.Files); err != nil {
 		return Change{}, err
 	}
@@ -189,8 +194,8 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 			user = nullable(a.UserID)
 		}
 		var crID int64
-		if err := tx.QueryRow(ctx, `INSERT INTO change_requests (project_id, title, intent, author_user, author_token, author_owner)
-			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, in.ProjectID, in.Title, in.Intent, user, token, a.UserID).Scan(&crID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO change_requests (project_id, title, intent, author_user, author_token, author_owner, expected_transformations)
+			VALUES ($1,$2,$3,$4,$5,$6,coalesce($7::jsonb, '[]'::jsonb)) RETURNING id`, in.ProjectID, in.Title, in.Intent, user, token, a.UserID, in.ExpectedTransformations).Scan(&crID); err != nil {
 			return err
 		}
 		if err := writeFiles(ctx, tx, crID, in.Files); err != nil {
@@ -397,6 +402,7 @@ func (s *Store) CurrentManifest(ctx context.Context, crID int64, base proof.Mani
 
 func (s *Store) currentManifest(ctx context.Context, q Querier, c Change, base proof.Manifest) (proof.Manifest, error) {
 	m := base
+	m.ExpectedTransformations = c.ExpectedTransformations
 	m.Schema = proof.SchemaManifestV1
 	rows, err := q.Query(ctx, `SELECT kind, name, sha, transactional FROM migration_files WHERE cr_id = $1
 		ORDER BY CASE kind WHEN 'V' THEN 0 ELSE 1 END`, c.ID)

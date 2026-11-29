@@ -334,11 +334,14 @@ func validIntent(intent string) error {
 	return nil
 }
 
-func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, files []store.File, idempotencyKey string) (store.Change, error) {
+func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, files []store.File, idempotencyKey string, transformations ...proof.Transformation) (store.Change, error) {
 	if err := a.authorizeProject(ctx, p, auth.RouteChangePropose, projectID); err != nil {
 		return store.Change{}, err
 	}
-	in := store.ChangeInput{ProjectID: projectID, Title: title, Intent: intent, Files: files, IdempotencyKey: idempotencyKey}
+	if err := validTransformations(transformations); err != nil {
+		return store.Change{}, err
+	}
+	in := store.ChangeInput{ExpectedTransformations: transformations, ProjectID: projectID, Title: title, Intent: intent, Files: files, IdempotencyKey: idempotencyKey}
 	if idempotencyKey != "" {
 		// Fingerprint before validFiles derives the transactional flags.
 		body, err := proof.CanonicalJSON(in)
@@ -351,6 +354,13 @@ func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int6
 		return store.Change{}, invalid(err.Error())
 	}
 	return a.st.CreateChange(ctx, a.actor(ctx, p), in)
+}
+
+func validTransformations(ts []proof.Transformation) error {
+	if err := proof.ValidateTransformations(ts); err != nil {
+		return &InputError{Msg: err.Error(), Fields: map[string]string{"expected_transformations": err.Error()}}
+	}
+	return nil
 }
 
 // authorOrDBA applies the author-or-DBA rule to a loaded change, auditing a refusal.
@@ -376,6 +386,11 @@ func (a *App) UpdateChangeMeta(ctx context.Context, p auth.Principal, id, expect
 	}
 	if err := a.authorOrDBA(ctx, p, auth.RouteChangePropose, c); err != nil {
 		return store.Change{}, err
+	}
+	if m.ExpectedTransformations != nil {
+		if err := validTransformations(*m.ExpectedTransformations); err != nil {
+			return store.Change{}, err
+		}
 	}
 	if m.Intent != nil {
 		if err := validIntent(*m.Intent); err != nil {
