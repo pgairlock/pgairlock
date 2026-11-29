@@ -274,12 +274,14 @@ func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 		"PATCH /connections/{id}":                   scope,
 		"DELETE /connections/{id}":                  scope,
 		"DELETE /tokens/{id}":                       scope,
-		// Routes without a resource id.
-		"GET /me":                  {200, "", ownIDs},
+		// Routes without a resource id (authz spec, non-resource pipeline): an
+		// agent token outside its allowlist gets 403 scope_denied before
+		// routing; only listing its own project is allowed.
 		"GET /projects":            {200, "", ownIDs},
+		"GET /me":                  scope,
 		"POST /projects":           scope,
-		"POST /sessions":           {401, "unauthenticated", ownIDs}, // a login with unknown credentials, whatever the bearer
-		"DELETE /sessions/current": {422, "invalid_input", ownIDs},   // logout needs a cookie session; a bearer token is "not a session"
+		"POST /sessions":           scope,
+		"DELETE /sessions/current": scope,
 	}
 
 	// deniedRows counts the agent token's denied audit rows with code.
@@ -361,5 +363,21 @@ func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 	}
 	if resourceRoutes < 20 {
 		t.Fatalf("only %d resource routes covered", resourceRoutes)
+	}
+
+	// Paths that do not exist (admin-like or not): the scope check runs before
+	// routing, so an agent token gets 403 scope_denied, audited, not 404.
+	for _, req := range [][2]string{{"GET", "/teams"}, {"POST", "/admin/users"}, {"GET", "/nope"},
+		{"GET", fmt.Sprintf("/changes/%d/nope", own.change)}, {"PATCH", "/me"}} {
+		t.Run("unknown "+req[0]+" "+req[1], func(t *testing.T) {
+			before := deniedRows(t, "scope_denied")
+			resp := agent.do(req[0], req[1], nil)
+			if resp.Status != 403 || resp.code() != "scope_denied" {
+				t.Fatalf("%s %s = %d %s, want 403 scope_denied", req[0], req[1], resp.Status, resp.Raw)
+			}
+			if after := deniedRows(t, "scope_denied"); after != before+1 {
+				t.Errorf("%s %s: %d new denied audit rows, want 1", req[0], req[1], after-before)
+			}
+		})
 	}
 }
