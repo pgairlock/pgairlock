@@ -8,7 +8,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 )
 
-func build(sql string) Plan { return Build(parse.ParseFile("V2__x.sql", sql)) }
+func build(sql string) Plan { return confirmed(parse.ParseFile("V2__x.sql", sql)) }
 
 // Review #64 B2: VALIDATE CONSTRAINT of a foreign key also locks the
 // referenced table. The plan resolves the constraint from an earlier statement;
@@ -16,14 +16,14 @@ func build(sql string) Plan { return Build(parse.ParseFile("V2__x.sql", sql)) }
 func TestPlan_ValidateConstraintResolvesItsKind(t *testing.T) {
 	fk := build("ALTER TABLE customer_interactions ADD CONSTRAINT f FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID;\n" +
 		"ALTER TABLE customer_interactions VALIDATE CONSTRAINT f;").Statements[1]
-	if fk.Unknown || strings.Join(fk.Subjects, ",") != ci+",public.customers" ||
+	if fk.Unknown || fk.Lock != LockShareUpdateExclusive || strings.Join(fk.Subjects, ",") != ci+",public.customers" ||
 		strings.Join(fk.Requires, ",") != "read_stall_budget,write_stall_budget,rows_preserved,data_preserved" {
-		t.Errorf("FK validate: unknown=%v subjects=%v requires=%v", fk.Unknown, fk.Subjects, fk.Requires)
+		t.Errorf("FK validate: unknown=%v lock=%q subjects=%v requires=%v", fk.Unknown, fk.Lock, fk.Subjects, fk.Requires)
 	}
 	check := build("ALTER TABLE customer_interactions ADD CONSTRAINT k CHECK (kind <> '') NOT VALID;\n" +
 		"ALTER TABLE customer_interactions VALIDATE CONSTRAINT k;").Statements[1]
-	if check.Unknown || strings.Join(check.Subjects, ",") != ci {
-		t.Errorf("CHECK validate: unknown=%v subjects=%v", check.Unknown, check.Subjects)
+	if check.Unknown || check.Lock != LockShareUpdateExclusive || strings.Join(check.Subjects, ",") != ci {
+		t.Errorf("CHECK validate: unknown=%v lock=%q subjects=%v", check.Unknown, check.Lock, check.Subjects)
 	}
 	other := build("ALTER TABLE customers ADD CONSTRAINT f FOREIGN KEY (id) REFERENCES customers(id) NOT VALID;\n" +
 		"ALTER TABLE customer_interactions VALIDATE CONSTRAINT f;").Statements[1]

@@ -9,7 +9,7 @@ import (
 )
 
 func check(sql string) []lint.Finding {
-	return rule{}.Check(plan.Build(parse.ParseFile("V1__t.sql", sql)))
+	return rule{}.Check(plan.BuildWith(parse.ParseFile("V1__t.sql", sql), plan.Options{PublicSearchPath: true}))
 }
 
 func TestBadAndGood(t *testing.T) {
