@@ -49,13 +49,13 @@ func TestPlan_OperationTable(t *testing.T) {
 			ci + ",public.customers", "write_stall_budget,rows_preserved,data_preserved"},
 		// validate_constraint: TestPlan_ValidateConstraintResolvesItsKind (it needs the ADD CONSTRAINT before it).
 		{"ALTER TABLE customers RENAME COLUMN name TO full_name", RenameOp, LockAccessExclusive, "public.customers",
-			"ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions DROP COLUMN body", DropColumnOp, LockAccessExclusive, ci,
-			"ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
 		{"DROP TABLE customer_interactions", DropTableOp, LockAccessExclusive, ci,
-			"ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ALTER COLUMN kind TYPE varchar(20)", AlterTypeOp, LockAccessExclusive, ci,
-			"ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
 		{"UPDATE customers SET name = upper(name)", Unknown, LockNone, "", ""},
 		{"THIS IS NOT SQL", Unknown, LockNone, "", ""},
 	}
