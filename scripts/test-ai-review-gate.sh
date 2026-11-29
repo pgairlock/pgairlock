@@ -153,6 +153,19 @@ case_ fail "success from another app" "$(ev "$(cr 11 101 completed '"success"' o
 case_ fail "no ai-review run" '{"check_runs":[],"workflow_runs":[]}' evidence "$tmp/in" $H
 case_ fail "evidence not JSON" 'oops' evidence "$tmp/in" $H
 
+# Resolved threads count only when a listed maintainer resolved them (#107).
+th() { printf '[{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[%s]}}}}}]' "$1"; }
+tn() { printf '{"isResolved":%s,"resolvedBy":%s,"comments":{"nodes":[{"databaseId":%s}]}}' "$@"; }
+res() { local got; printf '%s' "$2" > "$tmp/th"; got="$(bash "$root/scripts/ai-review-gate.sh" resolved "$tmp/th" "$3" 2>/dev/null)"
+  if [[ "$got" == "$4" ]]; then echo "ok   resolved: $1"; else echo "FAIL resolved: $1: got '$got', want $4"; fail=1; fi; }
+res "maintainer-resolved thread" "$(th "$(tn true '{"login":"boss"}' 5)")" boss '[5]'
+res "bot-resolved thread is ignored" "$(th "$(tn true '{"login":"pgairlock-claude-a[bot]"}' 5)")" boss '[]'
+res "unresolved thread is ignored" "$(th "$(tn false null 5)")" boss '[]'
+res "empty resolver list trusts nobody" "$(th "$(tn true '{"login":"boss"}' 5)")" '' '[]'
+res "resolver list with spaces" "$(th "$(tn true '{"login":"boss"}' 5),$(tn true '{"login":"x"}' 6)")" ' x , boss' '[5,6]'
+res "resolvedBy missing" "$(th "$(tn true null 5)")" boss '[]'
+case_ fail "threads not JSON" 'oops' resolved "$tmp/in" boss
+
 # merge_group fails closed until the merge queue is enabled (W6).
 case_ fail "merge group" - merge-group
 mg="$(bash "$root/scripts/ai-review-gate.sh" merge-group 2>&1)"
@@ -175,6 +188,7 @@ out="$(bash -e -c 't=$(mktemp -d); { echo gate; exit 3; } 2>&1 | tee "$t/g.txt";
 wf="$root/.github/workflows/ai-review.yml"
 if grep -q '| tee "$t/gate.txt"; rc=${PIPESTATUS\[0\]}' "$wf" && ! grep -q '| tee "$t/gate.txt" || rc=' "$wf"; then echo "ok   gate exit status survives the tee pipeline"; else echo "FAIL gate exit status is lost in the tee pipeline"; fail=1; fi
 if grep -q 'del(."$schema")' "$wf" && grep -q 'jq -ce .del(."\$schema"). .ai/review-output.schema.json)" || {' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
+if grep -q '"$gate" resolved "$t/th.json" "$RESOLVERS"' "$wf" && grep -q 'RESOLVERS: ${{ vars.AI_REVIEW_RESOLVERS }}' "$wf" && grep -q 'select(.id as $id | $x\[0\] | index($id) | not)' "$wf"; then echo "ok   maintainer-resolved threads are dropped before the codex gate"; else echo "FAIL resolved threads are not wired into the codex gate"; fail=1; fi
 # Re-run after the Codex state comment (no review event fires in the no-findings case).
 rr="$root/.github/workflows/ai-review-rerun.yml"
 chk() { if [[ -f "$rr" ]] && grep -qE -- "$2" "$rr"; then echo "ok   rerun workflow: $1"; else echo "FAIL rerun workflow: $1"; fail=1; fi; }

@@ -16,6 +16,12 @@
 #   evidence <runs.json> <head> [current-run-id]
 #                                    {check_runs, workflow_runs} for <head>: the latest ai-review check run from a
 #                                    pull_request(_review) run of .github/workflows/ai-review.yml must have succeeded
+#   resolved <threads.json> <resolvers>
+#                                    print a JSON array of the review comment ids in threads that are resolved AND whose
+#                                    resolver login is in the comma-separated <resolvers> list (the maintainers, from the
+#                                    AI_REVIEW_RESOLVERS repo variable). Bots and PR authors are never trusted resolvers
+#                                    unless listed; an empty list trusts nobody (fail closed). <threads.json> is the
+#                                    slurped GraphQL reviewThreads pages. The workflow drops these comments from .inline.
 #   diff     <file>                  fail on an empty diff
 #   merge-group                      always fails until the merge queue is enabled (W6)
 # Exit codes: 0 pass, 1 fail, 2 usage.
@@ -96,6 +102,13 @@ case "${1:-}" in
       none) die "waiting for Codex review on $3" ;;
       *) die "Codex review of $3 does not pass: $r" ;;
     esac ;;
+  resolved)
+    [[ $# -eq 3 ]] || exit 2
+    json "$2"
+    jq -c --arg who "$3" '($who | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $ok
+      | [.[] | .data.repository.pullRequest.reviewThreads.nodes[]?
+         | select(.isResolved == true and ((.resolvedBy.login? // "") as $l | $ok | index($l)) != null)
+         | .comments.nodes[]?.databaseId | select(type == "number")] | unique' "$2" || die "threads JSON malformed" ;;
   evidence)
     [[ $# -eq 3 || $# -eq 4 ]] || exit 2
     json "$2"
