@@ -135,7 +135,7 @@ func execStep(ctx context.Context, c *pgx.Conn, sql string) Step {
 // session sends ADD COLUMN (ACCESS EXCLUSIVE), and once the migration is seen
 // waiting on a lock in pg_stat_activity, H keeps its transaction until the hold
 // time has passed and then commits.
-func convoy(ctx context.Context, e env, preamble string) ([]Step, *Sync, error) {
+func convoy(ctx context.Context, e env, preamble string) (_ []Step, _ *Sync, err error) {
 	h, err := pgx.ConnectConfig(ctx, e.cfg)
 	if err != nil {
 		return nil, nil, err
@@ -175,6 +175,13 @@ func convoy(ctx context.Context, e env, preamble string) ([]Step, *Sync, error) 
 			cancelDDL()
 			st := <-done
 			ddlStep = &st
+			// pgx's default context handling only closes the client socket:
+			// the server backend keeps waiting for the lock and would run
+			// the DDL once H lets go. Terminate it while H still holds its
+			// lock (the deferred close of h runs after this).
+			if terr := terminateBackend(e.cfg, pid); terr != nil {
+				err = errors.Join(err, terr)
+			}
 		}
 	}()
 	sent := time.Now()
@@ -214,6 +221,35 @@ func convoy(ctx context.Context, e env, preamble string) ([]Step, *Sync, error) 
 		ddlStep = &st
 	}
 	return append(steps, *ddlStep), sync, nil
+}
+
+// terminateBackend ends the session pid and waits, bounded, until it is gone,
+// on a fresh connection because the caller's context or observer may already
+// be dead. It is a no-op when the session has already exited.
+func terminateBackend(cfg *pgx.ConnConfig, pid uint32) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("terminate migration session %d: %w", pid, err)
+	}
+	defer c.Close(ctx)
+	// pg_terminate_backend(pid, timeout) waits for the exit; false means the
+	// session was already gone or did not exit in time, so check which.
+	var gone, alive bool
+	if err := c.QueryRow(ctx, `SELECT pg_terminate_backend($1, 2000)`, int64(pid)).Scan(&gone); err != nil {
+		return fmt.Errorf("terminate migration session %d: %w", pid, err)
+	}
+	if gone {
+		return nil
+	}
+	if err := c.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1)`, int64(pid)).Scan(&alive); err != nil {
+		return fmt.Errorf("terminate migration session %d: %w", pid, err)
+	}
+	if alive {
+		return fmt.Errorf("terminate migration session %d: still present after 2s", pid)
+	}
+	return nil
 }
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
