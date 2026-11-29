@@ -69,6 +69,9 @@ func lintCommand(d *Deps) *cobra.Command {
 			return emit(d, format == "json", start, env, code, func(w io.Writer) {
 				for _, f := range data.Findings {
 					fmt.Fprintf(w, "%s:%d: %s %s: %s\n", f.File, f.Line, f.Rule, f.Severity, f.Message)
+					if f.Fix != "" {
+						fmt.Fprintf(w, "  fix: %s\n", f.Fix)
+					}
 				}
 				fmt.Fprintf(w, "%d file(s), %d finding(s)\n", data.Files, len(data.Findings))
 			})

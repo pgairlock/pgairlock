@@ -11,6 +11,9 @@ import (
 // ID is the rule id.
 const ID = "PGA001"
 
+// Fix is the safe alternative reported with each finding.
+const Fix = "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
+
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
 
@@ -32,7 +35,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
 	for _, s := range p.Statements {
 		if s.Operation == plan.CreateIndex && !s.NewTable {
-			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX on "+s.Subjects[0]+" without CONCURRENTLY blocks writes for the whole build"))
+			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX on "+s.Subjects[0]+" without CONCURRENTLY blocks writes for the whole build").WithFix(Fix))
 		}
 	}
 	return out

@@ -27,6 +27,8 @@ type Finding struct {
 	Statement int      `json:"statement,omitempty"`
 	Line      int      `json:"line"`
 	Message   string   `json:"message"`
+	// Fix is the safe alternative, short and concrete; empty when the rule has none.
+	Fix string `json:"fix,omitempty"`
 }
 
 // Rule is a registered lint rule. Each rule lives in its own package under
@@ -151,4 +153,10 @@ func directives(p plan.Plan) ([]*ignore, []Finding) {
 // At builds a finding located at statement s.
 func At(rule string, sev Severity, s plan.Statement, msg string) Finding {
 	return Finding{Rule: rule, Severity: sev, File: s.File, Statement: s.N, Line: s.Line, Message: msg}
+}
+
+// WithFix returns the finding with its safe alternative set.
+func (f Finding) WithFix(fix string) Finding {
+	f.Fix = fix
+	return f
 }

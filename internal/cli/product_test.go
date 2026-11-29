@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -418,4 +419,50 @@ func TestDiffUnreadableFileIsOneEnvelope(t *testing.T) {
 		t.Errorf("one argument: exit %d, want 2", code)
 	}
 	assertRefusal(t, out, "usage")
+}
+
+func TestLintFindingCarriesSafeAlternative(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "V1__idx.sql")
+	if err := os.WriteFile(file, []byte("CREATE INDEX idx ON users(email);\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const wantFix = "CREATE INDEX CONCURRENTLY"
+	const wantHeader = "-- pgairlock:no-transaction"
+
+	out, _, code := runCLI(t, nil, "lint", "--json", file)
+	if code != 1 {
+		t.Errorf("lint --json: exit %d, want 1", code)
+	}
+	type findingJSON struct {
+		Rule string `json:"rule"`
+		Line int    `json:"line"`
+		Fix  string `json:"fix"`
+	}
+	var env struct {
+		Data struct {
+			Findings []findingJSON `json:"findings"`
+		} `json:"data"`
+	}
+	parseEnvelope(t, out)
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(env.Data.Findings, func(f findingJSON) bool { return f.Rule == "PGA001" })
+	if i < 0 {
+		t.Fatalf("want a PGA001 finding, got %s", out)
+	}
+	f := env.Data.Findings[i]
+	if f.Line != 1 || !strings.Contains(f.Fix, wantFix) || !strings.Contains(f.Fix, wantHeader) {
+		t.Errorf("finding %+v: want PGA001 on line 1 with a fix naming %q and %q", f, wantFix, wantHeader)
+	}
+
+	text, _, code := runCLI(t, nil, "lint", file)
+	if code != 1 || !strings.Contains(text, "PGA001") || !strings.Contains(text, ":1: ") || !strings.Contains(text, "fix: "+f.Fix) {
+		t.Errorf("lint text: exit %d, want 1 and the fix line:\n%s", code, text)
+	}
+
+	sarif, _, code := runCLI(t, nil, "lint", "--format", "sarif", file)
+	if code != 1 || !strings.Contains(sarif, `"ruleId": "PGA001"`) || !strings.Contains(sarif, "Fix: "+f.Fix) {
+		t.Errorf("lint sarif: exit %d, want 1 and the fix in the result message:\n%s", code, sarif)
+	}
 }
