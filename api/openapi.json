@@ -170,6 +170,11 @@
       "ChangeView": {
         "additionalProperties": false,
         "properties": {
+          "author_owner": {
+            "description": "the author, or the owner of the token that authored it (R02)",
+            "format": "int64",
+            "type": "integer"
+          },
           "author_token": {
             "format": "int64",
             "type": "integer"
@@ -207,6 +212,10 @@
           "title": {
             "type": "string"
           },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "version": {
             "format": "int64",
             "type": "integer"
@@ -217,7 +226,9 @@
           "project_id",
           "title",
           "status",
-          "version"
+          "version",
+          "author_owner",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -751,12 +762,12 @@
         ],
         "type": "object"
       },
-      "EnvListFileBody": {
+      "EnvListFileView": {
         "additionalProperties": false,
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/FileBody"
+              "$ref": "#/components/schemas/FileView"
             },
             "type": [
               "array",
@@ -1306,6 +1317,41 @@
           }
         },
         "required": [
+          "kind",
+          "name",
+          "sql",
+          "transactional"
+        ],
+        "type": "object"
+      },
+      "FileView": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "V",
+              "U"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "sql": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "transactional": {
+            "description": "false for a -- pgairlock:no-transaction file",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sha",
           "kind",
           "name",
           "sql",
@@ -2060,7 +2106,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnvListFileBody"
+                  "$ref": "#/components/schemas/EnvListFileView"
                 }
               }
             },

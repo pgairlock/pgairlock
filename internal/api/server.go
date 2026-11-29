@@ -34,11 +34,16 @@ import (
 
 // Options configure the server.
 type Options struct {
-	// Web serves the console's static files at / when set (web/dist).
+	// Web is the built console (web/dist): index.html, assets/, theme.js. It
+	// is served at /console/* (SPA fallback) and /assets/*; nil serves a page
+	// that says how to build it.
 	Web fs.FS
 	// InsecureCookies drops the Secure flag (plain-HTTP local development only).
 	InsecureCookies bool
-	Logger          *slog.Logger
+	// HSTS sends Strict-Transport-Security; set it only when clients reach the
+	// server over TLS (directly or through a TLS-terminating proxy).
+	HSTS   bool
+	Logger *slog.Logger
 }
 
 // Server is the HTTP API.
@@ -64,7 +69,7 @@ func New(a *app.App, o Options) *Server {
 		o.Logger = slog.Default()
 	}
 	s := &Server{app: a, opts: o, router: chi.NewMux()}
-	s.router.Use(middleware.RequestID, s.timing, s.authenticate)
+	s.router.Use(s.securityHeaders, middleware.RequestID, s.timing, s.authenticate)
 	s.router.NotFound(s.notFound)
 	s.router.MethodNotAllowed(s.notFound)
 
@@ -84,9 +89,7 @@ func New(a *app.App, o Options) *Server {
 	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[proof.Number](), reflect.TypeFor[*float64]())
 	s.api = humachi.New(s.router, cfg)
 	s.routes()
-	if o.Web != nil {
-		s.router.Handle("/*", http.FileServerFS(o.Web))
-	}
+	s.webRoutes()
 	return s
 }
 
@@ -142,7 +145,7 @@ func csrfToken(sessionValue string) string {
 // (401 otherwise) and enforces CSRF on unsafe methods for cookie sessions.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if public(r) || s.app == nil || (s.opts.Web != nil && !looksLikeAPI(r.URL.Path)) {
+		if public(r) || s.app == nil || isWebPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -176,15 +179,79 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 	})
 }
 
-var apiPrefixes = []string{"/sessions", "/me", "/projects", "/changes", "/tokens", "/teams", "/users", "/roles", "/memberships", "/admin"}
+// isWebPath: the console's public static paths. Everything else is API and
+// is authenticated (so an agent on an unknown path still gets scope_denied).
+func isWebPath(path string) bool {
+	return path == "/" || path == "/console" || strings.HasPrefix(path, "/console/") ||
+		strings.HasPrefix(path, "/assets/") || path == "/theme.js" || path == "/favicon.svg"
+}
 
-func looksLikeAPI(path string) bool {
-	for _, p := range apiPrefixes {
-		if path == p || strings.HasPrefix(path, p+"/") {
-			return true
+// contentSecurityPolicy forbids inline scripts, eval, framing and plugins;
+// the console loads only same-origin scripts, styles and API calls.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+	"font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		if s.opts.HSTS {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+const placeholderPage = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>pgairlock console not built</title></head>
+<body><h1>pgairlock console not built</h1>
+<p>The API is running. To serve the console, build it and the binary with it embedded:</p>
+<pre>scripts/build-console.sh</pre>
+<p>or run <code>pgairlock serve --web-dir web/dist</code> after <code>pnpm --dir web build</code>.</p>
+<p>API description: <a href="/openapi.json">/openapi.json</a></p>
+</body></html>
+`
+
+// webRoutes serves the console: / → /console/, /console/* → index.html (SPA
+// routes), static files (assets/, theme.js) as they are, 404 if missing.
+func (s *Server) webRoutes() {
+	s.router.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console/", http.StatusFound)
+	})
+	index := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if s.opts.Web == nil {
+			_, _ = w.Write([]byte(placeholderPage))
+			return
+		}
+		b, err := fs.ReadFile(s.opts.Web, "index.html")
+		if err != nil {
+			_, _ = w.Write([]byte(placeholderPage))
+			return
+		}
+		_, _ = w.Write(b)
 	}
-	return false
+	s.router.Get("/console", index)
+	s.router.Get("/console/*", index)
+	if s.opts.Web == nil {
+		return
+	}
+	files := http.FileServerFS(s.opts.Web)
+	s.router.Get("/assets/*", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // content-hashed names
+		files.ServeHTTP(w, r)
+	})
+	for _, f := range []string{"/theme.js", "/favicon.svg"} {
+		s.router.Get(f, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			files.ServeHTTP(w, r)
+		})
+	}
 }
 
 // notFound: no such route. Agents get scope_denied (the scope check covers

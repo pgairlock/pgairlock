@@ -14,6 +14,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/api"
 	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/web"
 )
 
 // EnvSecretKey holds the base64 32-byte key that seals connection DSNs.
@@ -21,7 +22,7 @@ const EnvSecretKey = "PGAIRLOCK_SECRET_KEY"
 
 func serveCommand(d *Deps) *cobra.Command {
 	var addr, dsn, webDir string
-	var migrate, insecureCookies bool
+	var migrate, insecureCookies, hsts bool
 	cmd := &cobra.Command{Use: "serve", Short: "Run the REST API and console", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			ctx := c.Context()
@@ -49,7 +50,8 @@ func serveCommand(d *Deps) *cobra.Command {
 				return err
 			}
 			defer st.Close()
-			opts := api.Options{InsecureCookies: insecureCookies}
+			// The console is embedded when built with -tags webdist (scripts/build-console.sh).
+			opts := api.Options{InsecureCookies: insecureCookies, HSTS: hsts, Web: web.Dist()}
 			if webDir != "" {
 				opts.Web = os.DirFS(webDir)
 			}
@@ -86,8 +88,9 @@ func serveCommand(d *Deps) *cobra.Command {
 		}}
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8080", "listen address")
 	cmd.Flags().StringVar(&dsn, "database-url", "", "state database DSN (default $"+EnvDatabaseURL+")")
-	cmd.Flags().StringVar(&webDir, "web-dir", "", "serve the console's static files (web/dist) from this directory")
+	cmd.Flags().StringVar(&webDir, "web-dir", "", "serve the console from this directory (web/dist) instead of the embedded build")
 	cmd.Flags().BoolVar(&migrate, "migrate", true, "apply state migrations on start")
 	cmd.Flags().BoolVar(&insecureCookies, "insecure-cookies", false, "drop the Secure cookie flag (plain-HTTP local development only)")
+	cmd.Flags().BoolVar(&hsts, "hsts", false, "send Strict-Transport-Security (only when clients reach the server over TLS)")
 	return cmd
 }

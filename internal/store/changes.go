@@ -26,6 +26,7 @@ type Change struct {
 	Version     int64
 	ManifestSHA string
 	ProofDigest string
+	UpdatedAt   time.Time
 }
 
 // File is a migration file of a change: V (forward) or U (undo).
@@ -58,13 +59,13 @@ type Approval struct {
 }
 
 const changeCols = `c.id, c.project_id, p.team_id, c.title, c.author_user, c.author_token, c.author_owner, c.status,
-	c.version, coalesce(c.manifest_sha,''), coalesce(c.proof_digest,'')`
+	c.version, coalesce(c.manifest_sha,''), coalesce(c.proof_digest,''), c.updated_at`
 
 func scanChange(r pgx.Row) (Change, error) {
 	var c Change
 	var st string
 	err := r.Scan(&c.ID, &c.ProjectID, &c.TeamID, &c.Title, &c.AuthorUser, &c.AuthorToken, &c.AuthorOwner, &st,
-		&c.Version, &c.ManifestSHA, &c.ProofDigest)
+		&c.Version, &c.ManifestSHA, &c.ProofDigest, &c.UpdatedAt)
 	c.Status = policy.Status(st)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
