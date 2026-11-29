@@ -127,3 +127,65 @@ func TestEngineUpgrade_ApprovedBecomesStale(t *testing.T) {
 		t.Fatal("a second start wrote another audit row")
 	}
 }
+
+// The verdict a proof claims must rest on the current manifest's budgets and
+// workload: a proof that is green only because it carries a looser budget, or
+// was measured under another workload, is refused.
+func TestRecordProof_BudgetsAndWorkloadFromTheManifest(t *testing.T) {
+	f := newFx(t)
+	linted := func(t *testing.T) Change {
+		t.Helper()
+		c, err := f.s.CreateChange(f.ctx, userActor(f.D), ChangeInput{ProjectID: f.PA.ID, Title: "idx", Files: []File{vFile}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, err = f.s.LintChange(f.ctx, userActor(f.D), c.ID, c.Version); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	budget := f.manifestFor(t, linted(t)).Budgets[budgetKey]
+	reseal := func(t *testing.T, p *proof.Proof) {
+		p.Verdict = proof.ComputeVerdict(*p)
+		d, err := proof.Digest(*p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.ProofDigest = d
+	}
+	for _, tc := range []struct {
+		name, want string
+		green      bool // the proof must look green under its own (wrong) inputs
+		mutate     func(p *proof.Proof)
+	}{
+		{"stall over the manifest budget, under the proof's", "budget", true, func(p *proof.Proof) {
+			loose := budget + 100
+			p.Invariants[0].BudgetMS = &loose
+			v := proof.NumberFromFloat(float64(budget + 50))
+			p.Observations[0].Value = &v
+		}},
+		{"budget the manifest does not have", "budget", false, func(p *proof.Proof) {
+			b := int64(5)
+			p.Invariants = append(p.Invariants, proof.Invariant{ID: "read_stall_budget.public.t", Required: false, BudgetMS: &b,
+				Status: proof.StatusHeld, Evidence: []string{"O-1"}})
+		}},
+		{"trial under another workload", "workload", true, func(p *proof.Proof) { p.Trials[0].WorkloadSHA = shaOf('e') }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := linted(t)
+			m := f.manifestFor(t, c)
+			p := makeProof(t, c.ID, m, proof.VerdictGreen)
+			tc.mutate(&p)
+			reseal(t, &p)
+			if tc.green && p.Verdict != proof.VerdictGreen {
+				t.Fatalf("fixture: the proof must look green under its own budget, got %s", p.Verdict)
+			}
+			if _, err := f.s.RecordProof(f.ctx, userActor(f.D), c.ID, c.Version, p, m); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("recorded a proof with the %s not from the manifest: %v", tc.want, err)
+			}
+			if got := f.status(t, c.ID); got != policy.Linted {
+				t.Fatalf("status %s after a refused proof", got)
+			}
+		})
+	}
+}
