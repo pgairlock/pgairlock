@@ -111,3 +111,43 @@ func TestCorrectness_UndeclaredDeleteBreaksRows(t *testing.T) {
 		t.Fatalf("verdict %s, want red\n%s", p.Verdict, reasonsOf(p))
 	}
 }
+
+// T19.4 (R-AC13): the correctness trial runs on its own clone, not the
+// performance trial's, and without workload: none of its observations comes
+// from a probe.
+func TestCorrectness_OwnCloneWithoutProbes(t *testing.T) {
+	p := rehearseFull(t, "V194__add.sql", lt+"ALTER TABLE customers ADD COLUMN note text;\n", nil)
+	var perf, corr *proof.Trial
+	for i := range p.Trials {
+		switch p.Trials[i].Kind {
+		case proof.TrialPerformance:
+			perf = &p.Trials[i]
+		case proof.TrialCorrectness:
+			corr = &p.Trials[i]
+		}
+	}
+	if perf == nil || corr == nil {
+		t.Fatalf("want a performance and a correctness trial, got %+v", p.Trials)
+	}
+	if corr.Clone == "" || corr.Clone == perf.Clone {
+		t.Fatalf("correctness clone %q must differ from the performance clone %q", corr.Clone, perf.Clone)
+	}
+	byID := map[string]proof.Observation{}
+	for _, o := range p.Observations {
+		byID[o.ID] = o
+	}
+	sawChecksum := false
+	for _, id := range corr.ObservationIDs {
+		o, ok := byID[id]
+		if !ok {
+			t.Fatalf("correctness trial cites missing observation %s", id)
+		}
+		if o.Probe != "" || strings.HasPrefix(o.Type, "probe_") || strings.HasPrefix(o.Type, "workload_") {
+			t.Fatalf("correctness trial has a probe or workload observation: %+v", o)
+		}
+		sawChecksum = sawChecksum || o.Type == "table_checksum_before"
+	}
+	if !sawChecksum || corr.WorkloadSHA != "" || corr.OfferedQPS != nil {
+		t.Fatalf("correctness trial: checksum seen %v, workload %q, offered %v", sawChecksum, corr.WorkloadSHA, corr.OfferedQPS)
+	}
+}
