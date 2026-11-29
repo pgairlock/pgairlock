@@ -9,7 +9,7 @@ set -euo pipefail
 pr="$1"
 # GitHub computes mergeability lazily (UNKNOWN right after the base branch moves): poll briefly, never treat UNKNOWN as mergeable.
 for ((attempt = 0; ; attempt++)); do
-  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName,files)"
+  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName,files,changedFiles)"
   [[ "$(jq -r .mergeable <<<"$j")" != "UNKNOWN" || attempt -ge ${PGAIRLOCK_MERGEABLE_POLLS:-12} ]] && break
   sleep "${PGAIRLOCK_MERGEABLE_WAIT:-5}"
 done
@@ -58,7 +58,9 @@ ai="$(jq '[.statusCheckRollup[] | select((.__typename // "") == "CheckRun" and .
       | select(.conclusion == "SUCCESS")] | length' <<<"$j")"
 # A PR that changes a workflow could redefine the check it is judged by, so a green ai-review check alone
 # never approves it: such a PR needs the trusted maintainer marker.
-wf="$(jq '[.files[]?.path | select(startswith(".github/workflows/"))] | length' <<<"$j")"
+# Fail closed: the GraphQL file list is capped (100 entries), so an incomplete or missing list counts as a workflow change.
+wf="$(jq 'if (.files | type) != "array" or (.changedFiles | type) != "number" or (.files | length) < .changedFiles then 1
+          else [.files[].path | select(startswith(".github/workflows/"))] | length end' <<<"$j")"
 (( wf == 0 || n >= 1 )) || { echo "refuse: PR changes .github/workflows; needs a trusted maintainer marker"; exit 1; }
 (( n >= 1 || ai >= 1 )) || { echo "refuse: needs a green ai-review check or a trusted review marker for head $head_sha"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.

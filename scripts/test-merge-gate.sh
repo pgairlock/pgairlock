@@ -23,8 +23,8 @@ export PATH="$tmp:$PATH" FAKE_PR_JSON="$tmp/pr.json" FAKE_MERGE_LOG="$tmp/merge.
 checks_ok='[{"name":"build + unit","conclusion":"SUCCESS"},{"name":"integration (postgres 17)","conclusion":"SUCCESS"},{"name":"private-check","conclusion":"SUCCESS"},{"name":"gitleaks","conclusion":"SUCCESS"},{"name":"govulncheck","conclusion":"SUCCESS"},{"name":"harness (hooks + agents)","conclusion":"SUCCESS"},{"name":"conventional PR title","conclusion":"SUCCESS"},{"name":"codeql (go)","conclusion":"SUCCESS"}]'
 pr() { # labels(json array; change:expand added unless a change:* label is given) checks(json) comments(json) [files(json)]
   local l="$1"; jq -e 'any(.[]; startswith("change:"))' <<<"$l" >/dev/null || l="$(jq -c '. + ["change:expand"]' <<<"$l")"
-  jq -n --argjson l "$l" --argjson c "$2" --argjson m "$3" --argjson f "${4:-[]}" --arg b "" \
-    '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", headRefName:"feat/x", baseRefName:"main", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m, files:$f}' > "$FAKE_PR_JSON"; }
+  jq -n --argjson l "$l" --argjson c "$2" --argjson m "$3" --argjson f "${4:-[]}" --argjson cf "${5:-null}" --arg b "" \
+    '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", headRefName:"feat/x", baseRefName:"main", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m, files:$f, changedFiles:($cf // ($f|length))}' > "$FAKE_PR_JSON"; }
 approve() { jq -n --arg a "$1" --arg r "$2" --arg s "${3:-abc123}" '{author:{login:$a}, body:("<!-- ai-review:" + $r + " approve sha=" + $s + " -->\nlooks fine")}'; }
 fail=0
 expect() { local want="$1" name="$2"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; local got=$?
@@ -41,6 +41,9 @@ pr '[]' "$(jq -c '. + [{"__typename":"StatusContext","context":"ai-review","stat
 pr '[]' "$(jq -c '. + [{"__typename":"CheckRun","name":"ai-review","workflowName":"other","conclusion":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "an ai-review check from another workflow cannot approve"
 pr '[]' "$ai_ok" '[]' '[{"path":".github/workflows/ai-review.yml"}]'; expect refuse "a workflow change is not approved by its own ai-review check"
 pr '[]' "$ai_ok" "$one" '[{"path":".github/workflows/ai-review.yml"}]'; expect merge  "a workflow change merges with the maintainer marker"
+pr '[]' "$ai_ok" '[]' '[{"path":"a.go"}]' 150; expect refuse "a truncated file list fails closed"
+pr '[]' "$ai_ok" '[]' '[{"path":"a.go"}]' 150 >/dev/null; jq 'del(.files)' "$FAKE_PR_JSON" > "$FAKE_PR_JSON.t" && mv "$FAKE_PR_JSON.t" "$FAKE_PR_JSON"; expect refuse "a missing file list fails closed"
+pr '[]' "$ai_ok" '[]' '[{"path":".github/workflows/old.yml"}]'; expect refuse "a deleted or renamed workflow counts as a workflow change"
 pr '[]' "$ai_fail" '[]';                                                                          expect refuse "failed ai-review check without a marker"
 pr '[]' "$ai_fail" "$one";                                                                        expect merge  "maintainer marker overrides a failed ai-review"
 pr '[]' "$(jq -c '. + [{"name":"gitleaks extra","conclusion":"FAILURE"}]' <<<"$ai_fail")" "$one"; expect refuse "marker does not override other failed checks"
