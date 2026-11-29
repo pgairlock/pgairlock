@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +31,7 @@ type world struct {
 	t            *testing.T
 	srv          *httptest.Server
 	st           *store.Store
+	dsn          string
 	engine       *app.FakeEngine
 	teamA, teamB store.Team
 	devA, dbaA   store.User
@@ -54,7 +57,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	w := &world{t: t, st: st, engine: &app.FakeEngine{}}
+	w := &world{t: t, st: st, dsn: dsn, engine: &app.FakeEngine{}}
 	admin := store.Actor{Kind: store.ActorAdminCLI, Name: "admin_cli:test"}
 	must := func(err error) {
 		t.Helper()
@@ -257,4 +260,14 @@ func (w *world) greenChange(author *client, project int64) (changeOut, proofOut)
 	w.engine.Queue(proof.VerdictGreen)
 	ch := author.step("rehearse", author.step("lint", author.createChange(project)))
 	return ch, author.proof(ch)
+}
+
+// admin runs the real CLI because importing cli here would create an import cycle.
+func (w *world) admin(stdin string, args ...string) {
+	w.t.Helper()
+	cmd := exec.Command("go", append([]string{"run", "../../cmd/pgairlock", "admin", "--database-url", w.dsn}, args...)...)
+	cmd.Stdin = strings.NewReader(stdin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		w.t.Fatalf("admin CLI: %v: %s", err, out)
+	}
 }

@@ -78,10 +78,12 @@ func (atk) Params(env attack.Env, table string) proof.AttackParams {
 	return proof.AttackParams{"table": table, "hold_ms": float64(holdMS(env.Params))}
 }
 
+func (atk) Invariant(table string) string { return "read_stall_budget." + table }
+
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 	hold := holdMS(env.Params)
 	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: a.Params(env, table), Invariant: "read_stall_budget." + table}
+		Params: a.Params(env, table), Invariant: a.Invariant(table)}
 	fail := func(why string) proof.Attack {
 		res.Report = fmt.Sprintf("Tried a %d ms lock convoy on %s, expected the conflict to materialize, got: %s", hold, table, why)
 		return res

@@ -26,12 +26,15 @@ import (
 
 // Template is a registered attack as the adversary sees it.
 type Template struct {
-	ID        string
-	Summary   string
-	Params    json.RawMessage // JSON Schema of this template's parameters (tables from the plan, ranges, enums)
-	Defaults  proof.AttackParams
-	Required  bool
-	Invariant string
+	ID       string
+	Summary  string
+	Params   json.RawMessage // JSON Schema of this template's parameters (tables from the plan, ranges, enums)
+	Defaults proof.AttackParams
+	Required bool
+	// Invariants are the registered invariant ids by subject (the "table"
+	// parameter, "" for a template without one). A template without one is
+	// not offered, and a run whose result names another invariant is refused.
+	Invariants map[string]string
 }
 
 // Planned is one run handed to the engine.
@@ -126,8 +129,22 @@ const outputSchemaName = "adversary-output.v1.json"
 // Run executes the required catalog attacks with defaults, then up to
 // MaxRounds adversary rounds whose valid runs are executed. g may be nil
 // (no model configured).
-func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in llm.Input, exec Executor) (Result, error) {
+func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.Input, exec Executor) (Result, error) {
 	var res Result
+	// R08: only template invariants decide. A template without a registered
+	// invariant for every subject is not offered, run or accepted.
+	var catalog []Template
+	for _, t := range all {
+		if !registered(t) {
+			res.Events = append(res.Events, Event{Type: EventParamsInvalid, Subject: sanitize.Inert(t.ID, 40),
+				Detail: "template has no registered invariant; not offered and not executed"})
+			if t.Required { // never silently absent: an inconclusive entry per required subject
+				res.Attacks = append(res.Attacks, unregisteredRequired(t, cfg.CatalogResults)...)
+			}
+			continue
+		}
+		catalog = append(catalog, t)
+	}
 	byID := map[string]Template{}
 	var required []string
 	for _, t := range catalog {
@@ -147,6 +164,10 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 		a, err := exec.Execute(ctx, Planned{AttackID: t.ID, Template: t.ID, Origin: proof.OriginCatalog, Params: clone(t.Defaults)})
 		if err != nil {
 			return res, fmt.Errorf("adversary: catalog %s: %w", t.ID, err)
+		}
+		a, ev := checkInvariant(t, t.ID, t.Defaults, a)
+		if ev != nil {
+			res.Events = append(res.Events, *ev)
 		}
 		res.Attacks = append(res.Attacks, a)
 		previous = append(previous, llm.PreviousRun{Template: t.ID, Status: string(a.Status), Evidence: a.Evidence})
@@ -262,6 +283,10 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 			if err != nil {
 				return res, fmt.Errorf("adversary: %s: %w", t.ID, err)
 			}
+			a, ev := checkInvariant(t, id, params, a)
+			if ev != nil {
+				res.Events = append(res.Events, *ev)
+			}
 			res.Attacks = append(res.Attacks, a)
 			previous = append(previous, llm.PreviousRun{Template: t.ID, Status: string(a.Status), Evidence: a.Evidence})
 			for _, e := range a.Evidence {
@@ -276,6 +301,124 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 	res.Events = append(res.Events, Event{Type: EventIncomplete, Detail: "required templates neither run nor rejected with a reason: " +
 		strings.Join(missing(required, considered), ", ") + " (they ran with catalog defaults)"})
 	return res, nil
+}
+
+// schemaSubjects are the subjects a template's parameter schema permits:
+// each value of the "table" enum, or "" when the schema has no table. ok is
+// false when the schema leaves the table open or does not parse.
+func schemaSubjects(t Template) (subjects []string, ok bool) {
+	var sch struct {
+		Properties map[string]struct {
+			Enum []any `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(t.Params, &sch); err != nil {
+		return nil, false
+	}
+	table, has := sch.Properties["table"]
+	if !has {
+		return []string{""}, true
+	}
+	if len(table.Enum) == 0 {
+		return nil, false
+	}
+	for _, v := range table.Enum {
+		s, isStr := v.(string)
+		if !isStr {
+			return nil, false
+		}
+		subjects = append(subjects, s)
+	}
+	return subjects, true
+}
+
+// registered: the template names a non-empty invariant for every subject its
+// parameter schema permits. A table the schema leaves open cannot be checked,
+// so such a template is not registered either.
+func registered(t Template) bool {
+	subjects, ok := schemaSubjects(t)
+	if !ok {
+		return false
+	}
+	for _, s := range subjects {
+		if t.Invariants[s] == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// unregisteredRequired are the entries of a required template that cannot run
+// for want of a registered invariant: one inconclusive catalog attack per
+// subject the engine has not already recorded as broke or inconclusive, so
+// the proof is never green. A held result does not count: no registered
+// invariant decided it.
+func unregisteredRequired(t Template, done []proof.Attack) []proof.Attack {
+	subjects, ok := schemaSubjects(t)
+	if !ok {
+		subjects = []string{""}
+		if s, isStr := t.Defaults["table"].(string); isStr {
+			subjects = []string{s}
+		}
+	}
+	var out []proof.Attack
+	for _, s := range subjects {
+		recorded := false
+		for _, a := range done {
+			table, _ := a.Params["table"].(string)
+			recorded = recorded || (a.ID == t.ID && table == s && a.Status != proof.AttackHeld)
+		}
+		if recorded {
+			continue
+		}
+		params := clone(t.Defaults)
+		if s != "" {
+			params["table"] = s
+		}
+		inv := t.Invariants[s]
+		if inv == "" {
+			inv = "unregistered." + t.ID
+		}
+		out = append(out, proof.Attack{ID: t.ID, Origin: proof.OriginCatalog, Params: params, Status: proof.AttackInconclusive,
+			Invariant: inv, Evidence: []string{}, Report: "Required " + t.ID + " was not run: the template has no registered invariant" +
+				subjectSuffix(s) + ", so no status can be decided."})
+	}
+	return out
+}
+
+func subjectSuffix(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " for " + s
+}
+
+// checkInvariant checks that an executed run names the template's registered
+// invariant for its subject (the "table" parameter, "" without one). A run
+// that does not is not dropped, since dropping it could hide a broke result:
+// it is kept with its evidence, a held status becomes inconclusive (its
+// status was not decided by that invariant), a broke status stays broke, and
+// the event says why.
+func checkInvariant(t Template, id string, params proof.AttackParams, a proof.Attack) (proof.Attack, *Event) {
+	subject, _ := params["table"].(string)
+	want := t.Invariants[subject]
+	if want != "" && a.Invariant == want {
+		return a, nil
+	}
+	// Both ids come from code (the executor and the registry), not from the model.
+	ev := &Event{Type: EventParamsInvalid, Subject: id, Detail: fmt.Sprintf(
+		"%s result names invariant %q, not the registered %q; recorded as not decided by it", t.ID, a.Invariant, want)}
+	if a.Status != proof.AttackBroke {
+		a.Status = proof.AttackInconclusive
+	}
+	if a.Invariant == "" {
+		a.Invariant = want
+	}
+	if a.Invariant == "" {
+		a.Invariant = "unregistered." + t.ID
+	}
+	a.Report = strings.TrimSpace(a.Report + " Not decided by the registered invariant " + want + ".")
+	return a, ev
 }
 
 // modelSchema is adversary-output.v1.json without the identification keywords

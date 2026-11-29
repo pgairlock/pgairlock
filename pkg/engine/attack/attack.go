@@ -100,6 +100,9 @@ type Attack interface {
 	// Params returns the parameters a run on subject uses (catalog defaults,
 	// with env.Params overrides); they are recorded in the manifest before the run.
 	Params(env Env, subject string) proof.AttackParams
+	// Invariant is the registered invariant id a run on subject checks; Run
+	// records exactly this id. An attack without one cannot decide a status.
+	Invariant(subject string) string
 	Run(ctx context.Context, env Env, subject string) proof.Attack
 	Fixtures() Fixtures
 }
