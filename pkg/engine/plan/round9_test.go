@@ -30,4 +30,3 @@ func TestPlan_ConstraintMetadataFollowsTheTable(t *testing.T) {
 		t.Errorf("after RENAME TO: drop unknown=%v subjects=%v", renamed.Unknown, renamed.Subjects)
 	}
 }
-
