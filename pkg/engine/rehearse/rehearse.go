@@ -134,8 +134,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := o.checkRoles(); err != nil {
 		return Result{}, err
 	}
-	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
-	r := &run{o: o, plan: pl, b: &book{}}
+	r := &run{o: o, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
 	// Leftover clones of this change (e.g. from a killed run) are not recorded
 	// as ours, so they are never dropped here: report them and stop. Recorded
@@ -149,9 +148,17 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return Result{}, err
 	}
+	// Unqualified names mean public.<name> only if the migration session's
+	// current_schemas(false) is exactly {public}; otherwise they stay unknown.
+	popts, err := r.searchPath(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	pl := plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+	r.plan = pl
 	var undo *plan.Plan
 	if o.Undo != nil {
-		u := plan.Build(parse.ParseFile(o.Undo.Name, o.Undo.SQL))
+		u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
 		undo = &u
 	}
 
@@ -410,18 +417,24 @@ func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
 		return proof.Manifest{}, err
 	}
 	o.Manifest = nil
-	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
-	var undo *plan.Plan
-	if o.Undo != nil {
-		u := plan.Build(parse.ParseFile(o.Undo.Name, o.Undo.SQL))
-		undo = &u
-	}
-	r := &run{o: o, plan: pl, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
+	r := &run{o: o, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
 	// Leftover clones are reported, never dropped here (see Run).
 	if left, err := clone.Leftovers(ctx, o.Admin, r.prefix); err != nil {
 		return proof.Manifest{}, fmt.Errorf("rehearse: leftovers: %w", err)
 	} else if len(left) > 0 {
 		return proof.Manifest{}, fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, r.prefix, left)
+	}
+	// The same plan as Run: unqualified names resolve only on a confirmed {public} search path.
+	popts, err := r.searchPath(ctx)
+	if err != nil {
+		return proof.Manifest{}, err
+	}
+	pl := plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+	r.plan = pl
+	var undo *plan.Plan
+	if o.Undo != nil {
+		u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
+		undo = &u
 	}
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return proof.Manifest{}, err
@@ -951,4 +964,31 @@ func statementAt(p plan.Plan, off int) int {
 
 func ident(table string) string {
 	return pgx.Identifier(strings.SplitN(table, ".", 2)).Sanitize()
+}
+
+// searchPath checks, on a short-lived clone as the migration session sees
+// it, whether current_schemas(false) is exactly {public}. Only then do
+// unqualified names in the plan resolve to public (plan.Options). The result
+// is recorded as a search_path_schemas observation.
+func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
+	cfg, drop, _, err := r.newClone(ctx, "path")
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path clone: %w", err)
+	}
+	var schemas []string
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err == nil {
+		err = c.QueryRow(ctx, "SELECT current_schemas(false)::text[]").Scan(&schemas)
+		_ = c.Close(ctx)
+	}
+	if derr := drop(); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path: %w", err)
+	}
+	now := attack.Ts(time.Now())
+	r.b.add(proof.Observation{Type: "search_path_schemas", Subject: "{" + strings.Join(schemas, ",") + "}",
+		Value: attack.Num(float64(len(schemas))), ScheduledAt: now, StartedAt: now, SHA: attack.SHA(schemas)})
+	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public"}, nil
 }
