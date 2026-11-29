@@ -44,8 +44,10 @@ type devSide struct {
 //     for every action a developer may take (so a handler that always answers
 //     404 fails) and 403 role_required_dba for the DBA-only ones.
 //
-// A resource route without an entry below, or an entry for a route that is not
-// in the OpenAPI document, fails the test, so new routes cannot go untested.
+// A resource route the router serves (walked from chi, not only read from the
+// OpenAPI document) without an entry below, a route served outside the
+// document, or an entry for a route that is not served, fails the test, so
+// new routes cannot go untested.
 func TestDeveloper_EveryRouteFromOpenAPI(t *testing.T) {
 	w := newWorld(t)
 	devA, devB := w.login("dev@a.test"), w.login("dev@b.test")
@@ -131,6 +133,19 @@ func TestDeveloper_EveryRouteFromOpenAPI(t *testing.T) {
 		"PATCH /connections/{id}":                   dbaOnly,
 		"DELETE /connections/{id}":                  dbaOnly,
 		"DELETE /tokens/{id}":                       allowed(200, ownToken),
+	}
+
+	// The routes come from the OpenAPI document below; first prove that the
+	// router serves nothing else (a route registered on chi directly, outside
+	// huma, would otherwise get no developer case) and that every resource
+	// route the router serves has an expectation, and vice versa.
+	routeSrv := New(nil, Options{Web: consoleFS}) // the route set newWorld serves
+	expected := map[string]bool{}
+	for k := range expect {
+		expected[k] = true
+	}
+	for _, g := range routeGaps(registeredRoutes(t, routeSrv), documentedRoutes(routeSrv), expected) {
+		t.Error(g)
 	}
 
 	doc := openAPIDoc(t)
