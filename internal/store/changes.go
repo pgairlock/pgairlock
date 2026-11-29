@@ -409,6 +409,11 @@ func (s *Store) RecordProof(ctx context.Context, a Actor, crID, expectedVersion 
 			if !sameFiles(p.Change.Files, cur.Files) {
 				return errors.New("store: the proof's change files (names and sha256) do not match the change's current files")
 			}
+			// The verdict is computed from the proof's budgets and trials: they
+			// must be the current manifest's, not values the proof brings along.
+			if err := evaluatedWithManifest(p, cur); err != nil {
+				return err
+			}
 			return invalidate(ctx, tx, crID) // the previous proof is superseded
 		},
 		func(tx pgx.Tx, c *Change) error {
@@ -478,4 +483,29 @@ func sameFiles(proofFiles []proof.ChangeFile, manifestFiles []proof.ManifestFile
 		seen[f.Name] = true
 	}
 	return true
+}
+
+// evaluatedWithManifest checks that the inputs the verdict is computed from
+// are the manifest's: every invariant budget equals the manifest budget of
+// that invariant (a budget the manifest lacks is refused), and every
+// performance trial ran the manifest's workload.
+func evaluatedWithManifest(p proof.Proof, m proof.Manifest) error {
+	for _, inv := range p.Invariants {
+		if inv.BudgetMS == nil {
+			continue
+		}
+		want, ok := m.Budgets[inv.ID]
+		if !ok {
+			return fmt.Errorf("store: the proof's budget for %s (%d ms) is not in the manifest", inv.ID, *inv.BudgetMS)
+		}
+		if *inv.BudgetMS != want {
+			return fmt.Errorf("store: the proof's budget for %s is %d ms, the manifest's is %d ms", inv.ID, *inv.BudgetMS, want)
+		}
+	}
+	for i, t := range p.Trials {
+		if t.Kind == proof.TrialPerformance && t.WorkloadSHA != m.WorkloadSHA {
+			return fmt.Errorf("store: trial %d ran workload %s, the manifest's workload is %s", i+1, t.WorkloadSHA, m.WorkloadSHA)
+		}
+	}
+	return nil
 }
