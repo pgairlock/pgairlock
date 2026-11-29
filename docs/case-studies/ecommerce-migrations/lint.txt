@@ -1,0 +1,49 @@
+V1__scheduler_original.sql:3: PGA006 error: ACCESS EXCLUSIVE lock on public.scheduled_job_runs without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V1__scheduler_original.sql:4: PGA006 error: ACCESS EXCLUSIVE lock on public.scheduled_job_runs without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V1__scheduler_original.sql:5: PGA006 error: ACCESS EXCLUSIVE lock on public.scheduled_job_runs without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V1__scheduler_original.sql:6: PGA006 error: ACCESS EXCLUSIVE lock on public.scheduled_job_runs without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V1__scheduler_original.sql:7: PGA006 error: ACCESS EXCLUSIVE lock on public.scheduled_job_runs without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V1__scheduler_original.sql:8: PGA001 error: CREATE INDEX on public.scheduled_job_runs without CONCURRENTLY blocks writes for the whole build
+  fix: use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction
+V1__scheduler_original.sql:8: PGA006 error: SHARE lock on public.scheduled_job_runs without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V3__sales_lines_original.sql:4: PGA006 error: ACCESS EXCLUSIVE lock on public.sales_order_lines without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V3__sales_lines_original.sql:11: PGA001 error: CREATE INDEX on public.sales_order_lines without CONCURRENTLY blocks writes for the whole build
+  fix: use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction
+V3__sales_lines_original.sql:11: PGA006 error: SHARE lock on public.sales_order_lines without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V5__catalog_original.sql:13: PGA001 error: CREATE INDEX on public.catalog_option_sets without CONCURRENTLY blocks writes for the whole build
+  fix: use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction
+V5__catalog_original.sql:13: PGA006 error: SHARE lock on public.catalog_option_sets without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V5__catalog_original.sql:15: PGA006 error: ACCESS EXCLUSIVE lock on public.catalog_products without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V5__catalog_original.sql:16: PGA006 error: ACCESS EXCLUSIVE lock on public.catalog_products without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V5__catalog_original.sql:19: PGA006 error: ACCESS EXCLUSIVE lock on public.catalog_products without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V5__catalog_original.sql:19: PGA009 error: RENAME column on public.catalog_products breaks old application queries that use the old name
+  fix: add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change
+V5__catalog_original.sql:20: PGA006 error: ACCESS EXCLUSIVE lock on public.catalog_products without a lock_timeout in force
+  fix: add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+V5__catalog_original.sql:20: PGA009 error: RENAME column on public.catalog_products breaks old application queries that use the old name
+  fix: add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change
+V6__catalog_fixed.sql:16: PGA001 error: CREATE INDEX on public.catalog_option_sets without CONCURRENTLY blocks writes for the whole build
+  fix: use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction
+V6__catalog_fixed.sql:23: PGA009 error: RENAME column on public.catalog_products breaks old application queries that use the old name
+  fix: add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change
+V6__catalog_fixed.sql:24: PGA009 error: RENAME column on public.catalog_products breaks old application queries that use the old name
+  fix: add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change
+V9__catalog_fixed_short_timeout.sql:13: PGA001 error: CREATE INDEX on public.catalog_option_sets without CONCURRENTLY blocks writes for the whole build
+  fix: use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction
+V9__catalog_fixed_short_timeout.sql:20: PGA009 error: RENAME column on public.catalog_products breaks old application queries that use the old name
+  fix: add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change
+V9__catalog_fixed_short_timeout.sql:21: PGA009 error: RENAME column on public.catalog_products breaks old application queries that use the old name
+  fix: add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change
+9 file(s), 24 finding(s)
