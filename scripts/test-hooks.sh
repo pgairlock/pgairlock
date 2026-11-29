@@ -7,33 +7,57 @@ hook="$root/.claude/hooks/guard.sh"
 # A synthetic pattern makes the test independent of the real (private) list.
 export PGAIRLOCK_PRIVATE_PATTERNS='zz-forbidden-marker'
 fail=0
-run() { local want="$1" name="$2" json="$3"; printf '%s' "$json" | "$hook" >/dev/null 2>&1; local got=$?
-  if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name (want $want, got $got)"; fail=1; fi; }
+run() {
+  local want="$1" name="$2" json="$3" expected="${4:-}" stderr got
+  stderr="$(printf '%s' "$json" | "$hook" 2>&1 >/dev/null)"; got=$?
+  if [[ "$got" == "$want" ]] && { [[ -z "$expected" ]] || grep -Fq "$expected" <<<"$stderr"; }; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name (want $want, got $got; expected stderr: $expected)"; fail=1
+  fi
+}
 
 run 0 "clean write"            "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$root/README.md\",\"content\":\"hello\"}}"
 run 2 "private marker write"   "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$root/README.md\",\"content\":\"see zz-forbidden-marker\"}}"
 run 2 "private marker edit"    "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/x.go\",\"new_string\":\"// ZZ-FORBIDDEN-MARKER\"}}"
 run 2 "private marker bash"    "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git commit -m 'zz-forbidden-marker'\"}}"
-run 2 "protected invariant"    "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/pkg/engine/attack/atk005/invariant.go\",\"new_string\":\"x\"}}"
-run 2 "protected regression"   "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$root/lab/regression/case1.sql\",\"content\":\"x\"}}"
-run 2 "bash into protected"    "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo x > pkg/engine/attack/atk005/fixtures/bad.sql\"}}"
-run 2 "attack implementation"  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/pkg/engine/attack/atk005/attack.go\",\"new_string\":\"x\"}}"
+run 2 "protected invariant"    "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/pkg/engine/attack/atk005/invariant.go\",\"new_string\":\"x\"}}" "protected gate"
+run 2 "protected regression"   "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$root/lab/regression/case1.sql\",\"content\":\"x\"}}" "protected gate"
+run 2 "bash into protected"    "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo x > pkg/engine/attack/atk005/fixtures/bad.sql\"}}" "protected gate"
+run 0 "attack implementation"  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/pkg/engine/attack/atk005/attack.go\",\"new_string\":\"x\"}}"
 run 0 "outside repo"           "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/elsewhere.txt\",\"content\":\"zz-forbidden-marker\"}}"
 run 0 "other tool"             "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"$root/README.md\"}}"
 
 # These paths are only hook inputs: never modify the protected trees themselves.
-for tree in pkg/engine/attack lab/regression; do
-  for path in "$tree/nested/deep/check.go" "$tree/new-file.go" "$tree/notes.txt"; do
-    for tool in Write Edit MultiEdit; do
-      json="$(jq -nc --arg tool "$tool" --arg path "$root/$path" \
-        '{tool_name:$tool,tool_input:{file_path:$path,content:"x",new_string:"x",edits:[{new_string:"x"}]}}')"
-      run 2 "$tool protects $path" "$json"
-    done
-    json="$(jq -nc --arg command "echo x > $path" '{tool_name:"Bash",tool_input:{command:$command}}')"
-    run 2 "Bash protects $path" "$json"
+for path in \
+  lab/regression/nested/deep/check.go lab/regression/new-file.go lab/regression/notes.txt \
+  pkg/engine/attack/invariant.go pkg/engine/attack/atk005/nested/invariant_check.go \
+  pkg/engine/attack/atk005/testdata/nested/input.json pkg/engine/attack/testdata/input.sql \
+  pkg/engine/attack/atk005/bad.sql pkg/engine/attack/atk005/good.sql \
+  pkg/engine/attack/atk005/doc.md; do
+  for tool in Write Edit MultiEdit; do
+    json="$(jq -nc --arg tool "$tool" --arg path "$root/$path" \
+      '{tool_name:$tool,tool_input:{file_path:$path,content:"x",new_string:"x",edits:[{new_string:"x"}]}}')"
+    run 2 "$tool protects $path" "$json" "protected gate"
   done
+  json="$(jq -nc --arg command "echo x > $path" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 2 "Bash protects $path" "$json" "protected gate"
 done
-run 0 "unprotected engine file" '{"tool_name":"Edit","tool_input":{"file_path":"pkg/engine/probe/probe.go","new_string":"x"}}'
+for path in pkg/engine/attack/atk005/attack.go pkg/engine/attack/adversary/adversary.go \
+  pkg/engine/attack/atk005/bad.sql.go docs/site/pkg/engine/attack/x.md \
+  docs/site/pkg/engine/attack/atk005/bad.sql docs/site/lab/regression/case.sql \
+  pkg/engine/probe/probe.go; do
+  json="$(jq -nc --arg path "$root/$path" '{tool_name:"Edit",tool_input:{file_path:$path,new_string:"x"}}')"
+  run 0 "editable $path (absolute)" "$json"
+  json="$(jq -nc --arg command "echo x > $path" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 0 "Bash editable $path" "$json"
+done
+for command in 'rm -rf lab/regression' 'git checkout main -- lab/regression' \
+  'rm -rf lab/regression other' 'rm -rf "lab/regression"' "rm -rf 'lab/regression'" \
+  'rm pkg/engine/attack/atk005/bad.sql'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 2 "Bash protects: $command" "$json" "protected gate"
+done
 
 # Isolate Git state and patterns, including when invoked from an actual Git hook.
 (
