@@ -173,3 +173,58 @@ func TestRehearse_HourlyLimitPerToken(t *testing.T) {
 		t.Fatalf("run an hour later must reach the engine: %v", err)
 	}
 }
+
+func TestRun_WithoutHeartbeatReleasesSlot(t *testing.T) {
+	w := newLimitsWorld(t)
+	ctx := context.Background()
+	if _, err := w.a.st.StartRun(ctx, w.change.ID, w.agent.TokenID, w.now, w.a.RunLimits); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.a.st.StartRun(ctx, w.change.ID, w.agent.TokenID, w.now.Add(29*time.Second), w.a.RunLimits); !refusedWith(err, policy.CodeRunConcurrencyLimit) {
+		t.Fatalf("fresh initial heartbeat lost slot: %v", err)
+	}
+	w.now = w.now.Add(30 * time.Second)
+	if _, err := w.a.st.StartRun(ctx, w.change.ID, w.agent.TokenID, w.now, w.a.RunLimits); err != nil {
+		t.Fatalf("stale run holds slot: %v", err)
+	}
+}
+
+func TestRehearse_HeartbeatKeepsLongRunCounting(t *testing.T) {
+	w := newLimitsWorld(t)
+	ctx := context.Background()
+	ticks := make(chan time.Time)
+	stopped := make(chan struct{})
+	w.a.runHeartbeatTicker = func() (<-chan time.Time, func()) { return ticks, func() { close(stopped) } }
+	var clock sync.Mutex
+	w.a.Now = func() time.Time { clock.Lock(); defer clock.Unlock(); return w.now }
+	w.a.RunLimits.PerHour = 1000
+	w.eng.entered, w.eng.gate = make(chan struct{}, 1), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- w.rehearse(t, proof.VerdictRed) }()
+	<-w.eng.entered
+	defer func() {
+		close(w.eng.gate)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		<-stopped
+	}()
+	// Advance a fake clock through 31 minutes, delivering every heartbeat.
+	for i := 0; i < 186; i++ {
+		clock.Lock()
+		w.now = w.now.Add(10 * time.Second)
+		now := w.now
+		clock.Unlock()
+		for j := 0; j < 2; j++ {
+			// The second rendezvous proves the preceding write completed.
+			select {
+			case ticks <- now:
+			case <-time.After(30 * time.Second):
+				t.Fatal("heartbeat loop did not receive tick")
+			}
+		}
+	}
+	if _, err := w.a.st.StartRun(ctx, w.change.ID, w.agent.TokenID, w.a.Now(), w.a.RunLimits); !refusedWith(err, policy.CodeRunConcurrencyLimit) {
+		t.Fatalf("live run older than 30 minutes lost slot: %v", err)
+	}
+}
