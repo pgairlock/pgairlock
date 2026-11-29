@@ -107,48 +107,39 @@ func Schemas(old, new parse.Schema) Result {
 	}
 	// Column changes. A type change of a table that a statement diff does
 	// not model refers to (a view, a function, …) would fail or break it;
-	// an added column with an inline foreign key waits for the other added
-	// columns and keys.
+	// inline foreign keys wait for all added columns and keys.
 	referenced := func(table string) bool {
 		_, rel, _ := strings.Cut(table, ".")
 		re := regexp.MustCompile(`(^|[^\w.])(` + regexp.QuoteMeta(table) + `|` + regexp.QuoteMeta(rel) + `)($|[^\w])`)
 		return slices.ContainsFunc(append(slices.Clone(old.Other), new.Other...), func(o parse.SchemaObject) bool { return re.MatchString(o.Def) })
 	}
 	var deferred []Statement
+	withDeferredFKs := func(op Op, o parse.SchemaObject, sql string) {
+		base, fks, ok := parse.DeferForeignKeys(sql)
+		if !ok {
+			unknown("new", o, "could not separate inline foreign keys")
+			return
+		}
+		emit(op, o, base)
+		for _, fk := range fks {
+			deferred = append(deferred, Statement{Op: AddConstraint, Object: o.Name, SQL: fk})
+		}
+	}
 	colEmit := func(op Op, o parse.SchemaObject, sql string) {
 		switch {
 		case op == AlterType && referenced(o.Table):
 			unknown("both", o, "type change on "+o.Table+", which a statement not modeled by diff refers to (a view, function, trigger, …); rebuild that by hand")
-		case op == AddColumn && strings.Contains(sql, " REFERENCES "):
-			deferred = append(deferred, Statement{Op: op, Object: o.Name, SQL: sql})
+		case op == AddColumn:
+			withDeferredFKs(op, o, sql)
 		default:
 			emit(op, o, sql)
 		}
 	}
-	// New tables after the new tables their inline foreign keys reference.
-	var pending []string
+	// Create every table before adding foreign keys, including cyclic references.
 	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
 		if fresh(k) {
-			pending = append(pending, k)
+			withDeferredFKs(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
 		}
-	}
-	for len(pending) > 0 {
-		var later []string
-		for _, k := range pending {
-			if slices.ContainsFunc(new.Tables[k].Refs, func(ref string) bool { return ref != k && slices.Contains(pending, ref) }) {
-				later = append(later, k)
-			} else {
-				emit(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
-			}
-		}
-		if len(later) == len(pending) { // a cycle: no order works with inline foreign keys
-			for _, k := range later {
-				unknown("new", new.Tables[k].SchemaObject, "inline foreign keys form a cycle between new tables; move them to ALTER TABLE … ADD CONSTRAINT")
-				emit(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
-			}
-			break
-		}
-		pending = later
 	}
 	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
 		if o := old.Tables[k]; o != nil {
