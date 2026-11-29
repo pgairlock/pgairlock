@@ -9,7 +9,8 @@
         "file": "../../action/test/fixtures/red/V4__idx.sql",
         "statement": 1,
         "line": 1,
-        "message": "CREATE INDEX CONCURRENTLY in a transactional file fails with 25001; add the header -- pgairlock:no-transaction"
+        "message": "CREATE INDEX CONCURRENTLY in a transactional file fails with 25001; add the header -- pgairlock:no-transaction",
+        "fix": "move the statement to its own file whose first line is -- pgairlock:no-transaction"
       }
     ]
   },
