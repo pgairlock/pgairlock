@@ -2,7 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiProvider } from "@/api/context";
 import { createFixtureApi, fixtureViewers } from "@/api/fixtures";
-import { ProofView } from "./ChangeDetailPage";
+import { ApiError } from "@/api/http";
+import { ChangeDetailPage as NotFoundOr, ProofView } from "./ChangeDetailPage";
 
 async function renderChange(id: string, viewer: keyof typeof fixtureViewers = "dba") {
   const api = createFixtureApi(viewer);
@@ -50,5 +51,22 @@ describe("change request detail renders the schema example proofs", () => {
   it("developer viewing an agent-authored green change cannot approve (negative)", async () => {
     await renderChange("CR-3", "developer");
     expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("change request that is missing or belongs to another team", () => {
+  it("shows a not-found page, not an error with retry", async () => {
+    const api = { ...createFixtureApi("developer") };
+    api.getChange = () => Promise.reject(new ApiError("not_found", "This change request does not exist or is not visible to you.", 404));
+    render(
+      <ApiProvider api={api}>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <NotFoundOr id="CR-999" />
+        </QueryClientProvider>
+      </ApiProvider>,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Change request not found" })).toBeInTheDocument();
+    expect(screen.getByText("This change request does not exist or is not visible to you.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });
