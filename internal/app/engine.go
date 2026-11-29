@@ -58,8 +58,22 @@ func (UnavailableEngine) Rehearse(context.Context, Change, proof.Manifest) (proo
 // FakeEngine returns the schema example proofs (schema/examples/proof-<verdict>.json),
 // bound to the change and manifest, for tests. Verdicts are queued.
 type FakeEngine struct {
+	// Version, when set, is reported as the engine version (EngineVersion).
+	Version string
+
 	mu    sync.Mutex
 	queue []proof.Verdict
+}
+
+// EngineVersion reports f.Version; an empty version means "unversioned".
+func (f *FakeEngine) EngineVersion() string { return f.Version }
+
+// VersionedEngine is an engine that reports its version. On startup the app
+// records it and, when it changed since the last start, makes every change
+// with a proof stale (approval spec, P-AC26). An engine without a version
+// (UnavailableEngine) skips that sweep.
+type VersionedEngine interface {
+	EngineVersion() string
 }
 
 // Queue appends verdicts for the next rehearsals.

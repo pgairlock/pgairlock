@@ -54,8 +54,12 @@ func serveCommand(d *Deps) *cobra.Command {
 				opts.Web = os.DirFS(webDir)
 			}
 			// The engine adapter comes from the engine track; until then rehearsals answer 503.
-			srv := &http.Server{Handler: api.New(app.New(st, app.UnavailableEngine{}), opts).Handler(),
-				ReadHeaderTimeout: 10 * time.Second}
+			a := app.New(st, app.UnavailableEngine{})
+			// P-AC26: before serving, stale the changes an engine upgrade invalidated.
+			if _, _, err := a.SweepEngineUpgrade(ctx); err != nil {
+				return err
+			}
+			srv := &http.Server{Handler: api.New(a, opts).Handler(), ReadHeaderTimeout: 10 * time.Second}
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
 				return err
