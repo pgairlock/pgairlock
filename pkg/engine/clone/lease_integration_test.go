@@ -21,7 +21,6 @@ const (
 	testTTL          = 900 * time.Millisecond
 	testTakeoverWait = 300 * time.Millisecond
 	testGrace        = 300 * time.Millisecond
-	tinyTemplate     = "pgairlock_lease_tpl"
 )
 
 func testDSN(t *testing.T) string {
@@ -48,35 +47,44 @@ func adminConn(t *testing.T) *pgx.Conn {
 	return c
 }
 
-// ensureTinyTemplate creates a one-table template so clone tests are fast.
-func ensureTinyTemplate(t *testing.T, a *pgx.Conn) {
+// ensureTinyTemplate creates a one-table template under a fresh per-call name
+// (so clone tests are fast) and drops it when the test ends. It only drops
+// the template it created: a taken name fails the test (round-5 #82).
+func ensureTinyTemplate(t *testing.T, a *pgx.Conn) string {
 	t.Helper()
-	ctx := context.Background()
-	var ok bool
-	if err := a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1 AND datistemplate)`, tinyTemplate).Scan(&ok); err != nil {
+	name := fmt.Sprintf("pgairlock_lease_tpl_%08x", rand.Uint32())
+	if err := createTinyTemplate(context.Background(), a, name); err != nil {
 		t.Fatal(err)
 	}
-	if ok {
-		return
-	}
-	_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{tinyTemplate}.Sanitize())
-	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{tinyTemplate}.Sanitize()); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = a.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" IS_TEMPLATE false")
+		if _, err := a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop template %s: %v", name, err)
+		}
+	})
+	return name
+}
+
+// createTinyTemplate creates the template name. It never drops anything: a
+// name that exists already fails with duplicate_database.
+func createTinyTemplate(ctx context.Context, a *pgx.Conn, name string) error {
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		return err
 	}
 	cfg := a.Config().Copy()
-	cfg.Database = tinyTemplate
+	cfg.Database = name
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	_, err = c.Exec(ctx, "CREATE TABLE t (id bigint PRIMARY KEY, v text); INSERT INTO t VALUES (1, 'a')")
 	_ = c.Close(ctx)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
-	if _, err := a.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{tinyTemplate}.Sanitize()+" IS_TEMPLATE true ALLOW_CONNECTIONS false"); err != nil {
-		t.Fatal(err)
-	}
+	_, err = a.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{name}.Sanitize()+" IS_TEMPLATE true ALLOW_CONNECTIONS false")
+	return err
 }
 
 // testConfig returns a lease config with a unique server and advisory key, so
@@ -134,7 +142,7 @@ func cleanupDB(t *testing.T, a *pgx.Conn, names ...string) {
 // heartbeating; W2 waits, fences nothing, and starts only after W1 releases.
 func TestClone_LeaseSerializes(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	cfg1 := testConfig(t, "w1")
 	cfg2 := cfg1
@@ -276,7 +284,7 @@ func TestLease_StaleHolderFencedFromAdmin(t *testing.T) {
 // creates its own; W1 is refused with lease_lost and drops nothing.
 func TestClone_LeaseExpiryOldWorkerRefused(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	cfg1 := testConfig(t, "w1")
 	cfg2 := cfg1
@@ -377,7 +385,7 @@ func TestClone_TakeoverTwoRacers(t *testing.T) {
 // is never created.
 func TestClone_PauseBetweenValidationAndExecution(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	cfg1 := testConfig(t, "w1")
 	pause := make(chan struct{})
@@ -416,7 +424,7 @@ func TestClone_PauseBetweenValidationAndExecution(t *testing.T) {
 // pending_drop; the startup sweep drops it and clears pending_drop.
 func TestLease_PendingDropSweep(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	cfg1 := testConfig(t, "w1")
 	c1 := cloneName(t, "sweep1")

@@ -35,7 +35,7 @@ func createDB(t *testing.T, a *pgx.Conn, name string) {
 // nothing is recorded, so neither DropClone nor a later takeover drops it.
 func TestCreateClone_ExistingNameIsNeverRecorded(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	foreign := cloneName(t, "foreign")
 	createDB(t, a, foreign)
@@ -70,7 +70,7 @@ func TestCreateClone_ExistingNameIsNeverRecorded(t *testing.T) {
 // record and sends no DROP DATABASE.
 func TestDropClone_GoneCloneIsNotDroppedByName(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	log := &statementLog{}
 	cfg := testConfig(t, "gone")
@@ -115,7 +115,7 @@ func TestDropClone_GoneCloneIsNotDroppedByName(t *testing.T) {
 // DropClone and the takeover's pending_drop.
 func TestCleanup_RecordedNameWithAnotherOIDIsKept(t *testing.T) {
 	a := adminConn(t)
-	ensureTinyTemplate(t, a)
+	tinyTemplate := ensureTinyTemplate(t, a)
 	ctx := context.Background()
 	replace := func(name string) {
 		if _, err := a.Exec(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
