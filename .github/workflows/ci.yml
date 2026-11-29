@@ -112,6 +112,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - name: schema copies and generated types are in sync with schema/ (T3.1)
+        run: pnpm sync-schema && pnpm gen:types && git diff --exit-code -- src/schema src/fixtures
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
