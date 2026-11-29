@@ -1,10 +1,8 @@
 // Package app holds the use cases shared by REST, CLI and MCP. Every use case
 // takes the authenticated principal and authorizes with auth.Authorize before
 // touching the store; decisions delegate to store.Decide, which enforces the
-// approval policy transactionally.
-//
-// TODO(mcp): implement mcp.Backend on *App once the MCP track defines it
-// (branch feat/mcp-render-action); the use cases below are its methods' bodies.
+// approval policy transactionally. MCPBackend (mcp_backend.go) serves the
+// propose-only MCP tools of `pgairlock serve` with these use cases.
 package app
 
 import (
