@@ -25,11 +25,11 @@ func lintCommand(d *Deps) *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, files []string) error {
 			start := d.Now()
+			if format != "text" && format != "json" && format != "sarif" {
+				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "--format must be text, json or sarif", "Use --format text|json|sarif."), 0, nil)
+			}
 			if asJSON {
 				format = "json"
-			}
-			if format != "text" && format != "json" && format != "sarif" {
-				return emit(d, false, start, failEnv(envelope.CodeUsage, "--format must be text, json or sarif", "Use --format text|json|sarif."), 0, nil)
 			}
 			data := lintData{Findings: []lint.Finding{}}
 			var located []render.Finding

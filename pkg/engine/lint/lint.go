@@ -33,6 +33,7 @@ type Finding struct {
 // rules/ with rule.go, doc.md, bad.sql, good.sql and rule_test.go.
 type Rule interface {
 	ID() string        // PGAnnn
+	Version() string   // Bump when rule behavior changes; recorded in the manifest.
 	Aliases() []string // Squawk-style names
 	Check(p plan.Plan) []Finding
 	Fixtures() Fixtures

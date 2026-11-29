@@ -11,7 +11,8 @@ sidebar:
 - Attack helper sessions use a least-privilege database role.
 
 ## Agents propose, people approve
-- The MCP server has no approve, apply, token, role or budget tool. Agent tokens are bound to one project and to the `agent:propose` scope.
+- The MCP server (local mode: stdio, or streamable HTTP on a loopback address with a bearer token) has no approve, apply, token, role or budget tool, and local mode has no approval at all. REST agent tokens are bound to one project and to the `agent:propose` scope and cannot approve.
+- There is no automated fix loop: after a red or amber proof an agent may change the migration and propose it again, which is a new change request with its own rehearsal and proof.
 - A DBA approves the exact proof (digest, manifest, target environment, expected schema). The author of a change, or the owner of the token that proposed it, cannot approve it. Any edit makes the proof and approval stale.
 - Teams, users and roles are managed only by the local `pgairlock admin` command; there is no admin HTTP API.
 
@@ -23,5 +24,7 @@ sidebar:
 ## Supply chain
 - Release archives come with `checksums.txt`, SBOMs and build provenance attestations; the container image is distroless and runs as a non-root user.
 - The GitHub Action pins third-party actions by commit SHA, passes inputs through environment variables, and runs on `pull_request` with minimal permissions.
+
+What each claim is verified by, and what is not yet verified, is listed in `security-notes.md` in the repository.
 
 Report vulnerabilities as described in `SECURITY.md` in the repository.

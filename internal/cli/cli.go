@@ -85,7 +85,7 @@ func Run(ctx context.Context, args []string, d Deps) int {
 	root.AddCommand(adminCommand(&d), serveCommand(&d), labCommand(&d))
 	root.AddCommand(productCommands(&d)...)
 
-	err := root.ExecuteContext(ctx)
+	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
 		return envelope.ExitOK
 	}
@@ -93,11 +93,24 @@ func Run(ctx context.Context, args []string, d Deps) int {
 	if errors.As(err, &ec) { // output already written by the command
 		return int(ec)
 	}
-	fmt.Fprintln(d.Stderr, "error:", err)
 	var ue usageError
 	if errors.As(err, &ue) || isCobraUsage(err) {
+		// Product flags are local: admin, serve and MCP do not opt into envelopes.
+		asJSON, _ := cmd.Flags().GetBool("json")
+		format, _ := cmd.Flags().GetString("format")
+		if asJSON || (cmd.Name() == "lint" && format == "json") {
+			emitErr := emit(&d, true, d.Now(), failEnv(envelope.CodeUsage, err.Error(),
+				"See "+cmd.CommandPath()+" --help and fix the arguments."), envelope.ExitUsage, nil)
+			if !errors.As(emitErr, &ec) {
+				fmt.Fprintln(d.Stderr, "error:", emitErr)
+				return envelope.ExitEnvironment
+			}
+		} else {
+			fmt.Fprintln(d.Stderr, "error:", err)
+		}
 		return envelope.ExitUsage
 	}
+	fmt.Fprintln(d.Stderr, "error:", err)
 	return envelope.ExitEnvironment
 }
 
