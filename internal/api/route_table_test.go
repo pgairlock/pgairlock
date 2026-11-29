@@ -12,12 +12,14 @@ import (
 )
 
 // nonAPIRoutes are the routes the router serves outside the OpenAPI document:
-// the console (webRoutes) and the OpenAPI documents themselves. Any other
+// the console (webRoutes), the OpenAPI documents themselves and the MCP
+// endpoint (agent:propose tokens only, tested in mcp_test.go). Any other
 // route the router serves must be in the OpenAPI document.
 var nonAPIRoutes = map[string]bool{
 	"GET /": true, "GET /console": true, "GET /console/*": true, "GET /assets/*": true,
 	"GET /theme.js": true, "GET /favicon.svg": true,
 	"GET /openapi.json": true, "GET /openapi.yaml": true, "GET /openapi-3.0.json": true, "GET /openapi-3.0.yaml": true,
+	"POST " + MCPPath: true,
 }
 
 // registeredRoutes walks the server's router: every method and pattern it

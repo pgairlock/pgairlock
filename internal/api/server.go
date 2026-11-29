@@ -29,6 +29,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/envelope"
+	"github.com/pgairlock/pgairlock/internal/mcp"
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -92,7 +93,28 @@ func New(a *app.App, o Options) *Server {
 	s.api = humachi.New(s.router, cfg)
 	s.routes()
 	s.webRoutes()
+	s.mcpRoute()
 	return s
+}
+
+// MCPPath serves the propose-only MCP tools (streamable HTTP, stateless).
+const MCPPath = "/mcp"
+
+// mcpRoute mounts the MCP tools behind the same authentication as REST. Only
+// an agent:propose token is admitted (cookie sessions and human tokens: 401);
+// the tools run the app's use cases, so authorization and audit are REST's.
+func (s *Server) mcpRoute() {
+	var b mcp.Backend
+	if s.app != nil {
+		b = s.app.MCP()
+	}
+	s.router.Post(MCPPath, mcp.HTTPHandler(b, mcpAuth{}, s.opts.Logger).ServeHTTP)
+}
+
+type mcpAuth struct{}
+
+func (mcpAuth) Authenticate(r *http.Request) (mcp.Principal, error) {
+	return app.MCPPrincipal(principal(r.Context()))
 }
 
 func (s *Server) Handler() http.Handler  { return s.router }
