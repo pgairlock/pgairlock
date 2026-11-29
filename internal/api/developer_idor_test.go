@@ -104,6 +104,12 @@ func TestDeveloper_EveryRouteFromOpenAPI(t *testing.T) {
 	allowed := func(status int, f func(*testing.T, devSide) (ids, any)) devExpect { return devExpect{status, "", f} }
 	dbaOnly := devExpect{403, "role_required_dba", rehearsed}
 	expect := map[string]devExpect{
+		"PATCH /projects/{id}": allowed(200, ownIDs),
+		"DELETE /projects/{id}": allowed(200, func(_ *testing.T, s devSide) (ids, any) {
+			r := s.own
+			r.project = r.doomedProject
+			return r, nil
+		}),
 		"GET /projects/{id}":                        allowed(200, ownIDs),
 		"GET /projects/{id}/connections":            allowed(200, ownIDs),
 		"POST /projects/{id}/connections":           dbaOnly,

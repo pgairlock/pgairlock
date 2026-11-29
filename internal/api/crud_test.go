@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -721,5 +723,53 @@ func TestProject_Delete(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("delete audit rows: %d", n)
+	}
+}
+
+func TestProject_DeleteStatuses(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, w.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for _, status := range []string{"draft", "linted", "rehearsed_green", "rehearsed_amber", "rehearsed_red", "approved", "approved_with_exception", "stale", "rejected", "deployed"} {
+		t.Run(status, func(t *testing.T) {
+			var p ProjectView
+			r := dev.do("POST", "/projects", map[string]any{"team_id": w.teamA.ID, "name": status})
+			if r.Status != 201 {
+				t.Fatal(r.Raw)
+			}
+			r.data(t, &p)
+			ch := dev.createChange(p.ID)
+			if _, err := conn.Exec(ctx, `UPDATE change_requests SET status=$2 WHERE id=$1`, ch.ID, status); err != nil {
+				t.Fatal(err)
+			}
+			want := 409
+			terminal := status == "rejected" || status == "deployed"
+			if terminal {
+				want = 200
+			}
+			r = dev.do("DELETE", fmt.Sprintf("/projects/%d", p.ID), nil)
+			if r.Status != want {
+				t.Fatalf("delete: %d %s", r.Status, r.Raw)
+			}
+			var deleted bool
+			if err := conn.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM projects WHERE id=$1`, p.ID).Scan(&deleted); err != nil {
+				t.Fatal(err)
+			}
+			if deleted != terminal {
+				t.Fatalf("soft delete: %v", deleted)
+			}
+			if terminal {
+				for _, suffix := range []string{"", "/files", "/proof"} {
+					if r := dev.do("GET", fmt.Sprintf("/changes/%d%s", ch.ID, suffix), nil); r.Status != 404 {
+						t.Fatalf("deleted child: %d %s", r.Status, r.Raw)
+					}
+				}
+			}
+		})
 	}
 }

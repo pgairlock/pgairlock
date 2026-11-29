@@ -103,7 +103,7 @@ func (s *Store) GetConnection(ctx context.Context, connID int64) (Connection, in
 	var c Connection
 	var teamID int64
 	err := s.pool.QueryRow(ctx, `SELECT c.id, c.project_id, c.env, c.kind, c.dsn_masked, coalesce(c.system_identifier,''), p.team_id
-		FROM connections c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, connID).
+		FROM connections c JOIN projects p ON p.id = c.project_id WHERE c.id = $1 AND p.deleted_at IS NULL`, connID).
 		Scan(&c.ID, &c.ProjectID, &c.Env, &c.Kind, &c.DSNMasked, &c.SystemIdentifier, &teamID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, 0, ErrNotFound
@@ -279,4 +279,48 @@ func duplicateProject(err error) error {
 		return ErrDuplicateProject
 	}
 	return err
+}
+
+// UpdateProject renames a project using a compare-and-set and audits the winner.
+func (s *Store) UpdateProject(ctx context.Context, a Actor, projectID, expectedVersion int64, name string) (Project, error) {
+	var p Project
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `UPDATE projects SET name=$3, version=version+1
+   WHERE id=$1 AND version=$2 AND deleted_at IS NULL
+   RETURNING id, team_id, name, inputs_rev, version`, projectID, expectedVersion, name).
+			Scan(&p.ID, &p.TeamID, &p.Name, &p.InputsRev, &p.Version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return policy.Refuse(policy.CodeProofChanged)
+		}
+		if err != nil {
+			return duplicateProject(err)
+		}
+		return audit(ctx, tx, a, AuditEntry{Action: "project.update", ResourceKind: "project", ResourceID: id(p.ID), ProjectID: &p.ID, TeamID: &p.TeamID})
+	})
+	return p, err
+}
+
+// DeleteProject retains history and refuses projects with live, non-terminal changes.
+func (s *Store) DeleteProject(ctx context.Context, a Actor, projectID int64) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		var teamID int64
+		err := tx.QueryRow(ctx, `SELECT team_id FROM projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, projectID).Scan(&teamID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM change_requests WHERE project_id=$1 AND deleted_at IS NULL AND status NOT IN ('rejected','deployed'))`, projectID).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return policy.Refuse(policy.CodeInvalidTransition)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE projects SET deleted_at=now(), version=version+1 WHERE id=$1`, projectID); err != nil {
+			return err
+		}
+		return audit(ctx, tx, a, AuditEntry{Action: "project.delete", ResourceKind: "project", ResourceID: id(projectID), ProjectID: &projectID, TeamID: &teamID})
+	})
 }

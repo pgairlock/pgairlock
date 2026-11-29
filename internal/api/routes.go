@@ -22,10 +22,11 @@ type ProjectView struct {
 	TeamID    int64  `json:"team_id"`
 	Name      string `json:"name"`
 	InputsRev int64  `json:"inputs_rev"`
+	Version   int64  `json:"version"`
 }
 
 func projectView(p store.Project) ProjectView {
-	return ProjectView{ID: p.ID, TeamID: p.TeamID, Name: p.Name, InputsRev: p.InputsRev}
+	return ProjectView{ID: p.ID, TeamID: p.TeamID, Name: p.Name, InputsRev: p.InputsRev, Version: p.Version}
 }
 
 type ConnectionView struct {
@@ -252,6 +253,21 @@ func (s *Server) routes() {
 	reg(s, http.MethodGet, "/projects/{id}", "get-project", "Read a project", 200, func(ctx context.Context, in *idPath) (*Resp[ProjectView], error) {
 		p, err := s.app.GetProject(ctx, principal(ctx), in.ID)
 		return ok(ctx, projectView(p), ""), err
+	})
+
+	type patchProjectIn struct {
+		ID   int64 `path:"id"`
+		Body struct {
+			ExpectedVersion int64  `json:"expected_version" minimum:"1"`
+			Name            string `json:"name"`
+		}
+	}
+	reg(s, http.MethodPatch, "/projects/{id}", "update-project", "Rename a project with optimistic version checking", 200, func(ctx context.Context, in *patchProjectIn) (*Resp[ProjectView], error) {
+		p, err := s.app.UpdateProject(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion, in.Body.Name)
+		return ok(ctx, projectView(p), ""), err
+	})
+	reg(s, http.MethodDelete, "/projects/{id}", "delete-project", "Soft delete a project with no non-terminal changes", 200, func(ctx context.Context, in *idPath) (*Resp[struct{}], error) {
+		return ok(ctx, struct{}{}, ""), s.app.DeleteProject(ctx, principal(ctx), in.ID)
 	})
 
 	// connections
