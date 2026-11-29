@@ -106,8 +106,9 @@ cc pass "both signals pass" "[$(rt 1 "$cx" $H APPROVED "$ok" $T1)]" "[$(gs $T2 c
 cc fail "same time, review fails and state passes" "[$(rt 1 "$cx" $H APPROVED '' $T1)]" "[$(gs $T1 completed false)]"
 cc fail "failing review without a time and a passing state" "[$(rv 1 "$cx" $H APPROVED '')]" "[$(gs $T2 completed false)]"
 cc fail "newer passing state does not hide a P1 in an older review" "[$(rt 1 "$cx" $H COMMENTED "$p1" $T1)]" "[$(gs $T2 completed false)]"
-# Completed state with unresolved findings: only P0/P1 blocks (W9). Findings are the inline comments (.inline) of the
-# Codex reviews of the head; an unresolved finding without a P badge has unknown severity and fails.
+# Completed state with unresolved findings: only P0/P1 blocks (W9). Findings are the inline comments (.inline) of all
+# Codex reviews of the PR, on any commit (Codex carries unresolved threads across pushes); an unresolved finding without
+# a P badge has unknown severity and fails.
 ri() { jq -cn --argjson id "$1" --arg u "$cx" --arg sha "$2" --arg b "$3" --argjson in "$4" --arg t "$T1" \
   '{id: $id, user: {login: $u}, commit_id: $sha, state: "COMMENTED", submitted_at: $t, body: ([$b] + $in | join("\n")), inline: $in}'; }
 p2i='**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  Bound the startup sweep**'
@@ -121,8 +122,12 @@ cc fail "unresolved P2 and P1 findings fail" "[$(ri 1 $H 'Codex Review: suggesti
 cc fail "P1 only in .inline, not in the body" "[$(jq -cn --arg u "$cx" --arg a "$p1i" '{id: 1, user: {login: $u}, commit_id: "'$H'", state: "COMMENTED", submitted_at: "2026-11-29T10:00:00Z", body: "Codex Review: suggestions", inline: [$a]}')]" "[$unres]"
 cc fail "unresolved finding without a badge fails" "[$(ri 1 $H 'Codex Review: suggestions' '["Consider bounding the sweep"]')]" "[$unres]"
 cc fail "unresolved P2 and an unbadged finding fail" "[$(ri 1 $H 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a, "Consider X"]')")]" "[$unres]"
-cc fail "unresolved findings but no inline comment on the head" "[$(ri 1 $H 'Codex Review: suggestions' '[]')]" "[$unres]"
-cc fail "unresolved findings, P2 only on another SHA" "[$(ri 1 2222 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a]')")]" "[$unres]"
+cc fail "unresolved findings but no inline comment on the PR" "[$(ri 1 $H 'Codex Review: suggestions' '[]'),$(ri 2 2222 'Codex Review: suggestions' '[]')]" "[$unres]"
+cc pass "unresolved P2 carried from an older commit (head is a merge commit)" "[$(ri 1 2222 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a]')")]" "[$unres]"
+cc fail "unresolved P1 on an older commit still blocks" "[$(ri 1 2222 'Codex Review: suggestions' "$(jq -cn --arg a "$p1i" '[$a]')")]" "[$unres]"
+cc fail "P2 on the head, P1 on an older commit" "[$(ri 1 2222 'Codex Review: suggestions' "$(jq -cn --arg a "$p1i" '[$a]')"),$(ri 2 $H 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a]')")]" "[$unres]"
+cc fail "unbadged finding on an older commit" "[$(ri 1 2222 'Codex Review: suggestions' '["Consider X"]'),$(ri 2 $H 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a]')")]" "[$unres]"
+cc pass "inline comments of a non-Codex review are not Codex findings" "[$(ri 1 2222 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a]')"),$(jq -cn '{id: 3, user: {login: "some-human"}, commit_id: "2222", state: "COMMENTED", body: "nit", inline: ["Consider X"]}')]" "[$unres]"
 cc fail "unresolved P2 findings but the state is not completed" "[$(ri 1 $H 'Codex Review: suggestions' "$(jq -cn --arg a "$p2i" '[$a]')")]" "[$(gs $T2 in_progress true)]"
 
 # Evidence (merge_group, or a review event without a model call): the LATEST ai-review check run for the SHA,

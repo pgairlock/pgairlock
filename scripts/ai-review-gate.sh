@@ -10,7 +10,8 @@
 #                                    latest issue comment with a codex-review-state:v1 line (Codex posts no review when it
 #                                    finds nothing) passes when code_review is completed for <head> with
 #                                    has_unresolved_findings false, or true while every Codex inline comment (.inline)
-#                                    on <head> has a P2/P3 badge (only P0/P1 block, W9; no badge = unknown = fail).
+#                                    on the PR, on any commit (Codex carries unresolved threads across pushes), has a
+#                                    P2/P3 badge (only P0/P1 block, W9; no badge = unknown = fail).
 #                                    With both, the newer one decides; same or unknown times need both to pass
 #   evidence <runs.json> <head> [current-run-id]
 #                                    {check_runs, workflow_runs} for <head>: the latest ai-review check run from a
@@ -66,7 +67,7 @@ case "${1:-}" in
             elif (.state | IN("APPROVED", "COMMENTED")) then "pass"
             else "state \(.state // "missing")" end)} end;
       def badged: test("badge/P[0-3]-|\\[P[0-3] Badge\\]");
-      def state_outcome($hr): [.[] | select(.user.login? == $bot and ((.body // "") | contains("<!-- codex-review-state:v1 ")))]
+      def state_outcome($all): [.[] | select(.user.login? == $bot and ((.body // "") | contains("<!-- codex-review-state:v1 ")))]
         | sort_by(.updated_at, .id) | last
         | if . == null then {o: "none"} else .updated_at as $t
             | (.body | capture("<!-- codex-review-state:v1 (?<j>.*?) -->"; "s").j | (fromjson? // "malformed")) as $st
@@ -76,14 +77,15 @@ case "${1:-}" in
                 elif $st.code_review.status != "completed" then "state comment status \($st.code_review.status // "missing")"
                 elif $st.code_review.has_unresolved_findings == false then "pass"
                 elif $st.code_review.has_unresolved_findings != true then "state comment has_unresolved_findings missing"
-                else [$hr[] | .inline[]? | tostring] as $f
-                  | if $f == [] then "state comment has unresolved findings, none visible on the head"
+                else [$all[] | select(.user.login? == $bot) | .inline[]? | tostring] as $f
+                  | if $f == [] then "state comment has unresolved findings, no Codex inline comment on the PR"
+                    elif any($f[]; test("badge/P[01]-|\\[P[01] Badge\\]")) then "unresolved P0/P1 findings on the PR"
                     elif all($f[]; badged) then "pass"
                     else "state comment has unresolved findings of unknown severity (no P badge)" end end)} end;
-      if type != "array" or ($ic[0] | type) != "array" then "invalid" else
+      if type != "array" or ($ic[0] | type) != "array" then "invalid" else . as $all |
       [.[] | select(.user.login? == $bot and .commit_id? == $sha) | .body = (.body // "")] | sort_by(.submitted_at // "", .id)
       | if any(.[]; [.body, (.inline[]? | tostring)] | join("\n") | test("badge/P[01]-|\\[P[01] Badge\\]")) then "P0/P1 findings"
-        else . as $hr | review_outcome as $rv | ($ic[0] | state_outcome($hr)) as $so
+        else review_outcome as $rv | ($ic[0] | state_outcome($all)) as $so
           | if $rv.o == "none" then $so.o
             elif $so.o == "none" then $rv.o
             elif ($rv.t | type) != "string" or ($so.t | type) != "string" or $rv.t == $so.t
