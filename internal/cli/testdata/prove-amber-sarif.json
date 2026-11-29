@@ -2,7 +2,7 @@
   "ok": true,
   "data": {
     "verdict": "amber",
-    "proof_digest": "sha256:06f2ced928f93fcf0b0b97bdbd6dac4b3c6b7e6c905f4aff70364e66ecb88292",
+    "proof_digest": "sha256:b9428d30c4733b860a1f6adeb63bb6ec598a99ee9bee90c68effb642acda063f",
     "lint_findings": 0,
     "reasons": [
       "observation O-3 has an error: write probe connection reset by peer",

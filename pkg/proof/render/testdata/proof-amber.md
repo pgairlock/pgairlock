@@ -34,4 +34,4 @@ _evidence from this workload on this clone_
 **Not checked** (never changes the verdict)
 - vacuum, time and production traffic distribution: synthetic workload on a lab clone
 
-Proof ` sha256:06f2ced928f9 ` · manifest ` sha256:2e4f6a8c0b1d `
+Proof ` sha256:b9428d30c473 ` · manifest ` sha256:2e4f6a8c0b1d `
