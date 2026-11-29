@@ -37,7 +37,10 @@ func dataPreserved(label string, ev []Observation) (red, amber []string) {
 		return nil, []string{fmt.Sprintf("%s needs both table_checksum_before and table_checksum_after", label)}
 	}
 	for _, o := range append(slices.Clone(before), after...) {
-		if o.SHA == "" {
+		switch {
+		case o.Error != "": // a failed checksum query is not a checksum, even with an equal sha
+			return nil, []string{fmt.Sprintf("%s: checksum %s failed: %s", label, o.ID, o.Error)}
+		case o.SHA == "":
 			return nil, []string{fmt.Sprintf("%s: checksum %s has no sha", label, o.ID)}
 		}
 	}

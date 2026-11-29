@@ -57,6 +57,30 @@ func TestDataPreservedErroredChecksumsAreNotHeld(t *testing.T) {
 	}
 }
 
+// Round-4 #65: the predicate itself never accepts an errored observation as a
+// checksum, whatever the caller filtered before (equal error shas, or an
+// errored side next to a good one).
+func TestDataPreservedPredicateRejectsErroredObservations(t *testing.T) {
+	ok := func(id, typ string) Observation {
+		return Observation{ID: id, Type: typ, Subject: "public.t", Value: num(1), SHA: sha('a')}
+	}
+	bad := func(id, typ string) Observation {
+		o := ok(id, typ)
+		o.Error, o.Value = "relation does not exist", nil
+		return o
+	}
+	for name, ev := range map[string][]Observation{
+		"both errored":              {bad("O-1", "table_checksum_before"), bad("O-2", "table_checksum_after")},
+		"after errored":             {ok("O-1", "table_checksum_before"), bad("O-2", "table_checksum_after")},
+		"one of two afters errored": {ok("O-1", "table_checksum_before"), ok("O-2", "table_checksum_after"), bad("O-3", "table_checksum_after")},
+	} {
+		red, amber := dataPreserved("data_preserved.public.t", ev)
+		if len(red) != 0 || len(amber) == 0 {
+			t.Errorf("%s: red=%v amber=%v, want amber", name, red, amber)
+		}
+	}
+}
+
 // An uncited after-checksum that differs must still break data_preserved:
 // leaving an unfavourable observation out of the evidence cannot make it hold.
 func TestDataPreservedUncitedChecksumCounts(t *testing.T) {
