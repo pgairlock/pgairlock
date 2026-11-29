@@ -29,12 +29,16 @@ func TestRehearse_LeftoverCloneStopsTheRunAndIsKept(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = a.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{left}.Sanitize()+" WITH (FORCE)")
 	})
-	_, err := rehearse.Run(ctx, rehearse.Options{
-		Admin: a, Template: opts.Database, ChangeID: "CR-LEFT", FixtureSeed: int64(opts.Seed),
+	o := rehearse.Options{
+		Admin: a, Roles: roles(t, a), Template: opts.Database, ChangeID: "CR-LEFT", FixtureSeed: int64(opts.Seed),
 		Forward: rehearse.File{Name: "V1__idx.sql", SQL: "CREATE INDEX ON customers (name);"},
-	})
+	}
+	_, err := rehearse.Run(ctx, o)
 	if !errors.Is(err, rehearse.ErrLeftovers) || err == nil || !strings.Contains(err.Error(), left) {
-		t.Fatalf("err = %v, want ErrLeftovers naming %s", err, left)
+		t.Fatalf("Run: err = %v, want ErrLeftovers naming %s", err, left)
+	}
+	if _, err := rehearse.Manifest(ctx, o); !errors.Is(err, rehearse.ErrLeftovers) {
+		t.Fatalf("Manifest: err = %v, want ErrLeftovers", err)
 	}
 	var exists bool
 	if err := a.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", left).Scan(&exists); err != nil || !exists {
