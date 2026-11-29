@@ -205,11 +205,36 @@ func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("early return took %v: it waited for the hold instead of cancelling the DDL", took)
 	}
-	var running int
-	if err := a.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND state <> 'idle'`, name).Scan(&running); err != nil {
+	// Only client backends count: a fresh clone can get an autovacuum worker
+	// (backend_type 'autovacuum worker'), which is not convoy's. A client
+	// backend exits asynchronously after its connection closes, so the check
+	// polls, bounded, instead of reading pg_stat_activity once.
+	var active string
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := a.QueryRow(ctx, `SELECT coalesce(string_agg(pid || ' ' || state || ': ' || left(query, 60), '; '), '')
+			FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend' AND state <> 'idle'`, name).Scan(&active); err != nil {
+			t.Fatal(err)
+		}
+		if active == "" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if active != "" {
+		t.Fatalf("client backends still active on the clone 2s after convoy returned: %s", active)
+	}
+	// The cancelled DDL must not have completed once session H let go.
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if running != 0 {
-		t.Fatalf("%d backends still active on the clone after convoy returned", running)
+	defer c.Close(ctx)
+	var added bool
+	if err := c.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'customer_interactions' AND column_name = 'note')`).Scan(&added); err != nil {
+		t.Fatal(err)
+	}
+	if added {
+		t.Fatal("the cancelled ADD COLUMN completed on the clone after convoy returned")
 	}
 }
