@@ -18,6 +18,15 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go build ./...
+      - name: gofmt
+        # No vendored or generated Go code in the repo, so every .go file must be gofmt-clean.
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::files need gofmt (run gofmt -w on them):"
+            echo "$unformatted"
+          fi
+          test -z "$unformatted"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
 
