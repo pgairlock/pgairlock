@@ -98,7 +98,7 @@ func Run(ctx context.Context, args []string, d Deps) int {
 	var ue usageError
 	if errors.As(err, &ue) || isCobraUsage(err) {
 		// Product flags are local: admin, serve and MCP do not opt into envelopes.
-		asJSON, _ := cmd.Flags().GetBool("json")
+		asJSON := productJSONRequested(cmd, args)
 		format, _ := cmd.Flags().GetString("format")
 		if asJSON || (cmd.Name() == "lint" && format == "json") {
 			emitErr := emit(&d, true, d.Now(), failEnv(envelope.CodeUsage, err.Error(),
