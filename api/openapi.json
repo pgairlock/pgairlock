@@ -1300,6 +1300,12 @@
           "code": {
             "type": "string"
           },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "message": {
             "type": "string"
           }
@@ -1871,7 +1877,7 @@
         "properties": {
           "budget_ms": {
             "format": "int64",
-            "minimum": 0,
+            "minimum": 1,
             "type": "integer"
           }
         },

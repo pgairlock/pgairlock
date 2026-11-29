@@ -18,7 +18,8 @@
           "required": ["code", "message"],
           "properties": {
             "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-            "message": { "type": "string", "minLength": 1 }
+            "message": { "type": "string", "minLength": 1 },
+            "fields": { "description": "Validation errors keyed by request field name.", "type": "object", "additionalProperties": { "type": "string" } }
           }
         }
       ]

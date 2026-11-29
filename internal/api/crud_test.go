@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -487,6 +488,84 @@ func TestChange_TransactionHeader(t *testing.T) {
 				t.Fatalf("mismatching replace: %d %s", r.Status, r.Raw)
 			}
 			assertStored(path)
+		})
+	}
+}
+
+func TestProject_CreateAndList(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	r := dev.do("POST", "/projects", map[string]any{"team_id": w.teamA.ID, "name": "new-project"})
+	if r.Status != 201 || !r.Env.OK {
+		t.Fatalf("create: %d %s", r.Status, r.Raw)
+	}
+	var created ProjectView
+	r.data(t, &created)
+	if created.ID == 0 || created.TeamID != w.teamA.ID || created.Name != "new-project" {
+		t.Fatalf("created: %+v", created)
+	}
+	r = dev.do("GET", "/projects", nil)
+	if r.Status != 200 || !r.Env.OK {
+		t.Fatalf("list: %d %s", r.Status, r.Raw)
+	}
+	var projects []ProjectView
+	r.data(t, &projects)
+	found := false
+	for _, p := range projects {
+		if p.ID == created.ID && p.TeamID == created.TeamID && p.Name == created.Name {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("created project absent: %+v", projects)
+	}
+	for _, name := range []string{"", "   ", "new-project"} {
+		t.Run("invalid-name-"+name, func(t *testing.T) {
+			r := dev.do("POST", "/projects", map[string]any{"team_id": w.teamA.ID, "name": name})
+			var body struct {
+				Error struct {
+					Fields map[string]string `json:"fields"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(r.Raw), &body); err != nil {
+				t.Fatal(err)
+			}
+			if r.Status != 422 || r.code() != "invalid_input" || body.Error.Fields["name"] == "" {
+				t.Errorf("name %q: %d %s", name, r.Status, r.Raw)
+			}
+		})
+	}
+	// Names are unique within a team, not globally.
+	if r := w.login("dev@b.test").do("POST", "/projects", map[string]any{"team_id": w.teamB.ID, "name": "new-project"}); r.Status != 201 {
+		t.Fatalf("same name in another team: %d %s", r.Status, r.Raw)
+	}
+}
+
+func TestBudget_ValidateInput(t *testing.T) {
+	w := newWorld(t)
+	dba := w.login("dba@a.test")
+	for _, tc := range []struct {
+		key        string
+		ms, status int
+	}{
+		{budgetKey, 0, 422}, {budgetKey, -1, 422}, {budgetKey, 1, 200},
+		{"read_stall_budget.public.items", 1, 200},
+		{"unknown_budget.public.items", 1, 422}, {"write_stall_budget.items", 1, 422},
+		{"write_stall_budget..items", 1, 422}, {"write_stall_budget.public.", 1, 422},
+		{"write_stall_budget.public.items.extra", 1, 422},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.key, tc.ms), func(t *testing.T) {
+			r := dba.do("PUT", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, tc.key), map[string]any{"budget_ms": tc.ms})
+			if r.Status != tc.status || (tc.status == 422 && r.code() != "invalid_input") {
+				t.Errorf("%d %s", r.Status, r.Raw)
+			}
+			if tc.status == 200 {
+				var budgets map[string]int64
+				r.data(t, &budgets)
+				if budgets[tc.key] != int64(tc.ms) {
+					t.Errorf("budget not stored: %+v", budgets)
+				}
+			}
 		})
 	}
 }
