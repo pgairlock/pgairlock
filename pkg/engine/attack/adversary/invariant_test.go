@@ -187,3 +187,26 @@ func TestRun_RequiredTemplateWithoutInvariantNeverGreen(t *testing.T) {
 		}
 	}
 }
+
+// A held result the engine recorded for a required template without a
+// registered invariant was not decided by one: it does not count as recorded,
+// the inconclusive entry is added, and the proof is not green.
+func TestRun_RequiredWithoutInvariantHeldResultNotAccepted(t *testing.T) {
+	cat := catalog()
+	cat[0].Invariants = nil // ATK-005a, required
+	held := proof.Attack{ID: "ATK-005a", Origin: proof.OriginCatalog, Params: proof.AttackParams{"table": "public.orders"}, Status: proof.AttackHeld,
+		Invariant: "read_stall_budget.public.orders", Evidence: []string{"O-1"}, Report: "held"}
+	res, _ := runWith(t, nil, Config{CatalogResults: []proof.Attack{held}}, cat, baseInput(), &executor{})
+	var added []proof.Attack
+	for _, a := range res.Attacks {
+		if a.ID == "ATK-005a" {
+			added = append(added, a)
+		}
+	}
+	if len(added) != 1 || added[0].Status != proof.AttackInconclusive {
+		t.Fatalf("ATK-005a entries %+v", added)
+	}
+	if v := verdict(t, append([]proof.Attack{held}, res.Attacks...)); v == proof.VerdictGreen {
+		t.Fatalf("a held ATK-005a without a registered invariant left the proof %s", v)
+	}
+}

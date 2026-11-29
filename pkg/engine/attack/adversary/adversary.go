@@ -350,7 +350,9 @@ func registered(t Template) bool {
 
 // unregisteredRequired are the entries of a required template that cannot run
 // for want of a registered invariant: one inconclusive catalog attack per
-// subject the engine has not already recorded, so the proof is never green.
+// subject the engine has not already recorded as broke or inconclusive, so
+// the proof is never green. A held result does not count: no registered
+// invariant decided it.
 func unregisteredRequired(t Template, done []proof.Attack) []proof.Attack {
 	subjects, ok := schemaSubjects(t)
 	if !ok {
@@ -364,7 +366,7 @@ func unregisteredRequired(t Template, done []proof.Attack) []proof.Attack {
 		recorded := false
 		for _, a := range done {
 			table, _ := a.Params["table"].(string)
-			recorded = recorded || (a.ID == t.ID && table == s)
+			recorded = recorded || (a.ID == t.ID && table == s && a.Status != proof.AttackHeld)
 		}
 		if recorded {
 			continue
