@@ -150,6 +150,31 @@ func (p Plan) Subjects() []string {
 	return out
 }
 
+// NewTables returns the tables an understood CREATE TABLE of the file creates
+// (not IF NOT EXISTS, not temporary) before any earlier statement names them:
+// they do not exist before the file runs, so nothing of them can be measured
+// before the migration.
+func (p Plan) NewTables() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range p.Statements {
+		ct := s.Create
+		if s.Kind == parse.KindCreateTable && ct != nil && !ct.IfNotExists && !ct.Temp && ct.Unsupported == "" && !s.Unknown && !seen[s.Table] {
+			out = append(out, s.Table)
+		}
+		seen[s.Table] = true
+		for _, t := range s.Subjects {
+			seen[t] = true
+		}
+		if s.Drop != nil {
+			for _, t := range s.Drop.Names {
+				seen[t] = true
+			}
+		}
+	}
+	return out
+}
+
 // Requires reports whether any statement requires req.
 func (p Plan) Requires(req string) bool {
 	return slices.ContainsFunc(p.Statements, func(s Statement) bool { return slices.Contains(s.Requires, req) })
