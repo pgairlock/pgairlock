@@ -110,7 +110,8 @@ func invariant(p proof.Proof, id string) proof.Invariant {
 	return proof.Invariant{}
 }
 
-// R-AC6: a plain CREATE INDEX on the 1M-row table breaks the write budget.
+// R-AC6: a plain CREATE INDEX on the 1M-row table breaks the write budget
+// while holding the read budget.
 func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "CREATE INDEX ON customer_interactions (kind);\n")
 	if p.Verdict != proof.VerdictRed {
@@ -118,6 +119,9 @@ func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	}
 	if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusBroken {
 		t.Fatalf("write budget invariant %+v, want broken", inv)
+	}
+	if inv := invariant(p, "read_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
+		t.Fatalf("read budget invariant %+v, want held", inv)
 	}
 	if inv := invariant(p, "rows_preserved.public.customer_interactions"); inv.Status != proof.StatusHeld {
 		t.Fatalf("rows_preserved %+v", inv)
@@ -129,20 +133,26 @@ func TestRehearse_PlainIndexIsRed(t *testing.T) {
 
 // R-AC7 + ATK-003: CONCURRENTLY in a no-transaction file holds the write
 // budget, and ATK-003 interrupts the build, finds the invalid index and
-// recovers (DROP INDEX CONCURRENTLY + retry): the proof is green.
+// recovers (DROP INDEX CONCURRENTLY + retry): the proof is green on all three
+// fresh-clone rehearsals (pass^3), enforced by the required integration job.
 func TestRehearse_ConcurrentIndexIsGreenWhenItRecovers(t *testing.T) {
-	p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
-	if p.Verdict != proof.VerdictGreen {
-		t.Fatalf("verdict %s, want green:\n%s", p.Verdict, reasonsOf(p))
-	}
-	if attackStatus(p, "ATK-003") != proof.AttackHeld {
-		t.Fatalf("ATK-003 = %s, want held", attackStatus(p, "ATK-003"))
-	}
-	if inv := invariant(p, "no_invalid_index.public.customer_interactions"); inv.Status != proof.StatusHeld || len(inv.Evidence) < 2 {
-		t.Fatalf("no_invalid_index %+v, want held with cancel and repair evidence", inv)
-	}
-	if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
-		t.Fatalf("write budget %+v, want held", inv)
+	for run := 1; run <= 3; run++ {
+		t.Run(fmt.Sprintf("run_%d", run), func(t *testing.T) {
+			// Each call creates and drops fresh trial clones; never reuse a proof.
+			p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
+			if p.Verdict != proof.VerdictGreen {
+				t.Fatalf("verdict %s, want green:\n%s", p.Verdict, reasonsOf(p))
+			}
+			if attackStatus(p, "ATK-003") != proof.AttackHeld {
+				t.Fatalf("ATK-003 = %s, want held", attackStatus(p, "ATK-003"))
+			}
+			if inv := invariant(p, "no_invalid_index.public.customer_interactions"); inv.Status != proof.StatusHeld || len(inv.Evidence) < 2 {
+				t.Fatalf("no_invalid_index %+v, want held with cancel and repair evidence", inv)
+			}
+			if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
+				t.Fatalf("write budget %+v, want held", inv)
+			}
+		})
 	}
 }
 
