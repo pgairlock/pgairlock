@@ -152,9 +152,10 @@ func lintPlan(p plan.Plan) []lint.Finding {
 	return out
 }
 
+// hasErrors reports an active error finding; ignored findings never fail.
 func hasErrors(fs []lint.Finding) bool {
 	for _, f := range fs {
-		if f.Severity == lint.Error {
+		if f.Severity == lint.Error && !f.Ignored() {
 			return true
 		}
 	}
@@ -174,8 +175,12 @@ func sarifRules() []render.Rule {
 	return out
 }
 
-// sarifFindings converts lint findings; the statement text feeds the fingerprint.
+// sarifFindings converts the active lint findings; the statement text feeds the
+// fingerprint. Ignored findings are left out of SARIF: the suppression was
+// reviewed in the migration itself, and the --json result keeps them with
+// their reason.
 func sarifFindings(p plan.Plan, fs []lint.Finding) []render.Finding {
+	fs = lint.Active(fs)
 	sql := map[int]string{}
 	for _, s := range p.Statements {
 		sql[s.N] = s.SQL

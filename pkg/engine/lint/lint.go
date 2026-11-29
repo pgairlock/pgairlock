@@ -19,6 +19,13 @@ const (
 	Warning Severity = "warning"
 )
 
+// Status of a finding. An active finding has no status (the field is omitted
+// in JSON); a finding suppressed by an ignore directive is StatusIgnored and
+// carries the directive's reason. Ignored findings never fail a lint run.
+type Status string
+
+const StatusIgnored Status = "ignored"
+
 // Finding is one lint result, located at a statement (or a comment line).
 type Finding struct {
 	Rule      string   `json:"rule"`
@@ -29,6 +36,24 @@ type Finding struct {
 	Message   string   `json:"message"`
 	// Fix is the safe alternative, short and concrete; empty when the rule has none.
 	Fix string `json:"fix,omitempty"`
+	// Status is empty for an active finding and StatusIgnored when an ignore
+	// directive suppressed it; Reason is then the directive's reason.
+	Status Status `json:"status,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Ignored reports whether an ignore directive suppressed the finding.
+func (f Finding) Ignored() bool { return f.Status == StatusIgnored }
+
+// Active returns the findings no ignore directive suppressed, in order.
+func Active(fs []Finding) []Finding {
+	var out []Finding
+	for _, f := range fs {
+		if !f.Ignored() {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Rule is a registered lint rule. Each rule lives in its own package under
@@ -89,8 +114,11 @@ type ignore struct {
 
 // Run applies rules to the plan and the file's ignore directives:
 // `-- pgairlock:ignore PGA001 reason="…"` suppresses the listed rules on the
-// next statement (or a statement on the same line). A directive without a
-// reason is a PGA000 error and suppresses nothing; an unused one is a PGA000 warning.
+// next statement (or a statement on the same line). A suppressed finding stays
+// in the result with Status ignored and the directive's reason; use Active for
+// the findings that count. A directive without a reason is a PGA000 error and
+// suppresses nothing; an unused one is a PGA000 warning. PGA000 findings are
+// about the directives themselves: always active, never suppressible.
 func Run(p plan.Plan, rules []Rule) []Finding {
 	var raw []Finding
 	for _, r := range rules {
@@ -102,7 +130,7 @@ func Run(p plan.Plan, rules []Rule) []Finding {
 			return ig.reason != "" && ig.target == f.Statement && slices.Contains(ig.rules, f.Rule)
 		}); i >= 0 {
 			ignores[i].used = true
-			continue
+			f.Status, f.Reason = StatusIgnored, ignores[i].reason
 		}
 		out = append(out, f)
 	}

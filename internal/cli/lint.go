@@ -60,20 +60,30 @@ func lintCommand(d *Deps) *cobra.Command {
 				}
 				return nil
 			}
+			active := len(lint.Active(data.Findings))
+			ignored := len(data.Findings) - active
 			env := envelope.OK(data)
-			if len(data.Findings) > 0 {
+			if active > 0 {
 				env.NextAction = `Fix the findings, or suppress one with -- pgairlock:ignore PGAnnn reason="…" on the line above the statement.`
 			} else {
 				env.NextAction = "pgairlock rehearse --file <V file> to measure the change on a lab clone."
 			}
 			return emit(d, format == "json", start, env, code, func(w io.Writer) {
 				for _, f := range data.Findings {
+					if f.Ignored() {
+						fmt.Fprintf(w, "%s:%d: %s %s ignored (%s): %s\n", f.File, f.Line, f.Rule, f.Severity, f.Reason, f.Message)
+						continue
+					}
 					fmt.Fprintf(w, "%s:%d: %s %s: %s\n", f.File, f.Line, f.Rule, f.Severity, f.Message)
 					if f.Fix != "" {
 						fmt.Fprintf(w, "  fix: %s\n", f.Fix)
 					}
 				}
-				fmt.Fprintf(w, "%d file(s), %d finding(s)\n", data.Files, len(data.Findings))
+				fmt.Fprintf(w, "%d file(s), %d finding(s)", data.Files, active)
+				if ignored > 0 {
+					fmt.Fprintf(w, ", %d ignored", ignored)
+				}
+				fmt.Fprintln(w)
 			})
 		},
 	}

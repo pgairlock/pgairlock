@@ -99,7 +99,8 @@ func (b *localBackend) save(c localChange) error {
 func (b *localBackend) LintMigration(_ context.Context, _ mcp.Principal, in mcp.LintInput) (mcp.LintResult, error) {
 	p := plan.Build(parse.ParseFile(filepath.Base(in.Filename), in.SQL))
 	res := mcp.LintResult{Findings: []mcp.LintFinding{}}
-	for _, f := range lintPlan(p) {
+	// The MCP lint_migration contract has no status field: only active findings.
+	for _, f := range lint.Active(lintPlan(p)) {
 		res.Findings = append(res.Findings, mcp.LintFinding{RuleID: f.Rule, Severity: string(f.Severity), Line: f.Line,
 			Message: f.Message, HelpURI: render.DocsBaseURL + "/rules/" + f.Rule})
 	}
