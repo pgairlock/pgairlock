@@ -55,6 +55,53 @@ func randHex(t *testing.T, n int) string {
 	return hex.EncodeToString(b)
 }
 
+// dropLabRole drops a lab admin role the engine ran as. The engine creates
+// objects as that role (the clone lease table in the maintenance database on
+// a fresh server, clone databases), so their ownership moves to the test admin
+// and its remaining objects and grants are dropped in every database that
+// accepts connections before the role itself goes.
+func dropLabRole(t *testing.T, adminDSN, role string) {
+	t.Helper()
+	ctx := context.Background()
+	c, err := pgx.Connect(ctx, adminDSN)
+	if err != nil {
+		t.Errorf("cleanup: %v", err)
+		return
+	}
+	defer c.Close(ctx)
+	_, _ = c.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", role)
+	rows, err := c.Query(ctx, "SELECT datname FROM pg_database WHERE datallowconn ORDER BY datname")
+	if err != nil {
+		t.Errorf("cleanup: %v", err)
+		return
+	}
+	dbs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Errorf("cleanup: %v", err)
+		return
+	}
+	id := pgx.Identifier{role}.Sanitize()
+	for _, db := range dbs {
+		u, err := url.Parse(adminDSN)
+		if err != nil {
+			t.Errorf("cleanup: %v", err)
+			return
+		}
+		u.Path = "/" + db
+		dc, err := pgx.Connect(ctx, u.String())
+		if err != nil {
+			continue // dropped meanwhile
+		}
+		if _, err := dc.Exec(ctx, "REASSIGN OWNED BY "+id+" TO CURRENT_USER; DROP OWNED BY "+id); err != nil {
+			t.Errorf("cleanup %s: %v", db, err)
+		}
+		dc.Close(ctx)
+	}
+	if _, err := c.Exec(ctx, "DROP ROLE IF EXISTS "+id); err != nil {
+		t.Errorf("drop role: %v", err)
+	}
+}
+
 // leakCheck collects every output a user, a log or a PR can see, then asserts
 // that no known secret appears in any of them.
 type leakCheck struct {
@@ -112,18 +159,7 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	if _, err := admin.Exec(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN SUPERUSER PASSWORD '%s'", pgx.Identifier{labRole}.Sanitize(), labPW)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		c, err := pgx.Connect(context.Background(), testDSN)
-		if err != nil {
-			t.Errorf("cleanup: %v", err)
-			return
-		}
-		defer c.Close(context.Background())
-		_, _ = c.Exec(context.Background(), "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1", labRole)
-		if _, err := c.Exec(context.Background(), "DROP ROLE IF EXISTS "+pgx.Identifier{labRole}.Sanitize()); err != nil {
-			t.Errorf("drop role: %v", err)
-		}
-	})
+	t.Cleanup(func() { dropLabRole(t, testDSN, labRole) })
 	lu, err := url.Parse(testDSN)
 	if err != nil {
 		t.Fatal(err)
