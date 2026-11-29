@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,25 @@ type world struct {
 	envA, envB   store.Connection
 	agentA       string // agent:propose token value (owner dbaA, project PA)
 	agentAID     int64
+	clock        *fakeClock // the app's clock: real time plus an offset tests can advance
+}
+
+// fakeClock is real time shifted by an offset that a test moves forward.
+type fakeClock struct {
+	mu     sync.Mutex
+	offset time.Duration
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return time.Now().Add(c.offset)
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offset += d
 }
 
 const password = "correct horse battery staple"
@@ -104,7 +124,10 @@ func newWorld(t *testing.T) *world {
 	must(err)
 	w.agentA, w.agentAID = value, tok.ID
 
-	server := New(app.New(st, w.engine), Options{Web: consoleFS, InsecureCookies: true})
+	w.clock = &fakeClock{}
+	a := app.New(st, w.engine)
+	a.Now = w.clock.Now
+	server := New(a, Options{Web: consoleFS, InsecureCookies: true})
 	w.srv = httptest.NewServer(server.Handler())
 	t.Cleanup(w.srv.Close)
 	return w

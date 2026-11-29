@@ -8,18 +8,32 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CreateSession stores a server-side session by the hash of its cookie value.
-func (s *Store) CreateSession(ctx context.Context, userID int64, hash []byte, expires time.Time) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`, hash, userID, expires)
+// SessionTouchInterval throttles the last_seen_at refresh: a request within
+// this interval of the stored value does not write it again.
+const SessionTouchInterval = time.Minute
+
+// CreateSession stores a server-side session by the hash of its cookie value;
+// now is its first last_seen_at.
+func (s *Store) CreateSession(ctx context.Context, userID int64, hash []byte, now, expires time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at, last_seen_at) VALUES ($1, $2, $3, $4)`,
+		hash, userID, expires, now)
 	return err
 }
 
-// SessionUser returns the user of a live session (not expired, not revoked,
-// user not disabled), or ErrNotFound.
-func (s *Store) SessionUser(ctx context.Context, hash []byte, now time.Time) (int64, error) {
+// SessionUser returns the user of a live session (not expired, not idle for
+// longer than idle, not revoked, user not disabled), or ErrNotFound. A live
+// session's last_seen_at moves to now, at most once per SessionTouchInterval.
+func (s *Store) SessionUser(ctx context.Context, hash []byte, now time.Time, idle time.Duration) (int64, error) {
 	var uid int64
-	err := s.pool.QueryRow(ctx, `SELECT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2 AND u.disabled_at IS NULL`, hash, now).Scan(&uid)
+	err := s.pool.QueryRow(ctx, `WITH live AS (
+			SELECT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id
+			WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2
+			  AND s.last_seen_at >= $3 AND u.disabled_at IS NULL
+		), touch AS (
+			UPDATE sessions SET last_seen_at = $2
+			WHERE token_hash = $1 AND last_seen_at < $4 AND EXISTS (SELECT 1 FROM live)
+		)
+		SELECT user_id FROM live`, hash, now, now.Add(-idle), now.Add(-SessionTouchInterval)).Scan(&uid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}

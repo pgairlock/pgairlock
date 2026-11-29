@@ -385,3 +385,44 @@ func TestLogin_AdminCLIUserSecureCookie(t *testing.T) {
 		t.Fatalf("session cookie attributes: %s", session)
 	}
 }
+
+// #5: a console session ends after SessionIdle without requests (idle expiry)
+// and after SessionLifetime even when it is used throughout (absolute expiry);
+// both answer 401 unauthenticated.
+func TestSession_IdleAndAbsoluteExpiry401(t *testing.T) {
+	w := newWorld(t)
+	idle := app.New(w.st, w.engine).SessionIdle
+	if idle <= 0 || idle >= auth.SessionLifetime {
+		t.Fatalf("default SessionIdle %v, want 0 < idle < %v", idle, auth.SessionLifetime)
+	}
+	me := func(c *client) reply { return c.do("GET", "/me", nil) }
+
+	// Idle: a request inside the window keeps the session alive; silence beyond it ends it.
+	dev := w.login("dev@a.test")
+	w.clock.Advance(idle - time.Minute)
+	if r := me(dev); r.Status != 200 {
+		t.Fatalf("within idle window: %d %s", r.Status, r.Raw)
+	}
+	w.clock.Advance(idle - time.Minute)
+	if r := me(dev); r.Status != 200 {
+		t.Fatalf("request moved the idle window: %d %s", r.Status, r.Raw)
+	}
+	w.clock.Advance(idle + time.Minute)
+	if r := me(dev); r.Status != 401 || r.code() != "unauthenticated" {
+		t.Fatalf("idle session: %d %s", r.Status, r.Raw)
+	}
+
+	// Absolute: used every idle/2, the session still ends at SessionLifetime.
+	dba := w.login("dba@a.test")
+	start := w.clock.Now()
+	for w.clock.Now().Sub(start) < auth.SessionLifetime-idle/2 {
+		w.clock.Advance(idle / 2)
+		if r := me(dba); r.Status != 200 {
+			t.Fatalf("active session at +%v: %d %s", w.clock.Now().Sub(start), r.Status, r.Raw)
+		}
+	}
+	w.clock.Advance(idle / 2)
+	if r := me(dba); r.Status != 401 || r.code() != "unauthenticated" {
+		t.Fatalf("session past its lifetime: %d %s", r.Status, r.Raw)
+	}
+}

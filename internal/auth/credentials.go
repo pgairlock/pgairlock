@@ -147,6 +147,8 @@ func TokenPrincipal(t store.Token, ownerRoles map[int64]string) Principal {
 const (
 	SessionCookieName = "pgairlock_session"
 	SessionLifetime   = 12 * time.Hour
+	// DefaultSessionIdle ends a session after this long without a request.
+	DefaultSessionIdle = 30 * time.Minute
 )
 
 // NewSessionToken returns a random session value (cookie) and its hash (stored).
@@ -172,15 +174,15 @@ func ClearSessionCookie() *http.Cookie {
 
 // SessionLookup resolves a session hash to its user (implemented by *store.Store).
 type SessionLookup interface {
-	SessionUser(ctx context.Context, hash []byte, now time.Time) (int64, error)
+	SessionUser(ctx context.Context, hash []byte, now time.Time, idle time.Duration) (int64, error)
 }
 
 // ResolveSession authenticates a session cookie value → user id, or unauthenticated.
-func ResolveSession(ctx context.Context, db SessionLookup, value string, now time.Time) (int64, error) {
+func ResolveSession(ctx context.Context, db SessionLookup, value string, now time.Time, idle time.Duration) (int64, error) {
 	if value == "" {
 		return 0, policy.Refuse(policy.CodeUnauthenticated)
 	}
-	uid, err := db.SessionUser(ctx, HashToken(value), now)
+	uid, err := db.SessionUser(ctx, HashToken(value), now, idle)
 	if errors.Is(err, store.ErrNotFound) {
 		return 0, policy.Refuse(policy.CodeUnauthenticated)
 	}
