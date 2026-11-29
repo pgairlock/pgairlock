@@ -10,7 +10,9 @@ case "$1 $2" in
     if [[ -n "${FAKE_PR_SEQ:-}" ]]; then n=$(( $(cat "$FAKE_PR_SEQ/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_PR_SEQ/count"
       f="$FAKE_PR_SEQ/$n.json"; [[ -f "$f" ]] || f="$(ls "$FAKE_PR_SEQ"/*.json | sort -V | tail -1)"; cat "$f"
     else cat "$FAKE_PR_JSON"; fi ;;
-  "pr merge") echo "$*" >> "$FAKE_MERGE_LOG" ;;
+  "pr merge") echo "$*" >> "$FAKE_MERGE_LOG"; echo "merge" >> "$FAKE_MERGE_LOG.order" ;;
+  "pr list") [[ " $* " == *" --limit 1000 "* ]] || { echo "pr list without --limit 1000" >&2; exit 9; }; printf '%s\n' ${FAKE_CHILDREN:-} ;;
+  "pr edit") echo "$*" >> "$FAKE_MERGE_LOG.edits"; echo "edit $3" >> "$FAKE_MERGE_LOG.order"; [[ -z "${FAKE_EDIT_FAIL:-}" ]] ;;
   "api user") echo "maintainer" ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
@@ -22,7 +24,7 @@ checks_ok='[{"name":"build + unit","conclusion":"SUCCESS"},{"name":"integration 
 pr() { # labels(json array; change:expand added unless a change:* label is given) checks(json) comments(json)
   local l="$1"; jq -e 'any(.[]; startswith("change:"))' <<<"$l" >/dev/null || l="$(jq -c '. + ["change:expand"]' <<<"$l")"
   jq -n --argjson l "$l" --argjson c "$2" --argjson m "$3" --arg b "" \
-    '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; }
+    '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", headRefName:"feat/x", baseRefName:"main", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; }
 approve() { jq -n --arg a "$1" --arg r "$2" --arg s "${3:-abc123}" '{author:{login:$a}, body:("<!-- ai-review:" + $r + " approve sha=" + $s + " -->\nlooks fine")}'; }
 fail=0
 expect() { local want="$1" name="$2"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; local got=$?
@@ -39,13 +41,13 @@ pr '["ai-review:passed"]' "$(jq 'map(select(.name != "codeql (go)"))' <<<"$check
 pr '["ai-review:passed"]' "$(jq 'map(if .name=="gitleaks" then .conclusion="FAILURE" else . end)' <<<"$checks_ok")" "$one"; expect refuse "required check failed"
 pr '["ai-review:passed"]' "$(jq 'map(if .name=="gitleaks" then .conclusion="SKIPPED" else . end)' <<<"$checks_ok")" "$one"; expect refuse "required check skipped"
 two="[$(approve maintainer codex),$(approve maintainer second)]"
-pr '["risk:high"]' "$checks_ok" "$two";                                         expect merge  "risk:high with two distinct trusted reviewers"
-pr '["ai-review:passed","risk:high"]' "$checks_ok" "[$(approve maintainer codex),$(approve maintainer codex)]"; expect refuse "risk:high duplicate reviewer"
-pr '["ai-review:passed","risk:high"]' "$checks_ok" "[$(approve maintainer codex),$(approve stranger second)]";  expect refuse "risk:high untrusted author"
-pr '["risk:high"]' "$checks_ok" "[$(approve maintainer codex),{\"author\":{\"login\":\"maintainer\"},\"body\":\"quote:\\n<!-- ai-review:second approve sha=abc123 -->\"}]"; expect refuse "risk:high marker on a later line"
-pr '["risk:high"]' "$checks_ok" "[$(approve maintainer codex),{\"author\":{\"login\":\"maintainer\"},\"body\":\"x<!-- ai-review:second approve sha=abc123 -->\"}]"; expect refuse "risk:high marker with prefix"
-pr '["change:new"]' "$checks_ok" "$one";                                                         expect refuse "change type new with one reviewer"
-pr '["change:new"]' "$checks_ok" "$two";                                                         expect merge  "change type new with two distinct reviewers"
+pr '["risk:high"]' "$checks_ok" "$one";                                                          expect merge  "risk:high with one trusted Codex approval"
+pr '["risk:high"]' "$checks_ok" "[$(approve maintainer second)]";                                expect refuse "second reviewer alone is not the gate"
+pr '["risk:high"]' "$checks_ok" "[$(approve stranger codex)]";                                   expect refuse "untrusted Codex marker"
+pr '["risk:high"]' "$checks_ok" "[{\"author\":{\"login\":\"maintainer\"},\"body\":\"quote:\\n<!-- ai-review:codex approve sha=abc123 -->\"}]"; expect refuse "marker on a later line"
+pr '["risk:high"]' "$checks_ok" "[{\"author\":{\"login\":\"maintainer\"},\"body\":\"x<!-- ai-review:codex approve sha=abc123 -->\"}]"; expect refuse "marker with prefix"
+pr '["change:new"]' "$checks_ok" "$one";                                                         expect merge  "change type new with one Codex approval"
+pr '["change:new"]' "$checks_ok" "$two";                                                         expect merge  "Codex plus second reviewer"
 pr '["change:reuse","change:new"]' "$checks_ok" "$two";                                          expect refuse "two change labels"
 jq -n --argjson c "$checks_ok" --argjson m "$one" '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", body:"- [x] reuse", labels:[], statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; expect refuse "no change label (body checkbox ignored)"
 (unset PGAIRLOCK_REVIEW_AUTHOR; pr '[]' "$checks_ok" "$one"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; rc=$?; [[ $rc != 0 && ! -s "$FAKE_MERGE_LOG" ]]) && echo "ok   no trusted identity configured refuses" || { echo "FAIL missing trusted identity did not refuse"; fail=1; }
@@ -81,4 +83,9 @@ rm -rf "$seq"; mkdir -p "$seq"
 pr '[]' "$checks_ok" "$one"; jq '.mergeable="UNKNOWN"' "$FAKE_PR_JSON" > "$seq/1.json"
 jq '.mergeable="CONFLICTING"' "$FAKE_PR_JSON" > "$seq/2.json"
 FAKE_PR_SEQ="$seq" PGAIRLOCK_MERGEABLE_POLLS=3 PGAIRLOCK_MERGEABLE_WAIT=0 expect refuse "UNKNOWN then CONFLICTING refuses"
+rm -f "$FAKE_MERGE_LOG.edits" "$FAKE_MERGE_LOG.order"; pr '[]' "$checks_ok" "$one"
+FAKE_CHILDREN="11 12" expect merge "stacked children are retargeted before merge"
+grep -q -- 'pr edit 11 --base main' "$FAKE_MERGE_LOG.edits" && grep -q -- 'pr edit 12 --base main' "$FAKE_MERGE_LOG.edits" && echo "ok   both children retargeted to main" || { echo "FAIL children not retargeted"; fail=1; }
+[[ "$(tr '\n' ' ' < "$FAKE_MERGE_LOG.order")" == "edit 11 edit 12 merge " ]] && echo "ok   retargets happen before the merge" || { echo "FAIL order: $(tr '\n' ' ' < "$FAKE_MERGE_LOG.order")"; fail=1; }
+FAKE_CHILDREN="11" FAKE_EDIT_FAIL=1 expect refuse "failed retarget refuses the merge"
 exit $fail
