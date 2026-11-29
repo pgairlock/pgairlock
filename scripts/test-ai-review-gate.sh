@@ -103,9 +103,12 @@ fam 'pgairlock-codex-b[bot]' codex
 fam 'some-human' unknown
 fam 'pgairlock-claude-a' unknown
 fam 'evil-pgairlock-claude-a[bot]' unknown
+# Behaviour: the wrapper pattern used in the gate step keeps a failing status under the step's shell options.
+out="$(bash -e -c 't=$(mktemp -d); { echo gate; exit 3; } 2>&1 | tee "$t/g.txt"; rc=${PIPESTATUS[0]}; exit "$rc"' >/dev/null 2>&1; echo $?)"
+[[ "$out" == 3 ]] && echo "ok   tee wrapper keeps a failing gate status" || { echo "FAIL tee wrapper lost the gate status ($out)"; fail=1; }
 # Workflow wiring (static): the gate step must keep the gate's exit status through the tee pipeline, and the
 # schema handed to the reviewer must not carry a $schema meta reference (the CLI rejects unknown metaschemas).
 wf="$root/.github/workflows/ai-review.yml"
 if grep -q '| tee "$t/gate.txt"; rc=${PIPESTATUS\[0\]}' "$wf" && ! grep -q '| tee "$t/gate.txt" || rc=' "$wf"; then echo "ok   gate exit status survives the tee pipeline"; else echo "FAIL gate exit status is lost in the tee pipeline"; fail=1; fi
-if grep -q 'del(."$schema")' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
+if grep -q 'del(."$schema")' "$wf" && grep -q 'jq -ce .del(."\$schema"). .ai/review-output.schema.json)" || {' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
 exit $fail
