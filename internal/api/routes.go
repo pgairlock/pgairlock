@@ -326,16 +326,22 @@ func (s *Server) routes() {
 		return ok(ctx, out, ""), err
 	})
 	type createChangeIn struct {
-		ID   int64 `path:"id"`
-		Body struct {
+		IdempotencyKey string `header:"Idempotency-Key" maxLength:"200" doc:"Optional retry key scoped to the owner and project route. The same body replays the original 201 change snapshot; a different body returns 409 idempotency_key_reused. The response body, including creation diagnostics, is replayed unchanged."`
+		ID             int64  `path:"id"`
+		Body           struct {
 			Title  string     `json:"title,omitempty"`
 			Intent string     `json:"intent,omitempty" maxLength:"2000"`
 			Files  []FileBody `json:"files" minItems:"1" maxItems:"2"`
 		}
 	}
 	reg(s, http.MethodPost, "/projects/{id}/changes", "create-change", "Propose a change (V and optional U file)", 201, func(ctx context.Context, in *createChangeIn) (*Resp[ChangeView], error) {
-		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files))
-		return ok(ctx, changeView(c), fmt.Sprintf("pgairlock lint CR-%d", c.ID)), err
+		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files), in.IdempotencyKey)
+		out := ok(ctx, changeView(c), fmt.Sprintf("pgairlock lint CR-%d", c.ID))
+		if in.IdempotencyKey != "" {
+			out.Body.Diagnostics.RequestID = c.CreationRequestID
+			out.Body.Diagnostics.DurationMS = 0
+		}
+		return out, err
 	})
 	reg(s, http.MethodGet, "/changes/{id}", "get-change", "Read a change request", 200, func(ctx context.Context, in *idPath) (*Resp[ChangeView], error) {
 		c, err := s.app.GetChange(ctx, principal(ctx), in.ID)
