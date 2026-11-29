@@ -684,3 +684,29 @@ func TestCorrectness_DeclaredColumnChanged(t *testing.T) {
 		t.Fatalf("change outside the declared column: %s = %+v, want broken", id, inv)
 	}
 }
+
+// R-AC15: a migration that deletes rows breaks rows_preserved unless the
+// change request declares exactly that row_count_delta; any other declared
+// delta breaks it too.
+func TestCorrectness_DeclaredRowCountDelta(t *testing.T) {
+	const sql = lt + "ALTER TABLE customer_interactions ADD COLUMN note text;\nDELETE FROM customer_interactions WHERE id BETWEEN 1 AND 10;\n"
+	const id = "rows_preserved.public.customer_interactions"
+	decl := func(d int64) proof.Transformation {
+		return proof.Transformation{Kind: proof.RowCountDelta, Table: "public.customer_interactions", Delta: &d}
+	}
+	if inv := invariant(rehearseFile(t, golden.TestOptions, "V22__delete.sql", sql), id); inv.Status != proof.StatusBroken {
+		t.Fatalf("undeclared delete: %s = %+v, want broken", id, inv)
+	}
+	p := rehearseDeclared(t, golden.TestOptions, "V22__delete.sql", sql, decl(-10))
+	if inv := invariant(p, id); inv.Status != proof.StatusHeld {
+		t.Fatalf("declared delta -10: %s = %+v, want held\n%s", id, inv, reasonsOf(p))
+	}
+	for _, nc := range p.NotChecked {
+		if strings.Contains(nc.Why, "row_count_delta") {
+			t.Fatalf("row_count_delta is supported; not_checked must not say otherwise: %+v", nc)
+		}
+	}
+	if inv := invariant(rehearseDeclared(t, golden.TestOptions, "V22__delete.sql", sql, decl(-9)), id); inv.Status != proof.StatusBroken {
+		t.Fatalf("declared delta -9 for 10 deleted rows: %s = %+v, want broken", id, inv)
+	}
+}

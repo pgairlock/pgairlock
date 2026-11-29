@@ -244,7 +244,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	p.Observations = r.b.obs
 	p.NotChecked = append(p.NotChecked,
 		proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"},
-		proof.NotChecked{What: "declared data transformations", Why: "row_count_delta and column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
+		proof.NotChecked{What: "declared column_dropped transformations", Why: "column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
 	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
@@ -458,6 +458,16 @@ func declaredNotChecked(ts []proof.Transformation, subjects []string) []proof.No
 	return out
 }
 
+// declaredDelta returns the declared row_count_delta of table, if any.
+func declaredDelta(ts []proof.Transformation, table string) *int64 {
+	for _, t := range ts {
+		if t.Kind == proof.RowCountDelta && t.Table == table {
+			return t.Delta
+		}
+	}
+	return nil
+}
+
 // changedColumns drops the compared columns of table declared column_changed.
 func changedColumns(ts []proof.Transformation, table string, maps []colMap) []colMap {
 	return slices.DeleteFunc(maps, func(c colMap) bool {
@@ -559,7 +569,7 @@ type run struct {
 	warnings      []proof.Warning
 	unverified    map[string]string // table → unverified_column_change observation
 	notChecked    []proof.NotChecked
-	counts        map[string][2]string // table → row_count before/after ids
+	counts        map[string][]string // table → row_count before/after ids (+ declared delta)
 	sums          map[string][2]string // table → checksum before/after ids
 	countOK       map[string]bool
 	countMeasured map[string]bool
@@ -916,7 +926,7 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	}
 	defer mc.Close(ctx)
 
-	r.counts, r.sums, r.countOK, r.sumOK = map[string][2]string{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
+	r.counts, r.sums, r.countOK, r.sumOK = map[string][]string{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
 	r.countMeasured, r.sumMeasured = map[string]bool{}, map[string]bool{}
 	type before struct {
 		snapTable string
@@ -952,10 +962,20 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 		if aerr == nil {
 			aerr = mc.QueryRow(ctx, "SELECT count(*) FROM "+ident(tbl)).Scan(&afterCount)
 		}
-		cnt := [2]string{}
-		cnt[0] = r.b.add(obsOrErr("row_count_before", tbl, float64(b.count), attack.SHA(b.count), now, b.err))
-		cnt[1] = r.b.add(obsOrErr("row_count_after", tbl, float64(afterCount), attack.SHA(afterCount), now, aerr))
-		r.counts[tbl], r.countOK[tbl] = cnt, b.err == nil && aerr == nil && b.count == afterCount
+		cnt := []string{
+			r.b.add(obsOrErr("row_count_before", tbl, float64(b.count), attack.SHA(b.count), now, b.err)),
+			r.b.add(obsOrErr("row_count_after", tbl, float64(afterCount), attack.SHA(afterCount), now, aerr)),
+		}
+		var delta int64
+		if d := declaredDelta(r.o.Transformations, tbl); d != nil {
+			delta = *d
+			typ, v := proof.ObsDeclaredRowsAdded, delta
+			if delta < 0 {
+				typ, v = proof.ObsDeclaredRowsRemoved, -delta
+			}
+			cnt = append(cnt, r.b.add(obsOrErr(typ, tbl, float64(v), attack.SHA(delta), now, nil)))
+		}
+		r.counts[tbl], r.countOK[tbl] = cnt, b.err == nil && aerr == nil && b.count+delta == afterCount
 		r.countMeasured[tbl] = b.err == nil && aerr == nil
 
 		var shaB, shaA string
