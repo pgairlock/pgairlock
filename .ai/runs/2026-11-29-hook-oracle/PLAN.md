@@ -26,3 +26,12 @@ Issue: #2, #67   Spec: .ai/specs/2026-11-28-attacks-core.md (Registry), .ai/spec
 
 ## Friction log
 - None.
+
+## Round 2 agreement (before code)
+- Scope: directory and glob shell targets, normalized file paths with repository escape refusal, case-insensitive matching; guard and hook tests only.
+- Out of scope: protected oracle changes, public contracts, dependencies, push.
+- Success criteria: requested write cases refuse; implementation edits and read-only commands remain allowed.
+- Proof: RED on unchanged guard, GREEN scripts/test-hooks.sh and scripts/check-agents.sh; one new commit, Refs #2.
+- RED: unchanged guard failed 150 checks; scripts/test-hooks.sh exited 1.
+- GREEN: all 247 hook checks passed (exit 0); scripts/check-agents.sh passed size 3303/12000 and every router path.
+- Retained limitation: shell matching is heuristic, not a shell parser; cd-relative writes remain outside this change.

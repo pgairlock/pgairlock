@@ -25,7 +25,7 @@ run 2 "protected invariant"    "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_p
 run 2 "protected regression"   "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$root/lab/regression/case1.sql\",\"content\":\"x\"}}" "protected gate"
 run 2 "bash into protected"    "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo x > pkg/engine/attack/atk005/fixtures/bad.sql\"}}" "protected gate"
 run 0 "attack implementation"  "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"$root/pkg/engine/attack/atk005/attack.go\",\"new_string\":\"x\"}}"
-run 0 "outside repo"           "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/elsewhere.txt\",\"content\":\"zz-forbidden-marker\"}}"
+run 2 "outside repo"           "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/elsewhere.txt\",\"content\":\"zz-forbidden-marker\"}}"
 run 0 "other tool"             "{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"$root/README.md\"}}"
 
 # These paths are only hook inputs: never modify the protected trees themselves.
@@ -57,6 +57,48 @@ for command in 'rm -rf lab/regression' 'git checkout main -- lab/regression' \
   'rm pkg/engine/attack/atk005/bad.sql'; do
   json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
   run 2 "Bash protects: $command" "$json" "protected gate"
+done
+
+# Round-2 regression inputs; none of these commands are executed.
+for path in "$root/./lab/regression/a.sql" "$root//lab/regression/a.sql" \
+  "$root/lab/x/../regression/a.sql" "$root/Lab/Regression/a.sql" \
+  "$root/../escaped.txt" '../escaped.txt'; do
+  for tool in Write Edit MultiEdit; do
+    json="$(jq -nc --arg tool "$tool" --arg path "$path" \
+      '{tool_name:$tool,tool_input:{file_path:$path,content:"x",new_string:"x",edits:[{new_string:"x"}]}}')"
+    run 2 "$tool refuses unnormalized/protected/outside path: $path" "$json"
+  done
+done
+for command in \
+  'cp /tmp/bad.sql pkg/engine/attack/atk005/' \
+  'cp -r /tmp/atk pkg/engine/attack/atk005' \
+  'rm -rf pkg/engine/attack/atk005' \
+  'mv pkg/engine/attack/atk005 /tmp/x' \
+  'git checkout main -- pkg/engine/attack' \
+  'git restore pkg/engine/attack/atk005/' \
+  'rm -rf lab' 'rm -rf lab/regression*'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 2 "Bash directory regression: $command" "$json" "protected gate"
+done
+for target in lab lab/ lab/regression lab/regression/ 'lab/regression*' \
+  pkg/engine pkg/engine/ pkg/engine/attack pkg/engine/attack/ \
+  pkg/engine/attack/atk005 pkg/engine/attack/atk005/ \
+  'pkg/engine/attack/atk*/attack.go' 'pkg/engine/attack/atk005/*.go' \
+  'pkg/engine/attack/atk005/attack.?o' 'pkg/engine/attack/atk005/[ab].go' \
+  Lab/Regression/a.sql PKG/Engine/Attack/atk005/Bad.SQL; do
+  for command in "mv $target /tmp/x" "rm -rf $target" "cp /tmp/x $target" \
+    "tee $target" "echo x >$target" "echo x >> $target" \
+    "git checkout main -- $target" "git restore $target"; do
+    json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+    run 2 "Bash refuses: $command" "$json" "protected gate"
+  done
+done
+for command in 'go test ./pkg/engine/attack/...' 'cat lab/regression/a.sql' \
+  'grep invariant pkg/engine/attack/atk005/' 'ls lab pkg/engine/attack' \
+  'cat pkg/engine/attack/atk005/bad.sql' 'ls lab/regression*' \
+  'echo rm lab' 'grep rm lab/regression/a.sql'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 0 "Bash read-only: $command" "$json"
 done
 
 # Isolate Git state and patterns, including when invoked from an actual Git hook.

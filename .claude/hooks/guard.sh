@@ -15,8 +15,22 @@ case "$tool" in
   *) exit 0 ;;
 esac
 
-# Only guard writes inside this repository (Bash is always checked: commit messages, heredocs, redirects).
-if [[ -n "$path" && "$path" != "$root/"* && "$path" == /* ]]; then exit 0; fi
+# Normalize file-tool paths lexically before checking scope and protected gates.
+if [[ -n "$path" ]]; then
+  if ! path="$(python3 - "$root" "$path" <<'PYTHON'
+import os
+import sys
+root = os.path.normpath(sys.argv[1])
+path = os.path.normpath(os.path.join(root, sys.argv[2]))
+if os.path.commonpath([root.lower(), path.lower()]) != root.lower():
+    sys.exit(1)
+print(root + path[len(root):])
+PYTHON
+  )"; then
+    echo "Blocked by guard: file-tool path leaves the repository." >&2
+    exit 2
+  fi
+fi
 
 if [[ -n "$text" ]]; then
   if ! printf '%s' "$text" | "$root/scripts/check-private.sh" --stdin; then
@@ -29,7 +43,7 @@ fi
 attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|testdata/.*)'
 protected="^(lab/regression/.*|$attack_oracle)$"
 rel="${path#"$root"/}"
-if [[ -n "$path" ]] && grep -E -q "$protected" <<<"$rel"; then
+if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"; then
   echo "Blocked by guard: $rel is a protected gate (attack oracle or regression tree). Do not change gates to make checks pass; open an issue labelled needs-human." >&2
   exit 2
 fi
@@ -40,8 +54,16 @@ shell_text="${text//"$root"\//}"
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
 oracle="pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|testdata(/[^[:space:]\"'|;&]*)?)"
-shell_protected="(lab/regression(/|$|$boundary)|$oracle($|$boundary|[|;&]))"
-if [[ "$tool" == "Bash" ]] && grep -E -q "(>|>>|tee|sed -i|mv|rm|cp|git checkout|git restore)[^|;&]*($boundary|>)(\./)?$shell_protected" <<<"$shell_text"; then
+# Directory operands can replace/remove the oracle without naming a protected file.
+end="($|$boundary|[|;&])"
+part="[^/[:space:]\"'|;&]+"
+token="[^[:space:]\"'|;&]*"
+directories="(lab(/regression)?/?|pkg/engine(/attack(/$part)?)?/?)"
+globs="(lab/|pkg/engine/)$token[*?[]$token"
+shell_protected="(lab/regression(/$token)?|$oracle|$directories|$globs)$end"
+# Anchor command names, so e.g. grep rm <path> is still a read-only command.
+mutation="(^|[|;&])[[:space:]]*(tee|sed[[:space:]]+-i|mv|rm|cp|git[[:space:]]+(checkout|restore))[[:space:]]"
+if [[ "$tool" == "Bash" ]] && grep -Ei -q "($mutation([^|;&]*$boundary)?[\"']*|>>?$boundary*)(\\./)?$shell_protected" <<<"$shell_text"; then
   echo "Blocked by guard: shell command touches a protected gate path." >&2
   exit 2
 fi
