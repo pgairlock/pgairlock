@@ -23,6 +23,9 @@ func TestMidFileTransactionControlResetsTimeouts(t *testing.T) {
 	for name, sql := range map[string]string{
 		"leading BEGIN, trailing COMMIT":      "-- pgairlock:no-transaction\nBEGIN;\nSET LOCAL lock_timeout = '2s';" + ddl + "\nCOMMIT;",
 		"session SET, no transaction control": "-- pgairlock:no-transaction\nSET lock_timeout = '2s';" + ddl,
+		// The canonical safe shape: the session setting is in force for the whole transaction.
+		"SET then BEGIN … COMMIT":                 "SET lock_timeout='2s';\nBEGIN;" + ddl + "\nCOMMIT;",
+		"SET then BEGIN … COMMIT, no-transaction": "-- pgairlock:no-transaction\nSET lock_timeout = '2s';\nBEGIN;" + ddl + "\nCOMMIT;",
 	} {
 		if f := check(sql); len(f) != 0 {
 			t.Errorf("%s: %+v, want none", name, f)

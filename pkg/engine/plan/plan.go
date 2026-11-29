@@ -182,17 +182,20 @@ func BuildWith(f parse.File, o Options) Plan {
 	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
 	explicit := false // inside an explicit BEGIN of a no-transaction file
 	last := len(f.Statements) - 1
+	onlySettings := true // every statement so far is SET or RESET
 	for i, ps := range f.Statements {
 		s := classify(ps, &st)
-		// Only a leading BEGIN and a trailing COMMIT are modeled. Any other
+		// Only a leading BEGIN (only SET/RESET before it) and a trailing
+		// COMMIT are modeled. Any other
 		// transaction control (COMMIT or ROLLBACK in the middle, AND CHAIN,
 		// SAVEPOINT, ROLLBACK TO, RELEASE, PREPARE …) can undo DDL and
 		// settings the plan already counted, so it and every later
 		// statement are unknown (fail safe instead of modeling rollback).
-		if ps.Kind == parse.KindTransaction && !modeledTxn(ps, i, last) {
+		if ps.Kind == parse.KindTransaction && !modeledTxn(ps, i, last, onlySettings) {
 			st.txnBroken = true
 			s.Unknown = true
 		}
+		onlySettings = onlySettings && ps.Kind == parse.KindSet
 		s.File = f.Name
 		s.InTransaction = p.File.Transactional || explicit
 		if ps.Kind == parse.KindTransaction && !p.File.Transactional {
@@ -355,10 +358,12 @@ func classify(ps parse.Statement, st *state) Statement {
 	return s
 }
 
-// modeledTxn reports whether a transaction statement is one the plan models:
-// BEGIN as the first statement or COMMIT as the last, without AND CHAIN.
-func modeledTxn(ps parse.Statement, i, last int) bool {
-	return !ps.Chain && ((ps.Txn == "begin" && i == 0) || (ps.Txn == "commit" && i == last))
+// modeledTxn reports whether a transaction statement is one the plan models,
+// without AND CHAIN: the leading BEGIN (the first transaction control, with
+// only SET/RESET before it, whose session settings stay in force for the
+// transaction) or COMMIT as the last statement.
+func modeledTxn(ps parse.Statement, i, last int, onlySettings bool) bool {
+	return !ps.Chain && ((ps.Txn == "begin" && onlySettings) || (ps.Txn == "commit" && i == last))
 }
 
 // relName is the relation name of a qualified schema.relname.

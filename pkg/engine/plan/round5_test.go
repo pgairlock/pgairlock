@@ -62,3 +62,23 @@ func TestPlan_MidFileTransactionControlMakesTheRestUnknown(t *testing.T) {
 		t.Errorf("index on the new table inside BEGIN … COMMIT: %+v", p.Statements[2])
 	}
 }
+
+// The canonical safe shape: session settings, then BEGIN … COMMIT. The leading
+// BEGIN is the first transaction control; only SET/RESET (and comments) may
+// precede it. Anything else before it makes BEGIN mid-file control.
+func TestPlan_SettingsBeforeTheLeadingBegin(t *testing.T) {
+	for _, sql := range []string{
+		"SET lock_timeout='2s';\nBEGIN;\nALTER TABLE public.customers ADD COLUMN x int;\nCOMMIT;",
+		"-- pgairlock:no-transaction\n-- safe shape\nSET lock_timeout = '2s';\nRESET statement_timeout;\nBEGIN;\nALTER TABLE public.customers ADD COLUMN x int;\nCOMMIT;",
+	} {
+		for _, s := range Build(parse.ParseFile("V2__x.sql", sql)).Statements {
+			if s.Unknown {
+				t.Errorf("%q: %q is unknown", sql, s.SQL)
+			}
+		}
+	}
+	p := Build(parse.ParseFile("V2__x.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON public.customers (id);\nBEGIN;\nALTER TABLE public.customers ADD COLUMN x int;\nCOMMIT;"))
+	if !p.Statements[1].Unknown || !p.Statements[2].Unknown {
+		t.Errorf("BEGIN after a migration statement is not the leading BEGIN: %+v", p.Statements[1:])
+	}
+}
