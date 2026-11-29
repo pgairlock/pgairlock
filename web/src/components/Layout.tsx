@@ -94,6 +94,9 @@ export function Layout({ children, viewerKey }: { children: ReactNode; viewerKey
             <Link to="/changes" className="text-muted-foreground [&.active]:text-foreground">
               Change queue
             </Link>
+            <Link to="/projects" className="text-muted-foreground [&.active]:text-foreground">
+              Projects
+            </Link>
           </nav>
           <div className="flex items-center gap-3">
             {fixtureMode ? <ViewerSwitch current={viewerKey} /> : me.data && <span className="text-xs text-muted-foreground">{me.data.name}</span>}

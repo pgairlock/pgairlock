@@ -84,6 +84,10 @@ Light and dark. The default follows `prefers-color-scheme`; the header toggle st
 | `StatusTimeline` | Change request lifecycle | Ordered list; current step has `aria-current="step"`. |
 | `EmptyState` | No data | Title, one sentence, optional action. |
 | `ErrorState` | Failed load | `role="alert"`, message, retry action. |
+| `GuardedButton` | Any action the viewer may not be allowed to take | Takes an `ActionState`; disabled means `aria-disabled` (still focusable) plus the visible reason linked with `aria-describedby`. Reasons come from `web/src/lib/permissions.ts` (authz matrix, state machine) and `web/src/lib/decision.ts`; the server stays the authority. |
+| New change request form | Title, forward (V) and optional undo (U) SQL by paste or file picker | The transactional flag is inferred from a `-- pgairlock:no-transaction` line and shown next to the file, never asked for. Submit creates and lints; findings are listed and "never decide the verdict". Rehearse shows progress with `role="status"`, then opens the proof page. Editing a draft reuses the form. |
+| Project page | Change requests, connections, lock budgets | Connections show the DSN masked only; the DSN input is a password field that is cleared after saving. Connection and budget writes are DBA-only; developers see the controls disabled with the reason. Saving a budget says that the project's proofs are now stale. |
+| Stale notice | A change whose proof no longer matches its inputs | `role="note"`, amber surface, tells the viewer to lint and rehearse again; the decision panel is disabled with the stale reason. |
 
 Base primitives (Button, Card, Badge, Table, Input, Label, Textarea, Select) follow shadcn/ui and live in `web/src/components/ui/` as local source; there is no runtime registry.
 

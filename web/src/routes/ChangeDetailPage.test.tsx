@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiProvider } from "@/api/context";
 import { createFixtureApi, fixtureViewers } from "@/api/fixtures";
@@ -51,6 +51,38 @@ describe("change request detail renders the schema example proofs", () => {
   it("developer viewing an agent-authored green change cannot approve (negative)", async () => {
     await renderChange("CR-3", "developer");
     expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("change request steps on the detail page", () => {
+  async function renderWith(api: ReturnType<typeof createFixtureApi>, id: string, viewer: keyof typeof fixtureViewers) {
+    const detail = await api.getChange(id);
+    render(
+      <ApiProvider api={api}>
+        <QueryClientProvider client={new QueryClient()}>
+          <ProofView detail={detail} viewer={fixtureViewers[viewer]} />
+        </QueryClientProvider>
+      </ApiProvider>,
+    );
+  }
+
+  it("a stale proof says so; lint is offered, rehearse explains why not", async () => {
+    const api = createFixtureApi("dba");
+    await api.setBudget("1", "write_stall_budget.public.customer_interactions", 500);
+    await renderWith(api, "CR-3", "dba");
+    expect(screen.getByRole("note")).toHaveTextContent("This proof is stale: the change or its inputs changed after it was made. Lint and rehearse again before deciding.");
+    expect(screen.getByRole("button", { name: "Lint" })).toHaveAttribute("aria-disabled", "false");
+    expect(screen.getByRole("button", { name: "Rehearse on a clone" })).toHaveAccessibleDescription("Lint the change before rehearsing it.");
+  });
+
+  it("a draft can be edited by its author; a rehearsed change cannot (negative)", async () => {
+    const api = createFixtureApi("developer");
+    const c = await api.createChange("1", { title: "Mine", files: [{ kind: "V", name: "V9.sql", sql: "SELECT 1;", transactional: true }] });
+    await renderWith(api, c.id, "developer");
+    expect(screen.getByRole("link", { name: `Edit ${c.id}` })).toHaveAttribute("href", `/console/changes/${c.id}/edit`);
+    cleanup();
+    await renderWith(api, "CR-3", "developer");
+    expect(screen.queryByRole("link", { name: /^Edit/ })).not.toBeInTheDocument();
   });
 });
 
