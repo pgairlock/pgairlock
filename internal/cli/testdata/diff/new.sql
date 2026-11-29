@@ -1,5 +1,5 @@
 SET statement_timeout = 0;
-CREATE TABLE public.customers (id integer NOT NULL, email text NOT NULL, created_at timestamp with time zone);
+CREATE TABLE public.customers (id integer NOT NULL, email text NOT NULL, created_at timestamp with time zone, CONSTRAINT customers_pkey PRIMARY KEY (id));
 CREATE TABLE public.orders (
     id integer NOT NULL,
     customer_id integer,

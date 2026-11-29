@@ -43,8 +43,8 @@ type Unknown struct {
 	SQL    string `json:"sql"`
 }
 
-// Result is the derived statements, in a safe order (drops of dependent
-// objects first, creations of dependent objects last), and the unknowns.
+// Result is the derived statements, in a safe order (foreign keys dropped
+// first and added last), and the unknowns.
 type Result struct {
 	Statements []Statement `json:"statements"`
 	Unknown    []Unknown   `json:"unknown"`
@@ -66,16 +66,23 @@ func Schemas(old, new parse.Schema) Result {
 	gone := func(table string) bool { return old.Tables[table] != nil && new.Tables[table] == nil }
 	fresh := func(table string) bool { return new.Tables[table] != nil && old.Tables[table] == nil }
 
-	// Constraints and indexes that are dropped or changed; a dropped table takes its own.
-	drops := func(oldSet, newSet map[string]parse.SchemaObject, op Op) {
+	// Constraints and indexes that are dropped or changed, foreign keys
+	// first. A dropped table takes its own, except a foreign key to another
+	// dropped table, which would block dropping that table first.
+	isFK := func(o parse.SchemaObject) bool { return o.Ref != "" }
+	notFK := func(o parse.SchemaObject) bool { return o.Ref == "" }
+	drops := func(oldSet, newSet map[string]parse.SchemaObject, op Op, pick func(parse.SchemaObject) bool) {
 		for _, k := range slices.Sorted(maps.Keys(oldSet)) {
-			if o := oldSet[k]; o.Def != newSet[k].Def && !gone(o.Table) {
+			o := oldSet[k]
+			between := gone(o.Table) && gone(o.Ref) && o.Ref != o.Table
+			if pick(o) && o.Def != newSet[k].Def && (!gone(o.Table) || between) {
 				emit(op, o, o.Drop)
 			}
 		}
 	}
-	drops(old.Constraints, new.Constraints, DropConstraint)
-	drops(old.Indexes, new.Indexes, DropIndex)
+	drops(old.Constraints, new.Constraints, DropConstraint, isFK)
+	drops(old.Constraints, new.Constraints, DropConstraint, notFK)
+	drops(old.Indexes, new.Indexes, DropIndex, notFK)
 	for _, k := range slices.Sorted(maps.Keys(old.Tables)) {
 		if gone(k) {
 			emit(DropTable, old.Tables[k].SchemaObject, old.Tables[k].Drop)
@@ -91,16 +98,18 @@ func Schemas(old, new parse.Schema) Result {
 			columns(o, new.Tables[k], emit, unknown)
 		}
 	}
-	adds := func(oldSet, newSet map[string]parse.SchemaObject, op Op) {
+	// Keys and unique indexes exist before the foreign keys that reference them.
+	adds := func(oldSet, newSet map[string]parse.SchemaObject, op Op, pick func(parse.SchemaObject) bool) {
 		for _, k := range slices.Sorted(maps.Keys(newSet)) {
 			n := newSet[k]
-			if n.Def != oldSet[k].Def && !(n.Inline && fresh(n.Table)) {
+			if pick(n) && n.Def != oldSet[k].Def && !(n.Inline && fresh(n.Table)) {
 				emit(op, n, n.Create)
 			}
 		}
 	}
-	adds(old.Constraints, new.Constraints, AddConstraint)
-	adds(old.Indexes, new.Indexes, CreateIndex)
+	adds(old.Constraints, new.Constraints, AddConstraint, notFK)
+	adds(old.Indexes, new.Indexes, CreateIndex, notFK)
+	adds(old.Constraints, new.Constraints, AddConstraint, isFK)
 
 	// Statements that are not modeled are compared as text, with multiplicity.
 	left := map[string]int{}

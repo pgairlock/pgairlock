@@ -40,11 +40,6 @@
         "sql": "ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2)"
       },
       {
-        "op": "add_constraint",
-        "object": "public.orders.orders_customer_fk",
-        "sql": "ALTER TABLE ONLY public.orders ADD CONSTRAINT orders_customer_fk FOREIGN KEY (customer_id) REFERENCES public.customers (id)"
-      },
-      {
         "op": "create_index",
         "object": "public.customers_email_idx",
         "sql": "CREATE UNIQUE INDEX customers_email_idx ON public.customers USING btree (email)"
@@ -53,6 +48,11 @@
         "op": "create_index",
         "object": "public.orders_customer_idx",
         "sql": "CREATE INDEX orders_customer_idx ON public.orders USING btree (customer_id)"
+      },
+      {
+        "op": "add_constraint",
+        "object": "public.orders.orders_customer_fk",
+        "sql": "ALTER TABLE ONLY public.orders ADD CONSTRAINT orders_customer_fk FOREIGN KEY (customer_id) REFERENCES public.customers (id)"
       }
     ],
     "unknown": [

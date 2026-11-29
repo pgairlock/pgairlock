@@ -28,7 +28,8 @@ type SchemaObject struct {
 	Def    string
 	Create string
 	Drop   string
-	Inline bool // a constraint written inside CREATE TABLE
+	Inline bool   // a constraint written inside CREATE TABLE
+	Ref    string // a foreign key's referenced table (qualified)
 }
 
 // SchemaTable is a table. Its Def is everything except the columns and the
@@ -111,8 +112,15 @@ func (d *deparser) drop(t pg.ObjectType, schema, name string) string {
 // constraint models a named constraint; canon is the table without ONLY, so
 // Def does not depend on how the dump attached the constraint.
 func (d *deparser) constraint(o SchemaObject, rv, canon *pg.RangeVar, def *pg.Node) SchemaObject {
-	name := def.GetConstraint().GetConname()
+	k := def.GetConstraint()
+	name := k.GetConname()
 	o.Name = o.Table + "." + name
+	if k.GetContype() == pg.ConstrType_CONSTR_FOREIGN {
+		var q Statement
+		if o.Ref = q.qualify(k.GetPktable()); q.Ambiguous != "" {
+			d.failed = true
+		}
+	}
 	add := func(r *pg.RangeVar) string {
 		return d.alter(r, &pg.AlterTableCmd{Subtype: pg.AlterTableType_AT_AddConstraint, Def: def})
 	}

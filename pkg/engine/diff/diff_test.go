@@ -64,3 +64,28 @@ func TestPsqlRestrictLinesAreNotDifferences(t *testing.T) {
 		t.Fatalf("got\n%s%+v", got, r.Unknown)
 	}
 }
+
+// Review #135: referenced keys and unique indexes exist before a foreign key
+// is added, and a foreign key between two dropped tables goes before them.
+func TestForeignKeysAreOrderedByDependency(t *testing.T) {
+	r := run("", "CREATE TABLE public.a_child (pid int);\nCREATE TABLE public.z_parent (id int, code int);\n"+
+		"ALTER TABLE ONLY public.a_child ADD CONSTRAINT a_fk FOREIGN KEY (pid) REFERENCES public.z_parent(id);\n"+
+		"ALTER TABLE ONLY public.a_child ADD CONSTRAINT b_fk FOREIGN KEY (pid) REFERENCES public.z_parent(code);\n"+
+		"ALTER TABLE ONLY public.z_parent ADD CONSTRAINT z_pkey PRIMARY KEY (id);\n"+
+		"CREATE UNIQUE INDEX z_code ON public.z_parent (code);")
+	want := "CREATE TABLE public.a_child (pid int);\nCREATE TABLE public.z_parent (id int, code int);\n" +
+		"ALTER TABLE ONLY public.z_parent ADD CONSTRAINT z_pkey PRIMARY KEY (id);\n" +
+		"CREATE UNIQUE INDEX z_code ON public.z_parent USING btree (code);\n" +
+		"ALTER TABLE ONLY public.a_child ADD CONSTRAINT a_fk FOREIGN KEY (pid) REFERENCES public.z_parent (id);\n" +
+		"ALTER TABLE ONLY public.a_child ADD CONSTRAINT b_fk FOREIGN KEY (pid) REFERENCES public.z_parent (code);\n"
+	if got := sqls(r); got != want {
+		t.Errorf("creation order:\n%s", got)
+	}
+	r = run("CREATE TABLE public.a_parent (id int PRIMARY KEY);\nCREATE TABLE public.z_child (pid int);\n"+
+		"ALTER TABLE ONLY public.z_child ADD CONSTRAINT z_fk FOREIGN KEY (pid) REFERENCES public.a_parent(id);\n"+
+		"CREATE TABLE public.self (id int PRIMARY KEY, up int, CONSTRAINT self_fk FOREIGN KEY (up) REFERENCES public.self(id));", "")
+	want = "ALTER TABLE ONLY public.z_child DROP CONSTRAINT z_fk;\nDROP TABLE public.a_parent;\nDROP TABLE public.self;\nDROP TABLE public.z_child;\n"
+	if got := sqls(r); got != want {
+		t.Errorf("drop order:\n%s", got)
+	}
+}
