@@ -404,6 +404,11 @@ func (s *Store) RecordProof(ctx context.Context, a Actor, crID, expectedVersion 
 			if curSHA, _ := cur.ManifestSHA(); curSHA != mSHA {
 				return policy.Refuse(policy.CodeProofStale)
 			}
+			// The proof (and so the digest an approval binds to) must describe
+			// exactly the change's current files: names and sha256.
+			if !sameFiles(p.Change.Files, cur.Files) {
+				return errors.New("store: the proof's change files (names and sha256) do not match the change's current files")
+			}
 			return invalidate(ctx, tx, crID) // the previous proof is superseded
 		},
 		func(tx pgx.Tx, c *Change) error {
@@ -452,4 +457,25 @@ func (s *Store) Approvals(ctx context.Context, crID int64) ([]Approval, error) {
 			&a.FromSchemaSHA, &a.Approver, &a.Decision, &a.Reason, &a.CreatedAt, &a.SupersededAt)
 		return a, err
 	})
+}
+
+// sameFiles reports whether a proof's change files are exactly the manifest's
+// files: the same names with the same sha256, each name once.
+func sameFiles(proofFiles []proof.ChangeFile, manifestFiles []proof.ManifestFile) bool {
+	if len(proofFiles) != len(manifestFiles) {
+		return false
+	}
+	want := make(map[string]string, len(manifestFiles))
+	for _, f := range manifestFiles {
+		want[f.Name] = f.SHA
+	}
+	seen := map[string]bool{}
+	for _, f := range proofFiles {
+		sha, ok := want[f.Name]
+		if !ok || sha != f.SHA || seen[f.Name] {
+			return false
+		}
+		seen[f.Name] = true
+	}
+	return true
 }

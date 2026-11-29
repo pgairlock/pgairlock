@@ -18,12 +18,19 @@ import (
 // EnvDSN names the environment variable holding the admin DSN of the test server.
 const EnvDSN = "PGAIRLOCK_TEST_DSN"
 
+// EnvRequireDB, set to "1" (CI), turns a missing EnvDSN from a skip into a
+// failure, so a misconfigured integration job cannot pass by skipping.
+const EnvRequireDB = "PGAIRLOCK_REQUIRE_DB"
+
 // NewDatabase creates database pgairlock_test_<random>, drops it when the test
 // ends, and returns a DSN pointing at it.
 func NewDatabase(t testing.TB) string {
 	t.Helper()
 	admin := os.Getenv(EnvDSN)
 	if admin == "" {
+		if os.Getenv(EnvRequireDB) == "1" {
+			t.Fatalf("%s not set, and %s=1 requires a database", EnvDSN, EnvRequireDB)
+		}
 		t.Skipf("%s not set", EnvDSN)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

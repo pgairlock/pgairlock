@@ -149,10 +149,19 @@ func makeProof(t *testing.T, crID int64, m proof.Manifest, v proof.Verdict) proo
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The proof describes the change's current files, as recorded in the manifest.
+	var files []proof.ChangeFile
+	forward := vFile.Name
+	for _, mf := range m.Files {
+		files = append(files, proof.ChangeFile{Name: mf.Name, SHA: mf.SHA})
+		if mf.Role == proof.RoleForward {
+			forward = mf.Name
+		}
+	}
 	p := proof.Proof{
 		Schema: proof.SchemaProofV1, ManifestSHA: mSHA, Label: proof.Label,
-		Change: proof.Change{ID: fmt.Sprintf("CR-%d", crID), Files: []proof.ChangeFile{{Name: vFile.Name, SHA: proof.FileSHA(vFile.Body)}},
-			Statements: []proof.Statement{{File: vFile.Name, N: 1, SQL: string(vFile.Body), Lock: "SHARE UPDATE EXCLUSIVE",
+		Change: proof.Change{ID: fmt.Sprintf("CR-%d", crID), Files: files,
+			Statements: []proof.Statement{{File: forward, N: 1, SQL: string(vFile.Body), Lock: "SHARE UPDATE EXCLUSIVE",
 				Operation: "create_index_concurrently", Subjects: []string{"public.t"},
 				Requires: []string{"write_stall_budget", "ATK-003"}}}},
 		Trials: []proof.Trial{{Kind: proof.TrialPerformance, Clone: "pgairlock_clone_x", MigrationCompleted: true,
