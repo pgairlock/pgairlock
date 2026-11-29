@@ -38,6 +38,8 @@ type Error struct {
 	Code     string
 	Message  string
 	Recovery []string
+	// NextAction, when set, is the envelope's next_action.
+	NextAction string
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }

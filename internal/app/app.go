@@ -29,13 +29,16 @@ type App struct {
 	// SessionIdle ends a console session after this long without a request
 	// (default auth.DefaultSessionIdle).
 	SessionIdle time.Duration
+	// RunLimits caps the rehearsals of each agent:propose token (default
+	// policy.DefaultRunLimits).
+	RunLimits policy.RunLimits
 }
 
 func New(st *store.Store, eng Engine) *App {
 	if eng == nil {
 		eng = UnavailableEngine{}
 	}
-	return &App{st: st, eng: eng, Now: time.Now, SessionIdle: auth.DefaultSessionIdle}
+	return &App{st: st, eng: eng, Now: time.Now, SessionIdle: auth.DefaultSessionIdle, RunLimits: policy.DefaultRunLimits}
 }
 
 // InputError is a request the caller must fix (422 invalid_input).
@@ -492,11 +495,19 @@ func WithAuthorFamily(ctx context.Context, family string) (context.Context, erro
 	return context.WithValue(ctx, familyKey{}, family), nil
 }
 
-// Rehearse runs the engine on the current manifest and records the proof.
+// Rehearse runs the engine on the current manifest and records the proof. An
+// agent token is held to its run limits (a.RunLimits).
 func (a *App) Rehearse(ctx context.Context, p auth.Principal, id, expectedVersion int64) (store.Change, error) {
 	c, err := a.authorizeChange(ctx, p, auth.RouteChangePropose, id)
 	if err != nil {
 		return c, err
+	}
+	if p.IsAgent() {
+		run, err := a.st.StartRun(ctx, id, p.TokenID, a.Now(), a.RunLimits)
+		if err != nil {
+			return c, err
+		}
+		defer func() { _ = a.st.FinishRun(context.WithoutCancel(ctx), run, a.Now()) }()
 	}
 	ec, err := a.engineChange(ctx, c)
 	if err != nil {
