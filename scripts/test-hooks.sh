@@ -101,6 +101,47 @@ for command in 'go test ./pkg/engine/attack/...' 'cat lab/regression/a.sql' \
   run 0 "Bash read-only: $command" "$json"
 done
 
+# Issue #117: each case below failed against the pre-hardening guard.
+for command in \
+  'rm -rf pkg' 'git checkout main -- pkg' 'git restore --source=HEAD .' \
+  'sudo rm -rf lab/regression' '(rm -rf lab/regression)' \
+  'sudo -n rm -rf lab/regression' 'sudo -u root rm -rf pkg' \
+  'cp /tmp/a /tmp/b; sudo rm -rf lab/regression' \
+  $'echo ready\nsudo rm -rf lab/regression' \
+  'rm -rf "./pkg//engine/attack/atk005/nested/deep"' \
+  'env X=1 rm -rf lab/regression' "sh -c 'rm -rf lab/regression'" \
+  'git rm lab/regression/a.sql' 'git mv lab/regression /tmp/x' \
+  'git apply /tmp/change.patch' \
+  'rsync -a /tmp/x/ lab/regression/' \
+  'rsync --remove-source-files lab/regression/ /tmp/x/' \
+  'ln -sf /tmp/x lab/regression/a.sql' \
+  'install /tmp/x lab/regression/a.sql' \
+  'tar -xf /tmp/archive.tar' 'unzip /tmp/archive.zip' \
+  'find lab/regression -type f -delete' \
+  "perl -pi -e 's/a/b/' lab/regression/a.sql" \
+  'rm -rf pkg//engine/attack/atk005/nested/deep' \
+  'rm -rf pkg/./engine/attack/atk005/nested/deep/' \
+  'rm -rf pkg/engine/attack/atk005/nested/deep' \
+  'rm -rf lab/x/../regression' \
+  'echo x > lab//regression/a.sql' \
+  'cp /tmp/x "$DESTINATION"' \
+  'cp /tmp/x pkg/engine/attack/atk005/nested/deep' \
+  'cp -t pkg/engine/attack/atk005/nested/deep /tmp/x' \
+  'cp /tmp/x --target-directory=pkg/engine/attack/atk005/nested/deep' \
+  'cp /tmp/a /tmp/x > pkg//engine/attack/atk005/bad.sql'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 2 "117 mutation: $command" "$json" "protected gate"
+done
+for command in \
+  'cp -r lab/regression /tmp/copy' \
+  'cp pkg/engine/attack/atk005/bad.sql /tmp/copy.sql' \
+  'cp -r pkg/engine/attack/atk005 /tmp/copy' \
+  'cp -t /tmp/copy lab/regression/a.sql' \
+  'cp lab/regression/a.sql --target-directory=/tmp/copy'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 0 "117 copy source: $command" "$json"
+done
+
 # Isolate Git state and patterns, including when invoked from an actual Git hook.
 (
   set -e
