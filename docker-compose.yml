@@ -1,9 +1,20 @@
-# Local demo: lab Postgres 17 + `pgairlock serve` with the console, seeded by `pgairlock admin`.
+# Local demo: lab Postgres 17 + `pgairlock serve` with the console and the rehearsal engine,
+# seeded by `pgairlock lab init` and `pgairlock admin`.
 #   export PGAIRLOCK_SECRET_KEY="$(openssl rand -base64 32)" PGAIRLOCK_DEMO_PASSWORD='choose-a-password'
 #   docker compose up --build
 #   open http://127.0.0.1:8080/console/
 # Everything binds to 127.0.0.1. Plain HTTP on localhost only: cookies are sent without Secure.
+#
+# The lab tools only connect to 127.0.0.1 or localhost, so `init` and `pgairlock` share the network
+# namespace of `lab` (network_mode: service:lab) and reach Postgres at 127.0.0.1:5432. For the same
+# reason the console port is published on the `lab` service.
 name: pgairlock-demo
+
+x-lab-env: &lab-env
+  PGAIRLOCK_DATABASE_URL: postgres://postgres:lab@127.0.0.1:5432/pgairlock?sslmode=disable
+  PGAIRLOCK_LAB_DSN: postgres://postgres:lab@127.0.0.1:5432/postgres?sslmode=disable
+  PGAIRLOCK_LAB_PORT: "5432" # the lab port inside the shared network namespace
+  PGAIRLOCK_LAB_CONFIG: /var/lib/pgairlock/lab.json # lab role passwords, written by `lab init`
 
 services:
   lab:
@@ -12,7 +23,11 @@ services:
       POSTGRES_PASSWORD: lab
       POSTGRES_DB: pgairlock # console state database; clones come from the lab template on the same server
     command: ["postgres", "-c", "log_lock_waits=on", "-c", "deadlock_timeout=10ms"]
-    ports: ["127.0.0.1:${PGAIRLOCK_LAB_PORT:-55432}:5432"]
+    volumes:
+      - labdata:/var/lib/postgresql/data # kept with labconfig: init skips `lab init` when the config exists
+    ports:
+      - "127.0.0.1:${PGAIRLOCK_LAB_PORT:-55432}:5432"
+      - "127.0.0.1:${PGAIRLOCK_PORT:-8080}:8080" # pgairlock serve (shares this network namespace)
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 2s
@@ -21,21 +36,30 @@ services:
 
   init:
     build: .
+    network_mode: service:lab
     depends_on:
       lab: { condition: service_healthy }
     environment:
-      PGAIRLOCK_DATABASE_URL: postgres://postgres:lab@lab:5432/pgairlock?sslmode=disable
+      <<: *lab-env
       PGAIRLOCK_DEMO_PASSWORD: ${PGAIRLOCK_DEMO_PASSWORD:?set PGAIRLOCK_DEMO_PASSWORD}
     entrypoint: ["/bin/sh", "/demo-init.sh"]
     volumes:
       - ./scripts/demo-init.sh:/demo-init.sh:ro
+      - labconfig:/var/lib/pgairlock
 
   pgairlock:
     build: .
+    network_mode: service:lab
     depends_on:
+      lab: { condition: service_healthy }
       init: { condition: service_completed_successfully }
     environment:
-      PGAIRLOCK_DATABASE_URL: postgres://postgres:lab@lab:5432/pgairlock?sslmode=disable
+      <<: *lab-env
       PGAIRLOCK_SECRET_KEY: ${PGAIRLOCK_SECRET_KEY:?set PGAIRLOCK_SECRET_KEY (openssl rand -base64 32)}
     command: ["serve", "--addr", "0.0.0.0:8080", "--insecure-cookies"]
-    ports: ["127.0.0.1:${PGAIRLOCK_PORT:-8080}:8080"]
+    volumes:
+      - labconfig:/var/lib/pgairlock:ro
+
+volumes:
+  labdata:
+  labconfig:
