@@ -779,6 +779,7 @@ export interface components {
             budget_ms: number;
         };
         Statement: {
+            file: string;
             lock: string;
             /** Format: int64 */
             n: number;
