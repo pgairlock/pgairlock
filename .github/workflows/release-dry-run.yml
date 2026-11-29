@@ -1,0 +1,108 @@
+name: release-dry-run
+# Rehearses release.yml without publishing: the same GoReleaser config, console build and syft,
+# then checks dist/ against the Action's resolver and runs the snapshot binary and image.
+# Path-filtered on pull requests, so it is NOT a required check (a skipped workflow never reports).
+on:
+  pull_request:
+    paths:
+      - .goreleaser.yaml
+      - Dockerfile.release
+      - .github/workflows/release.yml
+      - .github/workflows/release-dry-run.yml
+      - .github/release-notes/**
+      - scripts/check-dist.sh
+      - action/scripts/resolve-binary.sh
+      - web/**
+      - "!web/README.md"
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dry-run:
+    name: goreleaser snapshot (binaries, checksums, SBOM, image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # GoReleaser derives the snapshot version from tags
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Release notes are not empty
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for f in .github/release-notes/*.md; do
+            if [[ ! -s "$f" ]]; then
+              echo "::error::empty release notes $f"
+              exit 1
+            fi
+          done
+
+      # SBOMs (.goreleaser.yaml sboms) need syft on PATH. Same pin as release.yml.
+      - name: Install syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          syft-version: v1.57.1
+      - name: syft version
+        env:
+          SYFT_CMD: ${{ steps.syft.outputs.cmd }}
+        run: |
+          set -euo pipefail
+          dirname "$SYFT_CMD" >> "$GITHUB_PATH"
+          "$SYFT_CMD" version
+
+      - name: goreleaser check
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          args: check
+
+      - name: goreleaser release --snapshot
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          # Same as release.yml minus publishing; the before hooks build the console as in a real release.
+          args: release --snapshot --clean --skip=publish,sign --parallelism 2
+
+      - name: dist matches the Action's contract (archives, checksums, resolver, version)
+        run: scripts/check-dist.sh dist
+
+      - name: Snapshot image runs (linux/amd64)
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version dist/metadata.json)"
+          # Snapshot builds load one image per platform into the daemon, tagged <version>-<arch>.
+          image="ghcr.io/pgairlock/pgairlock:${version}-amd64"
+          if ! docker image inspect "$image" > /dev/null; then
+            echo "::error::snapshot image $image is not in the local daemon"
+            docker image ls
+            exit 1
+          fi
+          got="$(docker run --rm --platform linux/amd64 "$image" version)"
+          echo "$image: $got"
+          if [[ "$got" != "pgairlock ${version}" ]]; then
+            echo "::error::image reports '$got', want 'pgairlock ${version}'"
+            exit 1
+          fi
