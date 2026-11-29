@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +49,41 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 func productCommands(d *Deps) []*cobra.Command {
 	return []*cobra.Command{lintCommand(d), planCommand(d), diffCommand(d), rehearseCommand(d), proveCommand(d), mcpCommand(d)}
+}
+
+// productJSONRequested reads the existing local flag even if Cobra stopped
+// parsing before reaching it. Do not interpret positional arguments or string
+// flag values as output options. No flags are changed or registered here.
+func productJSONRequested(c *cobra.Command, args []string) bool {
+	if c.Flags().Lookup("json") == nil {
+		return false
+	}
+	asJSON := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "--") {
+			continue
+		}
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+		flag := c.Flags().Lookup(name)
+		if flag == nil {
+			continue
+		}
+		if name == "json" {
+			if !hasValue {
+				value = flag.NoOptDefVal
+			}
+			if enabled, err := strconv.ParseBool(value); err == nil {
+				asJSON = enabled
+			}
+		} else if !hasValue && flag.NoOptDefVal == "" {
+			i++ // a value-taking flag consumes the next token, even "--json"
+		}
+	}
+	return asJSON
 }
 
 func requestID() string {

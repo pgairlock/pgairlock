@@ -226,6 +226,50 @@ func TestUsageErrorsExit2(t *testing.T) {
 	}
 }
 
+func TestProductFlagErrorsHonorJSONAfterError(t *testing.T) {
+	for _, command := range []string{"lint", "plan", "rehearse", "prove", "diff"} {
+		for _, flags := range [][]string{
+			{"--unknown", "--json"},
+			{"--unknown", "--json=true"},
+			{"--json=false", "--unknown", "--json"},
+		} {
+			args := append([]string{command}, flags...)
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				out, stderr, code := runCLI(t, nil, args...)
+				if code != 2 || stderr != "" {
+					t.Errorf("exit %d, stderr %q; want exit 2 and empty stderr", code, stderr)
+				}
+				assertRefusal(t, out, "usage")
+			})
+		}
+	}
+	out, stderr, code := runCLI(t, nil, "rehearse", "--lab-port=invalid", "--json")
+	if code != 2 || stderr != "" {
+		t.Errorf("exit %d, stderr %q", code, stderr)
+	}
+	assertRefusal(t, out, "usage")
+}
+
+func TestUsageJSONOptOutAndBoundaries(t *testing.T) {
+	for _, args := range [][]string{
+		{"version", "--json"},
+		{"lab", "init", "--json"},
+		{"admin", "--json"},
+		{"serve", "--json"},
+		{"lint", "--unknown", "--json=false"},
+		{"lint", "--json", "--unknown", "--json=false"},
+		{"plan", "--unknown", "--", "--json"},
+		{"prove", "--out", "--json", "--unknown"}, // --json is a string flag value
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			out, stderr, code := runCLI(t, nil, args...)
+			if code != 2 || out != "" || stderr == "" {
+				t.Errorf("exit %d, stdout %q, stderr %q; want text usage error", code, out, stderr)
+			}
+		})
+	}
+}
+
 // The CLI only connects to the local lab: any other DSN is refused before a connection is made.
 func TestRehearseRefusesNonLabDSN(t *testing.T) {
 	for _, dsn := range []string{
