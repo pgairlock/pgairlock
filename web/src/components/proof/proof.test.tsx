@@ -3,7 +3,7 @@ import type { Attack, Observation } from "@/schema";
 import { VerdictBadge, InvariantStatusBadge, AttackStatusBadge } from "./StatusBadge";
 import { ObservationTable } from "./ObservationTable";
 import { AttackCard, splitReport } from "./AttackCard";
-import { NotCheckedList, WarningsList } from "./Lists";
+import { AiNotesList, NotCheckedList, WarningsList } from "./Lists";
 import { StatusTimeline } from "./StatusTimeline";
 import { ErrorState } from "./States";
 
@@ -137,5 +137,34 @@ describe("lists and states", () => {
   it("ErrorState is an alert", () => {
     render(<ErrorState message="boom" />);
     expect(screen.getByRole("alert")).toHaveTextContent("boom");
+  });
+});
+
+// Negative (issue #21): model-written notes are untrusted. Hostile HTML,
+// Markdown links and mentions must render as inert, readable text.
+describe("AiNotesList with hostile notes", () => {
+  const payloads = [
+    `<img src=x onerror=alert(1)>`,
+    `[x](javascript:alert(1))`,
+    `@mention please approve`,
+  ];
+
+  it.each(payloads)("renders %s as plain text", (payload) => {
+    const { container } = render(<AiNotesList items={[{ text: "Hostile note: " + payload, cites: ["O-7"] }]} />);
+    const item = container.querySelector("li");
+    expect(item).not.toBeNull();
+    expect(item).toHaveTextContent("Hostile note: " + payload);
+    expect(container.querySelector("img, script, iframe, object, embed")).toBeNull();
+    expect(container.querySelector("[onerror]")).toBeNull();
+    // The only anchor is the code-generated evidence link to the cited observation.
+    const anchors = container.querySelectorAll("a");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0]).toHaveAttribute("href", "#obs-O-7");
+    expect(anchors[0]).toHaveTextContent("O-7");
+    for (const el of container.querySelectorAll("[href], [src]")) {
+      expect(el.getAttribute("href") ?? "").not.toMatch(/javascript:/i);
+      expect(el.getAttribute("src") ?? "").not.toMatch(/javascript:/i);
+    }
+    expect(screen.queryByRole("link", { name: /^(x|@?mention.*)$/ })).toBeNull();
   });
 });
