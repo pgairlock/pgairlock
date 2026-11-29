@@ -95,7 +95,7 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - **A-AC5b** (negative) Given an observed overlap but a probe gap inside the build window and no stall over budget, When ATK-005b runs, Then status is `inconclusive` (`incomplete_probe_coverage`).
 - **A-AC5c** Given a write-probe sample over budget that lies entirely before `w_start` (out-of-window), and complete in-window coverage within budget, When ATK-005b runs, Then status is `held`, the out-of-window sample is reported as an observation, and the rehearsal's `write_stall_budget` invariant judges it separately.
 - **A-AC6** Given `RENAME COLUMN email TO email_address` and a v1 query selecting `email`, When ATK-001 runs, Then status is `broke` and the report names the query id and `42703`.
-- **A-AC7** Given a new column `tenant_id int NOT NULL` without a default (added via the safe CHECK `NOT VALID` → `VALIDATE` → `SET NOT NULL` sequence on a backfilled column) and a v1 `INSERT` that omits it, When ATK-001 runs, Then status is `broke` with `23502`; the same column with a constant default is `held`.
+- **A-AC7** Given a new `tenant_id int DEFAULT 0` column followed by `SET NOT NULL` and `DROP DEFAULT`, When the migration succeeds on the populated lab and ATK-001 runs the v1 INSERT `q003` that omits it, Then status is `broke` and the report names `q003`, `23502` and `tenant_id`; retaining the constant default is `held`. Per the maintainer decision on #22, `inconclusive` is acceptable where the lab cannot reproduce the NOT NULL break (for example, the migration itself fails before the old INSERT can run); the test must explain the limitation and must not claim `held`. Keep a reproducible successful-migration / broken-INSERT case whenever the lab supports one.
 - **A-AC8** Given V adds a column and U drops it, When ATK-004 runs, Then the comparison plan is empty, data equal, status `held`.
 - **A-AC9** Given U restores the column at a different position, When ATK-004 runs, Then status is `held` and a column-order `warning` is recorded; the color is unchanged by the warning.
 - **A-AC10** (negative) Given V also adds a `COMMENT ON` or a domain, When ATK-004 runs, Then status is `inconclusive`, invariant `amber`, object listed in `not_checked`.
@@ -131,6 +131,7 @@ RED first: each `bad` fixture test must fail against a stub attack that always r
 Attacks show that one known failure mode does or does not occur on this clone with these parameters. They do not cover failure modes outside the catalog, real concurrency patterns or production data shapes.
 
 ## Changelog
+- 2026-11-29: #22 NOT NULL criterion permits explained lab non-reproduction; add DEFAULT → SET NOT NULL → DROP DEFAULT as the reproducible old-INSERT case.
 - 2026-11-28: first draft.
 - 2026-11-28: review round 6 (#54): `pgairlock_rehearse` privileges pinned; `COPY … TO PROGRAM` canary (A-AC18).
 - 2026-11-28: review rounds 3–5 (#57): ATK-005a `held` requires complete probe coverage and any non-`55P03` SQLSTATE after materialization is `broke`; ATK-005b in-window/out-of-window samples defined, only in-window samples decide; no zero-value status; `inconclusive` → `unobserved`; attack-params per run vs adversary-output wrapper; helper SQL quoting.
