@@ -1,0 +1,22 @@
+# Synthetic workload declaration; replay and manifest integration are separate.
+# Integer QPS: 1..1000000; concurrency: 1..1024; seed: 0..MaxInt64.
+seed: 42
+offered_qps: 100
+concurrency: 4
+hot_tables: [customers]
+# Positive integer percentage weights must sum to 100. List order is significant.
+mix:
+  - name: read_customer
+    sql: SELECT id, name, created_at FROM customers WHERE id = $1
+    weight: 80
+    params:
+      - generator: uniform_int
+        min: 1
+        max: 50000
+  - name: write_customer
+    sql: UPDATE customers SET name = name WHERE id = $1
+    weight: 20
+    params:
+      - generator: uniform_int
+        min: 1
+        max: 50000
