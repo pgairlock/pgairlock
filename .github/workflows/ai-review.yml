@@ -146,11 +146,13 @@ jobs:
                 "$gate" merge-group ;;
               *)
                 if [[ "$FAMILY" == claude ]]; then
-                  # Codex puts P0/P1 badges in inline comments; append each review's comment bodies to its body.
+                  # Codex puts its P0-P3 badges in inline comments: keep each review's comment bodies as .inline and
+                  # also append them to its body.
                   gh api --paginate --slurp "repos/$R/pulls/$PR/reviews" > "$t/rv.json" \
                     && gh api --paginate --slurp "repos/$R/pulls/$PR/comments" > "$t/rc.json" \
                     && jq -n --slurpfile r "$t/rv.json" --slurpfile c "$t/rc.json" '[$c[0][][]] as $cs | [$r[0][][]
-                      | .id as $i | .body = ([.body // ""] + [$cs[] | select(.pull_request_review_id == $i) | .body] | join("\n"))]' \
+                      | .id as $i | .inline = [$cs[] | select(.pull_request_review_id == $i) | .body]
+                      | .body = ([.body // ""] + .inline | join("\n"))]' \
                       > "$t/reviews.json" || exit 1
                   # With no findings Codex posts no review, only an issue comment carrying a codex-review-state line.
                   gh api --paginate --slurp "repos/$R/issues/$PR/comments?per_page=100" | jq '[.[][]]' > "$t/ic.json" || exit 1
