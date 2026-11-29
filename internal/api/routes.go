@@ -68,7 +68,7 @@ type FileBody struct {
 	Kind          string `json:"kind" enum:"V,U"`
 	Name          string `json:"name" minLength:"1"`
 	SQL           string `json:"sql" minLength:"1"`
-	Transactional bool   `json:"transactional" doc:"false for a -- pgairlock:no-transaction file"`
+	Transactional bool   `json:"transactional" doc:"Client value is ignored; derived from the file header. The server stores and returns false when the trimmed first line is -- pgairlock:no-transaction, true otherwise. A leading UTF-8 BOM is ignored."`
 }
 
 func toFiles(in []FileBody) []store.File {
