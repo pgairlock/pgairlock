@@ -52,6 +52,10 @@ func TestOpenAPI_ProofNumbersAreNumbers(t *testing.T) {
 		if got := s.Properties[c.field].Type; got != "number" {
 			t.Errorf("%s.%s has type %q, want number", c.schema, c.field, got)
 		}
+		// Every proof.Number field is a pointer: a failed probe has a null value.
+		if !s.Properties[c.field].Nullable {
+			t.Errorf("%s.%s is not nullable", c.schema, c.field)
+		}
 	}
 }
 
