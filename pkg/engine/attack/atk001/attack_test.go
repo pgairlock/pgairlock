@@ -68,6 +68,7 @@ func TestRunNoMatchingQueries(t *testing.T) {
 	}{
 		{"empty catalog", []string{"public.customers"}, nil},
 		{"unrelated catalog", []string{"public.customers"}, []attack.Query{{ID: "q002", SQL: "SELECT id FROM customer_interactions"}}},
+		{"identifier suffix", []string{"public.customers"}, []attack.Query{{ID: "q005", SQL: "SELECT id FROM customers_archive"}}},
 		{"no touched tables", nil, []attack.Query{{ID: "q001", SQL: "SELECT id FROM customers"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
