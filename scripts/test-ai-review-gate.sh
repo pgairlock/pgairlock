@@ -183,7 +183,7 @@ chk "created and edited comments" '^    types: \[created, edited\]$'
 chk "PR comments only" "github\.event\.issue\.pull_request"
 chk "connector bot only" "github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'"
 chk "state comments only" "contains\(github\.event\.comment\.body, 'codex-review-state:v1'\)"
-chk "only completed states re-run" "contains\(github\.event\.comment\.body, '"status":"completed"'\)"
+chk "only completed states re-run" 'status.:.completed'
 chk "actions: write" '^  actions: write$'
 chk "pull-requests: read" '^  pull-requests: read$'
 chk "contents: read" '^  contents: read$'
