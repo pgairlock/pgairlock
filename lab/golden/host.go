@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -55,8 +56,14 @@ func CheckLabConfig(cfg *pgx.ConnConfig, port uint16) error {
 	return nil
 }
 
+// LabConnectTimeout bounds a lab connect when the DSN sets no connect_timeout,
+// so a lab that accepts the TCP connection and never answers cannot block the
+// caller (a variable for tests).
+var LabConnectTimeout = 10 * time.Second
+
 // ConnectLab parses dsn, validates it with CheckLabConfig against
-// LabPort(portFlag) and only then connects.
+// LabPort(portFlag) and only then connects, within the DSN's connect_timeout
+// or LabConnectTimeout.
 func ConnectLab(ctx context.Context, dsn string, portFlag int) (*pgx.Conn, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
@@ -68,6 +75,9 @@ func ConnectLab(ctx context.Context, dsn string, portFlag int) (*pgx.Conn, error
 	}
 	if err := CheckLabConfig(cfg, port); err != nil {
 		return nil, err
+	}
+	if cfg.ConnectTimeout <= 0 {
+		cfg.ConnectTimeout = LabConnectTimeout
 	}
 	return pgx.ConnectConfig(ctx, cfg)
 }

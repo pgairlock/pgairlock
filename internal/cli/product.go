@@ -305,6 +305,11 @@ func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *r
 	if err != nil {
 		return rehearse.Result{}, &labError{envelope.CodeEnvironment, fmt.Errorf("lab roles not configured (%s): run pgairlock lab init: %v", labCfgPath, err)}
 	}
+	// Startup sweep before the run's lease: drop clones a crashed run recorded.
+	// A busy lease is not an error here; Run waits for it.
+	if err := rehearse.Sweep(ctx, admin, nil); err != nil && !errors.Is(err, clone.ErrLeaseTimeout) {
+		return rehearse.Result{}, &labError{envelope.CodeEnvironment, fmt.Errorf("startup clone sweep: %v", err)}
+	}
 	res, err := rehearse.Run(ctx, rehearse.Options{
 		Roles: engineadapter.RolesFrom(lc),
 		Admin: admin, Template: o.template, ChangeID: o.changeID, Forward: fwd, Undo: undo,
