@@ -204,6 +204,9 @@ func (s *Server) routes() {
 		Body      Env[struct{}]
 	}
 	reg(s, http.MethodDelete, "/sessions/current", "logout", "Log out", 200, func(ctx context.Context, _ *struct{}) (*logoutOut, error) {
+		if p := principal(ctx); p.IsAgent() {
+			return nil, s.app.DenyAgentRoute(ctx, p, http.MethodDelete, "/sessions/current")
+		}
 		v, _ := ctx.Value(keySession).(string)
 		if v == "" {
 			return nil, &app.InputError{Msg: "not a session"}

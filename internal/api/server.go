@@ -159,6 +159,14 @@ func csrfToken(sessionValue string) string {
 // (401 otherwise) and enforces CSRF on unsafe methods for cookie sessions.
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if public(r) && s.app != nil && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			// Logging in is not in the agent allowlist: an agent token
+			// presented on a public route is still refused, scope first.
+			if p, err := s.app.TokenPrincipal(r.Context(), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); err == nil && p.IsAgent() {
+				s.denyAgent(w, r, p)
+				return
+			}
+		}
 		if public(r) || s.app == nil || isWebPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
@@ -271,11 +279,27 @@ func (s *Server) webRoutes() {
 // notFound: no such route. Agents get scope_denied (the scope check covers
 // routes that do not exist for humans); humans get not_found.
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
-	if principal(r.Context()).IsAgent() {
-		writeEnvelope(w, r, http.StatusForbidden, policy.CodeScopeDenied, "agent tokens may only propose, lint, rehearse, attack and read")
+	if p := principal(r.Context()); p.IsAgent() {
+		s.denyAgent(w, r, p)
 		return
 	}
 	writeEnvelope(w, r, http.StatusNotFound, policy.CodeNotFound, notFoundMessage)
+}
+
+const agentScopeMessage = "agent tokens may only propose, lint, rehearse, attack and read"
+
+// denyAgent answers 403 scope_denied to an agent token outside its allowlist
+// and audits the attempt (authz spec: every 403 writes an audit entry).
+func (s *Server) denyAgent(w http.ResponseWriter, r *http.Request, p auth.Principal) {
+	if err := s.app.DenyAgentRoute(r.Context(), p, r.Method, r.URL.Path); err != nil {
+		var pe *policy.Error
+		if !errors.As(err, &pe) {
+			s.opts.Logger.Error("audit agent scope denial", "err", err)
+			writeEnvelope(w, r, http.StatusInternalServerError, CodeInternal, "internal error")
+			return
+		}
+	}
+	writeEnvelope(w, r, http.StatusForbidden, policy.CodeScopeDenied, agentScopeMessage)
 }
 
 const notFoundMessage = "not found"

@@ -276,9 +276,10 @@ func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 		"DELETE /tokens/{id}":                       scope,
 		// Routes without a resource id (authz spec, non-resource pipeline): an
 		// agent token outside its allowlist gets 403 scope_denied before
-		// routing; only listing its own project is allowed.
+		// routing. Listing its own project and reading its own identity
+		// (GET /me, outside the matrix) are allowed.
 		"GET /projects":            {200, "", ownIDs},
-		"GET /me":                  scope,
+		"GET /me":                  {200, "", ownIDs},
 		"POST /projects":           scope,
 		"POST /sessions":           scope,
 		"DELETE /sessions/current": scope,

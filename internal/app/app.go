@@ -72,6 +72,24 @@ func (a *App) authorize(ctx context.Context, p auth.Principal, r auth.Route, res
 	return err
 }
 
+// DenyAgentRoute refuses an agent:propose token on a route outside its
+// allowlist (authz spec, non-resource pipeline step 2: scope first, before
+// routing, so it also covers paths that do not exist) and records the denied
+// attempt in the audit log, like every 403.
+func (a *App) DenyAgentRoute(ctx context.Context, p auth.Principal, method, path string) error {
+	refusal := policy.Refuse(policy.CodeScopeDenied)
+	e := store.AuditEntry{Action: "route", ResourceKind: "route", ResourceID: method + " " + path, Result: "denied", ErrorCode: refusal.Code}
+	if p.TokenProject != 0 {
+		if res, err := a.projectResource(ctx, p.TokenProject); err == nil && res.Exists {
+			e.ProjectID, e.TeamID = &res.ProjectID, &res.TeamID
+		}
+	}
+	if err := a.st.RecordAudit(ctx, a.actor(ctx, p), e); err != nil {
+		return err
+	}
+	return refusal
+}
+
 func (a *App) projectResource(ctx context.Context, projectID int64) (auth.Resource, error) {
 	pr, err := a.st.GetProject(ctx, projectID)
 	if errors.Is(err, store.ErrNotFound) {
