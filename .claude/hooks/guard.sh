@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse guard for coding agents (Claude Code hook protocol: JSON on stdin; exit 2 = block, stderr goes back to the agent).
 # 1) Blocks writes containing denylisted internal references (scripts/check-private.sh --stdin).
-# 2) Blocks edits to protected paths: attack invariants and regression fixtures.
+# 2) Blocks edits to protected paths: every file in the attack and regression trees.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 input="$(cat)"
@@ -25,10 +25,10 @@ if [[ -n "$text" ]]; then
   fi
 fi
 
-protected='(pkg/engine/attack/[^ ]*/(invariant[^ ]*|fixtures?/)|lab/regression/)'
+protected='(pkg/engine/attack/|lab/regression/)'
 rel="${path#"$root"/}"
 if [[ -n "$path" ]] && grep -E -q "$protected" <<<"$rel"; then
-  echo "Blocked by guard: $rel is a protected gate (attack invariant or regression fixture). Do not change gates to make checks pass; open an issue labelled needs-human." >&2
+  echo "Blocked by guard: $rel is a protected gate (attack or regression tree). Do not change gates to make checks pass; open an issue labelled needs-human." >&2
   exit 2
 fi
 if [[ "$tool" == "Bash" ]] && grep -E -q "(>|>>|tee|sed -i|mv|rm|cp|git checkout|git restore)[^|;&]*$protected" <<<"$text"; then
