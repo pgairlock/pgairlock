@@ -10,12 +10,18 @@ Issue: #35   Spec: .ai/specs/2026-11-29-delivery-workflow.md (W17)   Branch: tes
 - Proof that will be captured: negative mutations before green validation; action harness, Go build/tests, shellcheck when available.
 
 ## Phases
-- [ ] 1. failing tests (RED)
-- [ ] 2. implementation (GREEN)
-- [ ] 3. refactor, docs
+- [x] 1. failing tests (RED)
+- [x] 2. implementation (GREEN)
+- [x] 3. refactor, docs
 
 ## Progress
 - Read guidance/spec and existing action/CI scripts; working tree clean on requested branch.
+
+- RED: no-op structural/permission checks accepted eight unsafe cases each; tests failed before validator implementation.
+- GREEN: parsed structure and workflow checks pass; e21f1d6 and 421aaee record T35.1/T35.2.
+- RED: same-repo PR sequence test failed before harness implementation. GREEN: actual local steps record red exit 1, fake gh captures the exact proof before Decide, and removing the comment is detected.
+- Validation: action/test/run-tests.sh, scripts/check-workflows.sh, go build ./..., go vet ./..., go test ./..., scripts/check-private.sh, scripts/check-agents.sh, bash -n and git diff --check passed.
+- Environment: Go used a temporary cache; full unit suite required permission for local test listeners. ShellCheck unavailable; existing globstar cases skip under macOS Bash 3. No workflows or protected oracles changed.
 
 ## Decisions / open questions
 - Existing CI invokes action/test/run-tests.sh and go test ./...; use these instead of editing workflows.
