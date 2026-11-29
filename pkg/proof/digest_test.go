@@ -2,6 +2,7 @@ package proof
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -41,13 +42,31 @@ func TestDigestExcludesItsOwnField(t *testing.T) {
 func TestDigestChangesWithContent(t *testing.T) {
 	base := mustDigest(t, greenProof())
 	mutations := map[string]func(p *Proof){
-		"observation value": func(p *Proof) { p.Observations[0].Value = num(41) },
-		"verdict":           func(p *Proof) { p.Verdict = VerdictAmber },
-		"manifest sha":      func(p *Proof) { p.ManifestSHA = sha('9') },
-		"ai note":           func(p *Proof) { p.AINotes = []AINote{{Text: "x", Cites: []string{"O-1"}}} },
-		"not checked":       func(p *Proof) { p.NotChecked = []NotChecked{{What: "a", Why: "b"}} },
+		"Schema":       func(p *Proof) { p.Schema += "-changed" },
+		"Label":        func(p *Proof) { p.Label += "-changed" },
+		"Change":       func(p *Proof) { p.Change.ID += "-changed" },
+		"Trials":       func(p *Proof) { p.Trials[0].MigrationCompleted = false },
+		"Invariants":   func(p *Proof) { p.Invariants[0].Status = StatusBroken },
+		"Attacks":      func(p *Proof) { p.Attacks[0].Status = AttackBroke },
+		"Warnings":     func(p *Proof) { p.Warnings = []Warning{{What: "changed", Evidence: []string{"O-1"}}} },
+		"Runs":         func(p *Proof) { p.Runs = []Run{{Kind: "changed"}} },
+		"Observations": func(p *Proof) { p.Observations[0].Value = num(41) },
+		"Verdict":      func(p *Proof) { p.Verdict = VerdictAmber },
+		"ManifestSHA":  func(p *Proof) { p.ManifestSHA = sha('9') },
+		"AINotes":      func(p *Proof) { p.AINotes = []AINote{{Text: "x", Cites: []string{"O-1"}}} },
+		"NotChecked":   func(p *Proof) { p.NotChecked = []NotChecked{{What: "a", Why: "b"}} },
 	}
-	for name, mutate := range mutations {
+	typ := reflect.TypeOf(Proof{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := typ.Field(i).Name
+		if name == "ProofDigest" {
+			continue
+		} // Deliberately excluded; tested separately.
+		mutate, ok := mutations[name]
+		if !ok {
+			t.Errorf("missing digest mutation for Proof.%s", name)
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			p := greenProof()
 			mutate(&p)
