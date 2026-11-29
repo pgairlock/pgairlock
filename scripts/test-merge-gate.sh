@@ -21,10 +21,10 @@ chmod +x "$tmp/gh"
 export PATH="$tmp:$PATH" FAKE_PR_JSON="$tmp/pr.json" FAKE_MERGE_LOG="$tmp/merge.log" PGAIRLOCK_REVIEW_AUTHOR=maintainer
 
 checks_ok='[{"name":"build + unit","conclusion":"SUCCESS"},{"name":"integration (postgres 17)","conclusion":"SUCCESS"},{"name":"private-check","conclusion":"SUCCESS"},{"name":"gitleaks","conclusion":"SUCCESS"},{"name":"govulncheck","conclusion":"SUCCESS"},{"name":"harness (hooks + agents)","conclusion":"SUCCESS"},{"name":"conventional PR title","conclusion":"SUCCESS"},{"name":"codeql (go)","conclusion":"SUCCESS"}]'
-pr() { # labels(json array; change:expand added unless a change:* label is given) checks(json) comments(json)
+pr() { # labels(json array; change:expand added unless a change:* label is given) checks(json) comments(json) [files(json)]
   local l="$1"; jq -e 'any(.[]; startswith("change:"))' <<<"$l" >/dev/null || l="$(jq -c '. + ["change:expand"]' <<<"$l")"
-  jq -n --argjson l "$l" --argjson c "$2" --argjson m "$3" --arg b "" \
-    '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", headRefName:"feat/x", baseRefName:"main", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m}' > "$FAKE_PR_JSON"; }
+  jq -n --argjson l "$l" --argjson c "$2" --argjson m "$3" --argjson f "${4:-[]}" --arg b "" \
+    '{isDraft:false, mergeable:"MERGEABLE", headRefOid:"abc123", headRefName:"feat/x", baseRefName:"main", body:$b, labels:($l|map({name:.})), statusCheckRollup:$c, comments:$m, files:$f}' > "$FAKE_PR_JSON"; }
 approve() { jq -n --arg a "$1" --arg r "$2" --arg s "${3:-abc123}" '{author:{login:$a}, body:("<!-- ai-review:" + $r + " approve sha=" + $s + " -->\nlooks fine")}'; }
 fail=0
 expect() { local want="$1" name="$2"; rm -f "$FAKE_MERGE_LOG"; bash "$root/scripts/merge-pr.sh" 7 >/dev/null 2>&1; local got=$?
@@ -39,6 +39,8 @@ ai_fail="$(jq -c '. + [{"name":"ai-review","conclusion":"FAILURE"}]' <<<"$checks
 pr '[]' "$ai_ok" '[]';                                                                            expect merge  "green ai-review check without a marker"
 pr '[]' "$(jq -c '. + [{"__typename":"StatusContext","context":"ai-review","state":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "a commit status named ai-review cannot approve"
 pr '[]' "$(jq -c '. + [{"__typename":"CheckRun","name":"ai-review","workflowName":"other","conclusion":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "an ai-review check from another workflow cannot approve"
+pr '[]' "$ai_ok" '[]' '[{"path":".github/workflows/ai-review.yml"}]'; expect refuse "a workflow change is not approved by its own ai-review check"
+pr '[]' "$ai_ok" "$one" '[{"path":".github/workflows/ai-review.yml"}]'; expect merge  "a workflow change merges with the maintainer marker"
 pr '[]' "$ai_fail" '[]';                                                                          expect refuse "failed ai-review check without a marker"
 pr '[]' "$ai_fail" "$one";                                                                        expect merge  "maintainer marker overrides a failed ai-review"
 pr '[]' "$(jq -c '. + [{"name":"gitleaks extra","conclusion":"FAILURE"}]' <<<"$ai_fail")" "$one"; expect refuse "marker does not override other failed checks"
