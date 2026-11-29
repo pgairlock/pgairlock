@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -26,13 +27,12 @@ func TestRehearse_UnqualifiedNamesNeedAPublicSearchPath(t *testing.T) {
 	opts := golden.TestOptions
 	a := admin(t, opts)
 	ctx := context.Background()
-	// The migration session (pgairlock_rehearse) gets an empty search path:
-	// current_schemas(false) = {}.
+	// The migration session (this test's rehearse role, never the shared lab
+	// role) gets an empty search path: current_schemas(false) = {}.
 	ro := roles(t, a)
-	if _, err := a.Exec(ctx, "ALTER ROLE pgairlock_rehearse SET search_path = ''"); err != nil {
+	if _, err := a.Exec(ctx, "ALTER ROLE "+pgx.Identifier{ro.Rehearse.User}.Sanitize()+" SET search_path = ''"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = a.Exec(context.Background(), "ALTER ROLE pgairlock_rehearse RESET search_path") })
 	res, err := rehearse.Run(ctx, rehearse.Options{
 		Admin: a, Roles: ro, Template: opts.Database, ChangeID: "CR-PATH", FixtureSeed: int64(opts.Seed),
 		Forward: rehearse.File{Name: "V2__idx.sql", SQL: sql},

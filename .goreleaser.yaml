@@ -38,6 +38,10 @@ archives:
       - README.md
       - CHANGELOG.md
 
+snapshot:
+  # Snapshot versions must stay valid for the Action's resolver (v<semver>[-<alnum.>]) and for image tags.
+  version_template: "{{ incpatch .Version }}-snapshot.{{ .ShortCommit }}"
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

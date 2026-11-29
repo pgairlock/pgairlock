@@ -4,19 +4,16 @@ package rehearse
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 )
 
 // scratchDB creates a throwaway database for checksum tests and returns a connection to it.
 func scratchDB(t *testing.T) *pgx.Conn {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {

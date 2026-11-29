@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 )
 
@@ -35,10 +36,7 @@ func scenarioByID(t *testing.T, id string) scenario {
 
 func adminConn(t *testing.T) *pgx.Conn {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	a, err := pgx.Connect(ctx, dsn)
 	if err != nil {

@@ -8,12 +8,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 )
 
@@ -41,10 +41,7 @@ func uniq(t *testing.T, a *pgx.Conn, base string) string {
 
 func admin(t *testing.T) *pgx.Conn {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	c, err := pgx.Connect(ctx, dsn)
@@ -104,15 +101,56 @@ func TestCreateFromTemplateAndDrop(t *testing.T) {
 	}
 }
 
+// A refused source is never touched: a session held open on it (on postgres,
+// and on a non-template user database) keeps its backend (issue #17, T17.3).
 func TestRefusesNonTemplate(t *testing.T) {
 	a := admin(t)
-	_, err := clone.CreateFromTemplate(context.Background(), a, "postgres", uniq(t, a, "refuse"))
+	ctx := context.Background()
+	_, err := clone.CreateFromTemplate(ctx, a, "does_not_exist", uniq(t, a, "refuse"))
 	if !errors.Is(err, clone.ErrNotLabTemplate) {
 		t.Fatalf("err = %v, want source_not_lab_template", err)
 	}
-	_, err = clone.CreateFromTemplate(context.Background(), a, "does_not_exist", uniq(t, a, "refuse"))
-	if !errors.Is(err, clone.ErrNotLabTemplate) {
-		t.Fatalf("err = %v, want source_not_lab_template", err)
+	userDB := "pgairlock_it_" + runID + "_userdb"
+	if exists(t, a, userDB) {
+		t.Fatalf("name collision: %s already exists", userDB)
+	}
+	if _, err := a.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{userDB}.Sanitize()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = a.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{userDB}.Sanitize()+" WITH (FORCE)")
+	})
+	lcfg := clone.Config{Server: "it-refuse-" + runID, Holder: "refuse", Key: 0x7265_6675_7365, // own key: never the lab lease
+		Connect: func(ctx context.Context) (*pgx.Conn, error) { return pgx.ConnectConfig(ctx, a.Config().Copy()) }}
+	for _, src := range []string{"postgres", userDB} {
+		cfg := a.Config().Copy()
+		cfg.Database = src
+		held, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid := held.PgConn().PID()
+		if _, err := clone.CreateFromTemplate(ctx, a, src, uniq(t, a, "refuse")); !errors.Is(err, clone.ErrNotLabTemplate) {
+			t.Fatalf("%s: err = %v, want source_not_lab_template", src, err)
+		}
+		err = clone.WithLease(ctx, lcfg, func(ctx context.Context, l *clone.Lease) error {
+			_, err := l.CreateClone(ctx, src, uniq(t, a, "refuse"))
+			return err
+		})
+		if !errors.Is(err, clone.ErrNotLabTemplate) {
+			t.Fatalf("%s (lease): err = %v, want source_not_lab_template", src, err)
+		}
+		var alive bool
+		if err := a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND datname = $2)`, pid, src).Scan(&alive); err != nil {
+			t.Fatal(err)
+		}
+		if !alive {
+			t.Errorf("%s: the session (pid %d) on the refused source was terminated", src, pid)
+		}
+		if err := held.Ping(ctx); err != nil {
+			t.Errorf("%s: the session on the refused source no longer answers: %v", src, err)
+		}
+		_ = held.Close(ctx)
 	}
 }
 

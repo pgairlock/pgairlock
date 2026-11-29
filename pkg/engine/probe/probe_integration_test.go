@@ -4,12 +4,12 @@ package probe_test
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 	"github.com/pgairlock/pgairlock/pkg/engine/probe"
 )
@@ -17,10 +17,7 @@ import (
 // freshClone creates a clone of the small test template and returns a config pointing at it.
 func freshClone(t *testing.T, name string) *pgx.ConnConfig {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {

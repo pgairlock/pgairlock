@@ -1,6 +1,10 @@
 //go:build unix
 
-// Package labtest serializes integration tests that share the lab Postgres.
+// Package labtest holds the helpers every integration test on the lab Postgres
+// uses: DSN reads the test server DSN (failing under PGAIRLOCK_REQUIRE_DB=1),
+// Roles creates per-test roles so tests never alter the shared lab roles, and
+// Main serializes test binaries.
+//
 // Every integration test binary takes one cross-process lock for its whole
 // run (TestMain), so `go test -tags integration ./...` is safe without -p 1:
 // the cluster-wide clone lease, the shared test templates and the clone names
@@ -17,10 +21,6 @@ import (
 
 // LockPath is the shared lock file: $TMPDIR/pgairlock-lab-tests.lock.
 func LockPath() string { return filepath.Join(os.TempDir(), "pgairlock-lab-tests.lock") }
-
-// RolesConfigPath is the lab config every integration test package shares, so
-// the lab roles keep one password across packages: /var/folders/5l/91q1cqk12z55z41d6nw2pgzr0000gn/T//pgairlock-lab-test-roles.json.
-func RolesConfigPath() string { return filepath.Join(os.TempDir(), "pgairlock-lab-test-roles.json") }
 
 // lockFile blocks until it holds an exclusive flock on path.
 func lockFile(path string) (release func(), err error) {

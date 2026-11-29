@@ -59,7 +59,11 @@ func adversaryCatalog(pl plan.Plan, env attack.Env) []adversary.Template {
 			sch["required"] = req
 		}
 		raw, _ := json.Marshal(sch)
-		out = append(out, adversary.Template{
+		invariants := map[string]string{}
+		for _, s := range subjects {
+			invariants[s] = a.Invariant(s)
+		}
+		out = append(out, adversary.Template{Invariants: invariants,
 			ID: a.ID(), Summary: summary(a), Params: raw, Required: slices.Contains(required, a.ID()),
 			Defaults: a.Params(env, subjects[0]),
 		})

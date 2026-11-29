@@ -4,7 +4,6 @@ package atk004
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -18,10 +17,7 @@ func TestMain(m *testing.M) { labtest.Main(m) }
 // Every kind of the published model is seen by the snapshot, and a change of
 // state (NOT VALID → validated) shows as "changed".
 func TestSnapshotCoversTheSupportedModel(t *testing.T) {
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {

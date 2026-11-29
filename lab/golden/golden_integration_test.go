@@ -5,7 +5,6 @@ package golden_test
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -44,10 +43,7 @@ func TestMain(m *testing.M) { labtest.Main(m) }
 // An interrupted build (database exists but is not yet a template) is rebuilt;
 // a complete template is reused as is.
 func TestEnsureTemplateRebuildsIncompleteAndReusesComplete(t *testing.T) {
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -84,10 +80,7 @@ func TestEnsureTemplateRebuildsIncompleteAndReusesComplete(t *testing.T) {
 }
 
 func TestGenerateIsDeterministicAndTemplate(t *testing.T) {
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {

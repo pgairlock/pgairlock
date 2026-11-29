@@ -4,7 +4,6 @@ package engineadapter
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -19,10 +18,7 @@ func TestMain(m *testing.M) { labtest.Main(m) }
 
 func labEngine(t *testing.T) *Engine {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	a, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -32,10 +28,7 @@ func labEngine(t *testing.T) *Engine {
 	if err := golden.EnsureTestTemplate(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	lc, err := golden.EnsureRoles(ctx, a, labtest.RolesConfigPath())
-	if err != nil {
-		t.Fatal(err)
-	}
+	lc, _ := labtest.Roles(t, a)
 	return New(Config{DSN: dsn, Template: golden.TestTemplate, FixtureSeed: int64(golden.TestOptions.Seed), HoldMS: 1500, Roles: RolesFrom(lc),
 		Connect: func(ctx context.Context, dsn string) (*pgx.Conn, error) { return pgx.Connect(ctx, dsn) }})
 }

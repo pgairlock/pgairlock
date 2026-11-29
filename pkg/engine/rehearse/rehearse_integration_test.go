@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,10 +26,7 @@ func TestMain(m *testing.M) { labtest.Main(m) }
 
 func admin(t *testing.T, opts golden.Options) *pgx.Conn {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	a, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -43,13 +39,10 @@ func admin(t *testing.T, opts golden.Options) *pgx.Conn {
 	return a
 }
 
-// roles ensures the least-privilege lab roles; the config file lives outside the repository.
+// roles creates least-privilege roles for this test only (never the shared lab roles).
 func roles(t *testing.T, a *pgx.Conn) *rehearse.Roles {
 	t.Helper()
-	cfg, err := golden.EnsureRoles(context.Background(), a, labtest.RolesConfigPath())
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg, _ := labtest.Roles(t, a)
 	return &rehearse.Roles{Rehearse: rehearse.Credential(cfg.Rehearse), Probe: rehearse.Credential(cfg.Probe)}
 }
 
@@ -61,8 +54,13 @@ func rehearseFile(t *testing.T, opts golden.Options, name, sql string) proof.Pro
 func rehearseWithUndo(t *testing.T, opts golden.Options, name, sql string, undo *rehearse.File) proof.Proof {
 	t.Helper()
 	a := admin(t, opts)
+	return rehearseWithRoles(t, opts, a, roles(t, a), name, sql, undo)
+}
+
+func rehearseWithRoles(t *testing.T, opts golden.Options, a *pgx.Conn, ro *rehearse.Roles, name, sql string, undo *rehearse.File) proof.Proof {
+	t.Helper()
 	res, err := rehearse.Run(context.Background(), rehearse.Options{
-		Admin: a, Roles: roles(t, a), Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
+		Admin: a, Roles: ro, Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
 		Forward: rehearse.File{Name: name, SQL: sql}, Undo: undo,
 		HoldMS:     1500,
 		OldQueries: []attack.Query{{ID: "q001", SQL: "SELECT id, name FROM customers WHERE id = 0"}},
@@ -296,18 +294,21 @@ func TestRehearse_MigrationRunsWithLeastPrivilege(t *testing.T) {
 	}
 }
 
-// Probes connect as pgairlock_probe and migrations as pgairlock_rehearse, never as the admin.
+// Probes connect as the probe role and migrations as the rehearse role, never as the admin.
 func TestRehearse_SessionsUseLabRoles(t *testing.T) {
-	check := `DO $$ BEGIN
-  IF current_user <> 'pgairlock_rehearse' OR session_user <> 'pgairlock_rehearse' THEN
-    RAISE EXCEPTION 'migration runs as %/%', current_user, session_user; END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pgairlock_probe_%') THEN
+	a := admin(t, golden.TestOptions)
+	ro := roles(t, a)
+	// The role names are generated identifiers (pgairlock_test_<kind>_<hex>), safe in a literal.
+	check := fmt.Sprintf(`DO $$ BEGIN
+  IF current_user <> '%[1]s' OR session_user <> '%[1]s' THEN
+    RAISE EXCEPTION 'migration runs as %%/%%', current_user, session_user; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pgairlock_probe_%%') THEN
     RAISE EXCEPTION 'no probe session'; END IF;
-  IF EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pgairlock_probe_%' AND usename <> 'pgairlock_probe') THEN
+  IF EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name LIKE 'pgairlock_probe_%%' AND usename <> '%[2]s') THEN
     RAISE EXCEPTION 'a probe runs as another role'; END IF;
-END $$`
+END $$`, ro.Rehearse.User, ro.Probe.User)
 	sql := "-- pgairlock:no-transaction\nSET lock_timeout = '50ms';\n" + check + ";\nALTER TABLE customers ADD COLUMN segment text;\n"
-	p := rehearseFile(t, golden.TestOptions, "V8__who.sql", sql)
+	p := rehearseWithRoles(t, golden.TestOptions, a, ro, "V8__who.sql", sql, nil)
 	for _, tr := range p.Trials {
 		if tr.Kind == proof.TrialPerformance && !tr.MigrationCompleted {
 			t.Fatalf("performance trial: %s", tr.MigrationError)

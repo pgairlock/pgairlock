@@ -247,3 +247,73 @@ func TestFingerprintStableAndDistinct(t *testing.T) {
 		}
 	}
 }
+
+// Markdown is both the downloadable report and the PR-comment body. Inject
+// raw text at the rendering boundary so upstream sanitization cannot mask gaps.
+func TestHostileAINotesAndRejectionReasonsRenderInert(t *testing.T) {
+	payloads := []string{
+		`<img src=x onerror="alert(1)">`,
+		`[x](javascript:alert(1))`,
+		`![x](https://evil.example/image.png)`,
+		`<script>alert(1)</script> @mention`,
+		"bidi\u202e\u202c isolate\u2066\u2069 zero\u200b\u200c\u200d\u2060\ufeff",
+	}
+	for _, field := range []string{"ai_note", "rejection_reason", "rejection_warning"} {
+		for _, payload := range payloads {
+			t.Run(field+"/"+payload, func(t *testing.T) {
+				p := loadExample(t, "red")
+				before, err := SARIF(SARIFInput{Findings: ProofFindings(p, exampleLines(p))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch field {
+				case "ai_note":
+					p.AINotes = []proof.AINote{{Text: "Hostile note: " + payload, Cites: []string{"O-7"}}}
+				case "rejection_reason":
+					p.NotChecked = append(p.NotChecked, proof.NotChecked{What: "Rejected scenario", Why: payload})
+				case "rejection_warning":
+					p.Warnings = append(p.Warnings, proof.Warning{What: "Rejected note: " + payload, Evidence: []string{"O-7"}})
+				}
+				md := Markdown(p)
+				// Neutralization must preserve readable evidence, not drop it.
+				for raw, escaped := range map[string]string{
+					"<img": "&lt;img", "[x]": `\[x\]`, "@mention": "&#64;mention",
+					"\u202e": `\\u{202E}`, "\u200b": `\\u{200B}`,
+				} {
+					if strings.Contains(payload, raw) && !strings.Contains(md, escaped) {
+						t.Errorf("missing readable escaped text %q", escaped)
+					}
+				}
+				for _, active := range []string{"<img", "<script", "[x]", "@mention", "\u202e", "\u202c", "\u2066", "\u2069", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"} {
+					if strings.Contains(md, active) {
+						t.Errorf("Markdown/PR comment contains active text %q", active)
+					}
+				}
+				if !strings.HasPrefix(md, Marker+"\n") || !strings.Contains(md, "(O-7)") {
+					t.Error("PR marker or evidence citation lost")
+				}
+				// Negative SARIF test: notes/rejection reasons must never become
+				// findings, and existing code-generated reports must be unchanged.
+				after, err := SARIF(SARIFInput{Findings: ProofFindings(p, exampleLines(p))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(before, after) {
+					t.Error("model text changed SARIF findings")
+				}
+				var log sarifLog
+				if err := json.Unmarshal(after, &log); err != nil {
+					t.Fatal(err)
+				}
+				if len(log.Runs[0].Results) == 0 {
+					t.Fatal("expected baseline findings")
+				}
+				for _, result := range log.Runs[0].Results {
+					if strings.Contains(result.Message.Text, payload) {
+						t.Error("hostile text leaked into decoded SARIF message")
+					}
+				}
+			})
+		}
+	}
+}

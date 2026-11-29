@@ -533,18 +533,44 @@ type run struct {
 
 // leaseConfig is the clone lease of this lab server for this run.
 func (r *run) leaseConfig() clone.Config {
-	ac := r.o.Admin.Config()
-	cfg := clone.Config{
-		Server: fmt.Sprintf("%s:%d", ac.Host, ac.Port),
-		Holder: fmt.Sprintf("rehearse-%s-%d", strings.ToLower(r.o.ChangeID), time.Now().UnixNano()),
-		Connect: func(ctx context.Context) (*pgx.Conn, error) {
-			return pgx.ConnectConfig(ctx, r.o.Admin.Config().Copy())
-		},
-	}
+	cfg := labLease(r.o.Admin, fmt.Sprintf("rehearse-%s-%d", strings.ToLower(r.o.ChangeID), time.Now().UnixNano()))
 	if r.o.Lease != nil {
 		r.o.Lease(&cfg)
 	}
 	return cfg
+}
+
+// labLease is the clone lease of admin's lab server (one row per host:port).
+func labLease(admin *pgx.Conn, holder string) clone.Config {
+	ac := admin.Config()
+	return clone.Config{
+		Server: fmt.Sprintf("%s:%d", ac.Host, ac.Port),
+		Holder: holder,
+		Connect: func(ctx context.Context) (*pgx.Conn, error) {
+			return pgx.ConnectConfig(ctx, admin.Config().Copy())
+		},
+	}
+}
+
+// SweepWait bounds how long the startup sweep waits for the lease (it
+// checks for a stale holder after SweepWait and gives up after twice that).
+const SweepWait = 5 * time.Second
+
+// Sweep is the startup sweep of admin's lab server: it takes the lab's clone
+// lease, whose takeover drops the clone recorded by a crashed or expired
+// holder and any recorded pending_drop (only a name with the clone prefix
+// whose OID still matches the record), and releases it. Databases the lease
+// table does not record are never dropped. A live holder is never fenced
+// out: when the lease stays busy, Sweep returns clone.ErrLeaseTimeout and
+// that holder's successor sweeps instead. tune may adjust the lease (tests).
+func Sweep(ctx context.Context, admin *pgx.Conn, tune func(*clone.Config)) error {
+	cfg := labLease(admin, fmt.Sprintf("sweep-%d", time.Now().UnixNano()))
+	cfg.TakeoverWait = SweepWait
+	cfg.WaitTimeout = 2 * SweepWait
+	if tune != nil {
+		tune(&cfg)
+	}
+	return clone.Sweep(ctx, cfg)
 }
 
 // step runs fn as one lease step (validated, heartbeating while it runs).
