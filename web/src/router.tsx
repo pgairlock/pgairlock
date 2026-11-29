@@ -4,6 +4,7 @@ import { LoginPage } from "@/routes/LoginPage";
 import { ChangeListPage } from "@/routes/ChangeListPage";
 import { ChangeDetailPage } from "@/routes/ChangeDetailPage";
 import { viewerKeyFromSearch } from "@/api/fixtures";
+import { basepath } from "@/api/mode";
 
 interface RootSearch {
   as?: string;
@@ -47,7 +48,7 @@ const changeRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([indexRoute, loginRoute, appRoute.addChildren([changesRoute, changeRoute])]);
 
-export const router = createRouter({ routeTree });
+export const router = createRouter({ routeTree, basepath });
 
 declare module "@tanstack/react-router" {
   interface Register {

@@ -1,8 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useApi } from "@/api/context";
 import { fixtureViewers, type FixtureViewerKey } from "@/api/fixtures";
+import { ApiError } from "@/api/http";
+import { fixtureMode } from "@/api/mode";
 
 function ThemeToggle() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
@@ -52,7 +56,33 @@ function ViewerSwitch({ current }: { current: FixtureViewerKey }) {
   );
 }
 
+function SignOut() {
+  const api = useApi();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        void api
+          .logout()
+          .catch(() => undefined)
+          .finally(() => {
+            qc.clear();
+            void navigate({ to: "/login" });
+          });
+      }}
+    >
+      Sign out
+    </Button>
+  );
+}
+
 export function Layout({ children, viewerKey }: { children: ReactNode; viewerKey: FixtureViewerKey }) {
+  const api = useApi();
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api.me() });
+  if (me.error instanceof ApiError && me.error.code === "unauthenticated") return <Navigate to="/login" />;
   return (
     <div className="min-h-screen">
       <header className="border-b border-border">
@@ -66,8 +96,9 @@ export function Layout({ children, viewerKey }: { children: ReactNode; viewerKey
             </Link>
           </nav>
           <div className="flex items-center gap-3">
-            <ViewerSwitch current={viewerKey} />
+            {fixtureMode ? <ViewerSwitch current={viewerKey} /> : me.data && <span className="text-xs text-muted-foreground">{me.data.name}</span>}
             <ThemeToggle />
+            {!fixtureMode && <SignOut />}
           </div>
         </div>
       </header>
