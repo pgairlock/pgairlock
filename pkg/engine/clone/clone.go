@@ -65,7 +65,7 @@ func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name str
 	start := time.Now()
 	sql := fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
 		pgx.Identifier{name}.Sanitize(), pgx.Identifier{template}.Sanitize())
-	if _, err := admin.PgConn().Exec(ctx, sql).ReadAll(); err != nil {
+	if _, err := admin.Exec(ctx, sql); err != nil {
 		return Clone{}, errors.Join(fmt.Errorf("clone: create %s: %w", name, err), releaseLease(ctx, admin))
 	}
 	d := time.Since(start)
@@ -131,7 +131,7 @@ func Drop(ctx context.Context, admin *pgx.Conn, name string) error {
 	case cur != ownOID:
 		return fmt.Errorf("%w: %q now has OID %d, this session created OID %d", ErrNotLeaseHolder, name, cur, ownOID)
 	}
-	if _, err := admin.PgConn().Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)").ReadAll(); err != nil {
+	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("clone: drop %s: %w", name, err)
 	}
 	return errors.Join(clearOwner(ctx, admin), releaseLease(ctx, admin))

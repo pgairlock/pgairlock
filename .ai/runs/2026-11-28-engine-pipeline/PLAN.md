@@ -46,7 +46,7 @@ Issue: #57 (refinements)   Spec: `.ai/specs/2026-11-28-rehearsal.md`, `.ai/specs
 - Index tests run on the 1M-row template: on the 100k fixture a plain build blocks writes for ~40 ms, under the 200 ms budget, so the budget alone cannot be red there (an honest result, but not the bar).
 - CIC is amber, not green, by the spec: ATK-003 is required and P1. A CIC change is never green until ATK-003 ships.
 - ADD COLUMN with `SET lock_timeout = '50ms'` is green: trial stalls ~4 ms, ATK-005a held (DDL gave up with 55P03 after ~42 ms of read stall), rows and data preserved.
-- No workload runs (workload track); the performance trial records `workload_sha` = probes-only, `offered_qps` = `completed_qps` = 0, and `not_checked` says so.
+- The v0.1 workload is the probe series (maintainer decision): the performance trial records `workload_kind` = probes and the measured probe QPS; application workload replay is an informational `not_checked` entry.
 - ATK-004 is a stub (inconclusive → amber). ATK-003 is not implemented (its requirement makes the proof amber).
 - Attack fixtures are `bad.sql` / `good.sql` at the package root, like lint rules; the guard hook blocks creating `fixtures/` or `invariant*` under `pkg/engine/attack/`, and CODEOWNERS covers the whole directory. Layout to confirm with a maintainer.
 - Helper sessions run as the lab admin, not `pgairlock_attack` (recorded in `not_checked`).
