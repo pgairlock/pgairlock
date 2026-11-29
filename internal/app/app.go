@@ -99,6 +99,22 @@ func (a *App) authorizeChange(ctx context.Context, p auth.Principal, r auth.Rout
 	return c, a.authorize(ctx, p, r, auth.Resource{Exists: true, ProjectID: c.ProjectID, TeamID: c.TeamID})
 }
 
+// --- startup ---
+
+// SweepEngineUpgrade runs before the server takes requests: when the engine
+// reports a version, the store records it and, if it changed since the last
+// start, makes every change with a proof stale (P-AC26). It returns how many
+// changes went stale and whether the sweep ran (false for an unversioned
+// engine).
+func (a *App) SweepEngineUpgrade(ctx context.Context) (int, bool, error) {
+	v, ok := a.eng.(VersionedEngine)
+	if !ok || v.EngineVersion() == "" {
+		return 0, false, nil
+	}
+	n, err := a.st.SweepEngineUpgrade(ctx, v.EngineVersion())
+	return n, err == nil, err
+}
+
 // --- sessions and principals ---
 
 // Login checks a password and opens a session; it returns the cookie value.
