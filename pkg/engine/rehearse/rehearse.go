@@ -98,8 +98,7 @@ func (b *book) since(n int) []string {
 // a time. The verdict is computed by proof.ComputeVerdict.
 func Run(ctx context.Context, o Options) (Result, error) {
 	o.defaults()
-	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
-	r := &run{o: o, plan: pl, b: &book{}}
+	r := &run{o: o, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
 	// Leftover clones of this change (e.g. from a killed run) are not recorded
 	// as ours, so they are never dropped here: report them and stop. Recorded
@@ -113,9 +112,17 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return Result{}, err
 	}
+	// Unqualified names mean public.<name> only if the migration session's
+	// current_schemas(false) is exactly {public}; otherwise they stay unknown.
+	popts, err := r.searchPath(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	pl := plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+	r.plan = pl
 	var undo *plan.Plan
 	if o.Undo != nil {
-		u := plan.Build(parse.ParseFile(o.Undo.Name, o.Undo.SQL))
+		u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
 		undo = &u
 	}
 
@@ -611,3 +618,30 @@ func ident(table string) string {
 
 // budget is the stall budget of invariant id (one budget per run in this version).
 func (r *run) budget(id string) int64 { return r.o.BudgetMS }
+
+// searchPath checks, on a short-lived clone as the migration session sees
+// it, whether current_schemas(false) is exactly {public}. Only then do
+// unqualified names in the plan resolve to public (plan.Options). The result
+// is recorded as a search_path_schemas observation.
+func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
+	cfg, drop, _, err := r.newClone(ctx, "path")
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path clone: %w", err)
+	}
+	var schemas []string
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err == nil {
+		err = c.QueryRow(ctx, "SELECT current_schemas(false)::text[]").Scan(&schemas)
+		_ = c.Close(ctx)
+	}
+	if derr := drop(); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path: %w", err)
+	}
+	now := attack.Ts(time.Now())
+	r.b.add(proof.Observation{Type: "search_path_schemas", Subject: "{" + strings.Join(schemas, ",") + "}",
+		Value: attack.Num(float64(len(schemas))), ScheduledAt: now, StartedAt: now, SHA: attack.SHA(schemas)})
+	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public"}, nil
+}
