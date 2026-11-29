@@ -591,3 +591,24 @@ func (a *App) Audit(ctx context.Context, p auth.Principal, projectID int64) ([]s
 	}
 	return a.st.Audit(ctx, store.AuditFilter{ProjectID: projectID})
 }
+
+func (a *App) UpdateProject(ctx context.Context, p auth.Principal, id, expectedVersion int64, name string) (store.Project, error) {
+	if err := a.authorizeProject(ctx, p, auth.RouteProjectWrite, id); err != nil {
+		return store.Project{}, err
+	}
+	if strings.TrimSpace(name) == "" {
+		return store.Project{}, &InputError{Msg: "project name is required", Fields: map[string]string{"name": "project name is required"}}
+	}
+	project, err := a.st.UpdateProject(ctx, a.actor(ctx, p), id, expectedVersion, name)
+	if errors.Is(err, store.ErrDuplicateProject) {
+		return project, &InputError{Msg: "project name already exists in this team", Fields: map[string]string{"name": "project name already exists in this team"}}
+	}
+	return project, err
+}
+
+func (a *App) DeleteProject(ctx context.Context, p auth.Principal, id int64) error {
+	if err := a.authorizeProject(ctx, p, auth.RouteProjectWrite, id); err != nil {
+		return err
+	}
+	return a.st.DeleteProject(ctx, a.actor(ctx, p), id)
+}

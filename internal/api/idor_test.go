@@ -21,6 +21,7 @@ import (
 type ids struct {
 	project, change, token, connection int64
 	doomedChange, doomedConnection     int64
+	doomedProject                      int64
 	doomedBudget                       string
 }
 
@@ -43,6 +44,8 @@ func idorRoutes() []idorRoute {
 	}
 	return []idorRoute{
 		{"GET", "/projects/{id}", p("/projects/%d"), none},
+		{"PATCH", "/projects/{id}", p("/projects/%d"), func(ids) any { return map[string]any{"expected_version": 1, "name": "renamed"} }},
+		{"DELETE", "/projects/{id}", func(i ids) string { return fmt.Sprintf("/projects/%d", i.doomedProject) }, none},
 		{"GET", "/projects/{id}/connections", p("/projects/%d/connections"), none},
 		{"POST", "/projects/{id}/connections", p("/projects/%d/connections"), func(ids) any {
 			return map[string]any{"env": fmt.Sprintf("e%d", time.Now().UnixNano()), "kind": "other", "dsn": "postgres://a:b@c/d"}
@@ -97,7 +100,15 @@ func (w *world) teamIDs(t *testing.T, dev *client, project int64, owner store.Us
 	if err := w.st.SetBudget(context.Background(), admin, project, doomedBudget, 100); err != nil {
 		t.Fatal(err)
 	}
-	return ids{project: project, change: ch.ID, token: tok.ID, connection: conn.ID,
+	pr, err := w.st.GetProject(context.Background(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doomedProject, err := w.st.CreateProject(context.Background(), admin, pr.TeamID, fmt.Sprintf("doomed-%d", project))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids{doomedProject: doomedProject.ID, project: project, change: ch.ID, token: tok.ID, connection: conn.ID,
 		doomedChange: doomed.ID, doomedConnection: gone.ID, doomedBudget: doomedBudget}
 }
 
@@ -108,7 +119,7 @@ func TestIDOR_CrossTeam(t *testing.T) {
 	devA, dbaA, devB, dbaB := w.login("dev@a.test"), w.login("dba@a.test"), w.login("dev@b.test"), w.login("dba@b.test")
 	a := w.teamIDs(t, devA, w.pa.ID, w.devA)
 	b := w.teamIDs(t, devB, w.pb.ID, w.devB)
-	missing := ids{project: 9_999_999, change: 9_999_999, token: 9_999_999, connection: 9_999_999,
+	missing := ids{doomedProject: 9_999_999, project: 9_999_999, change: 9_999_999, token: 9_999_999, connection: 9_999_999,
 		doomedChange: 9_999_999, doomedConnection: 9_999_999, doomedBudget: "read_stall_budget.public.idor"}
 
 	for _, rt := range idorRoutes() {

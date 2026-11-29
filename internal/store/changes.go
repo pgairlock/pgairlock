@@ -77,7 +77,7 @@ func scanChange(r pgx.Row) (Change, error) {
 
 func getChange(ctx context.Context, q Querier, crID int64, forUpdate bool) (Change, error) {
 	sql := `SELECT ` + changeCols + ` FROM change_requests c JOIN projects p ON p.id = c.project_id
-		WHERE c.id = $1 AND c.deleted_at IS NULL`
+		WHERE c.id = $1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL`
 	if forUpdate {
 		sql += ` FOR UPDATE OF c`
 	}
@@ -131,6 +131,15 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 	}
 	var c Change
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		// Serialize with project deletion before inserting a new live change.
+		var projectID int64
+		err := tx.QueryRow(ctx, `SELECT id FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, in.ProjectID).Scan(&projectID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
 		var user, token *int64
 		if a.Kind == ActorToken {
 			token = nullable(a.TokenID)
@@ -145,7 +154,6 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 		if err := writeFiles(ctx, tx, crID, in.Files); err != nil {
 			return err
 		}
-		var err error
 		if c, err = getChange(ctx, tx, crID, false); err != nil {
 			return err
 		}
@@ -160,7 +168,7 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 func lockProjectOf(ctx context.Context, tx pgx.Tx, crID int64) (int64, error) {
 	var rev int64
 	err := tx.QueryRow(ctx, `SELECT p.inputs_rev FROM projects p WHERE p.id =
-		(SELECT project_id FROM change_requests WHERE id = $1) FOR SHARE OF p`, crID).Scan(&rev)
+		(SELECT project_id FROM change_requests WHERE id = $1) AND p.deleted_at IS NULL FOR SHARE OF p`, crID).Scan(&rev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}

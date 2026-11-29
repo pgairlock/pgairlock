@@ -39,6 +39,7 @@ type Project struct {
 	TeamID    int64
 	Name      string
 	InputsRev int64
+	Version   int64
 }
 
 // Connection is an environment of a project. Reads never return the DSN.
@@ -253,8 +254,8 @@ func (s *Store) Roles(ctx context.Context, userID int64) (map[int64]string, erro
 func (s *Store) CreateProject(ctx context.Context, a Actor, teamID int64, name string) (Project, error) {
 	p := Project{TeamID: teamID, Name: name}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO projects (team_id, name) VALUES ($1, $2) RETURNING id`, teamID, name).
-			Scan(&p.ID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO projects (team_id, name) VALUES ($1, $2) RETURNING id, inputs_rev, version`, teamID, name).
+			Scan(&p.ID, &p.InputsRev, &p.Version); err != nil {
 			return err
 		}
 		return audit(ctx, tx, a, AuditEntry{Action: "project.create", ResourceKind: "project", ResourceID: id(p.ID),
@@ -265,8 +266,8 @@ func (s *Store) CreateProject(ctx context.Context, a Actor, teamID int64, name s
 
 func (s *Store) GetProject(ctx context.Context, projectID int64) (Project, error) {
 	p := Project{ID: projectID}
-	err := s.pool.QueryRow(ctx, `SELECT team_id, name, inputs_rev FROM projects WHERE id = $1`, projectID).
-		Scan(&p.TeamID, &p.Name, &p.InputsRev)
+	err := s.pool.QueryRow(ctx, `SELECT team_id, name, inputs_rev, version FROM projects WHERE id = $1 AND deleted_at IS NULL`, projectID).
+		Scan(&p.TeamID, &p.Name, &p.InputsRev, &p.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -392,8 +393,8 @@ func budgets(ctx context.Context, q Querier, projectID int64) (map[string]int64,
 // ProjectByName finds a project of a team by name.
 func (s *Store) ProjectByName(ctx context.Context, teamID int64, name string) (Project, error) {
 	p := Project{TeamID: teamID, Name: name}
-	err := s.pool.QueryRow(ctx, `SELECT id, inputs_rev FROM projects WHERE team_id = $1 AND name = $2`, teamID, name).
-		Scan(&p.ID, &p.InputsRev)
+	err := s.pool.QueryRow(ctx, `SELECT id, inputs_rev, version FROM projects WHERE team_id = $1 AND name = $2 AND deleted_at IS NULL`, teamID, name).
+		Scan(&p.ID, &p.InputsRev, &p.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, ErrNotFound
 	}

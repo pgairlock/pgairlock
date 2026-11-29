@@ -12,7 +12,7 @@ import (
 
 // ListProjects returns the projects of the given teams.
 func (s *Store) ListProjects(ctx context.Context, teamIDs []int64) ([]Project, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, team_id, name, inputs_rev FROM projects WHERE team_id = ANY($1) ORDER BY id`, teamIDs)
+	rows, err := s.pool.Query(ctx, `SELECT id, team_id, name, inputs_rev, version FROM projects WHERE team_id = ANY($1) AND deleted_at IS NULL ORDER BY id`, teamIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -22,7 +22,7 @@ func (s *Store) ListProjects(ctx context.Context, teamIDs []int64) ([]Project, e
 // ListChanges returns a project's change requests, newest first.
 func (s *Store) ListChanges(ctx context.Context, projectID int64) ([]Change, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+changeCols+` FROM change_requests c JOIN projects p ON p.id = c.project_id
-		WHERE c.project_id = $1 AND c.deleted_at IS NULL ORDER BY c.id DESC`, projectID)
+		WHERE c.project_id = $1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY c.id DESC`, projectID)
 	if err != nil {
 		return nil, err
 	}
