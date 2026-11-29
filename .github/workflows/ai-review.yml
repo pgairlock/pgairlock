@@ -114,7 +114,7 @@ jobs:
       contents: read
       checks: read
       actions: read # workflow runs behind check runs (evidence)
-      pull-requests: write # labels only
+      pull-requests: write # labels and the Codex re-review request
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,7 +152,9 @@ jobs:
                     && jq -n --slurpfile r "$t/rv.json" --slurpfile c "$t/rc.json" '[$c[0][][]] as $cs | [$r[0][][]
                       | .id as $i | .body = ([.body // ""] + [$cs[] | select(.pull_request_review_id == $i) | .body] | join("\n"))]' \
                       > "$t/reviews.json" || exit 1
-                  "$gate" codex "$t/reviews.json" "$HEAD_SHA"
+                  # With no findings Codex posts no review, only an issue comment carrying a codex-review-state line.
+                  gh api --paginate --slurp "repos/$R/issues/$PR/comments?per_page=100" | jq '[.[][]]' > "$t/ic.json" || exit 1
+                  "$gate" codex "$t/reviews.json" "$HEAD_SHA" "$t/ic.json"
                 elif [[ "$EVENT" == pull_request_review ]]; then
                   evidence "$HEAD_SHA" # a review event does not re-run the model; it re-checks the recorded result
                 elif [[ "$REVIEW_RESULT" == success ]]; then
@@ -164,6 +166,21 @@ jobs:
             esac
           } 2>&1 | tee "$t/gate.txt"; rc=${PIPESTATUS[0]}
           { echo '### ai-review'; echo '```'; cat "$t/gate.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; exit "$rc"
+      - name: ask Codex to review this head
+        # The Codex Connector reviews automatically only when a PR opens. For a Claude-authored PR whose head has no
+        # Codex review yet, ask once per head commit; the pull_request_review event then re-runs this check.
+        if: ${{ always() && steps.gate.outcome == 'failure' && needs.prepare.outputs.family == 'claude' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          grep -q "waiting for Codex review on $HEAD_SHA" "$RUNNER_TEMP/gate.txt" || exit 0
+          marker="<!-- codex-rereview sha=$HEAD_SHA -->"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '.[].body' | grep -qF "$marker" && exit 0
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="@codex review
+          $marker" >/dev/null
       - name: labels
         if: ${{ always() && github.event.pull_request.number && github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
