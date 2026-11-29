@@ -1,6 +1,7 @@
 // Package storetest creates a fresh, empty Postgres database per test on the
-// server named by PGAIRLOCK_TEST_DSN (the local lab or a CI service). Tests
-// are skipped when the variable is unset.
+// server named by PGAIRLOCK_TEST_DSN (the local lab or a CI service). The DSN
+// is read through labtest.DSN: tests skip when it is unset, unless
+// PGAIRLOCK_REQUIRE_DB=1, where they fail.
 package storetest
 
 import (
@@ -8,31 +9,24 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 )
 
-// EnvDSN names the environment variable holding the admin DSN of the test server.
-const EnvDSN = "PGAIRLOCK_TEST_DSN"
-
-// EnvRequireDB, set to "1" (CI), turns a missing EnvDSN from a skip into a
-// failure, so a misconfigured integration job cannot pass by skipping.
-const EnvRequireDB = "PGAIRLOCK_REQUIRE_DB"
+// EnvDSN and EnvRequireDB are labtest's, kept here for existing callers.
+const (
+	EnvDSN       = labtest.EnvDSN
+	EnvRequireDB = labtest.EnvRequireDB
+)
 
 // NewDatabase creates database pgairlock_test_<random>, drops it when the test
 // ends, and returns a DSN pointing at it.
 func NewDatabase(t testing.TB) string {
 	t.Helper()
-	admin := os.Getenv(EnvDSN)
-	if admin == "" {
-		if os.Getenv(EnvRequireDB) == "1" {
-			t.Fatalf("%s not set, and %s=1 requires a database", EnvDSN, EnvRequireDB)
-		}
-		t.Skipf("%s not set", EnvDSN)
-	}
+	admin := labtest.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, admin)

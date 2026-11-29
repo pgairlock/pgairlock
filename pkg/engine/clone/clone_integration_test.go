@@ -8,12 +8,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/lab/golden"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 )
 
@@ -41,10 +41,7 @@ func uniq(t *testing.T, a *pgx.Conn, base string) string {
 
 func admin(t *testing.T) *pgx.Conn {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	c, err := pgx.Connect(ctx, dsn)
