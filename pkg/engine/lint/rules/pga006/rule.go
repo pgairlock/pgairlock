@@ -31,7 +31,7 @@ type rule struct{}
 
 func init() { lint.Register(rule{}) }
 
-func (rule) Version() string { return "1" }
+func (rule) Version() string { return "2" }
 
 func (rule) ID() string        { return ID }
 func (rule) Aliases() []string { return []string{"require-timeout-settings"} }
@@ -46,7 +46,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 	var t timeouts
 	for _, s := range p.Statements {
 		t.apply(s)
-		if len(s.Subjects) == 0 || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || t.inForce() {
+		if len(s.Subjects) == 0 || s.NewTable || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || t.inForce() {
 			continue
 		}
 		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force").WithFix(Fix))
