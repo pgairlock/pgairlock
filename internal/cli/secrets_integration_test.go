@@ -343,7 +343,8 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	}
 	base, stop := startServe("serve", getenv)
 
-	// request sends one API request and returns the status, the headers and the body (not recorded).
+	// request sends one API request (bearer is a token, or a session cookie
+	// "pgairlock_session=…") and returns the status, the headers and the body (not recorded).
 	request := func(base, method, path string, body any, bearer string) (int, string, string) {
 		t.Helper()
 		var rd io.Reader
@@ -353,7 +354,10 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		}
 		req, _ := http.NewRequest(method, base+path, rd)
 		req.Header.Set("Content-Type", "application/json")
-		if bearer != "" {
+		switch {
+		case strings.HasPrefix(bearer, auth.SessionCookieName+"="):
+			req.Header.Set("Cookie", bearer)
+		case bearer != "":
 			req.Header.Set("Authorization", "Bearer "+bearer)
 		}
 		r, err := http.DefaultClient.Do(req)
@@ -383,10 +387,29 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		return callAt(base, method, path, body, bearer, wantStatus, errCode)
 	}
 
-	// A session login with the user's password.
-	if m := call("POST", "/sessions", map[string]any{"email": "dba@example.com", "password": userPW}, "", 200, ""); data(m)["csrf_token"] == "" {
-		t.Fatalf("login: %v", m)
+	// A session login with the user's password. The session value is issued
+	// once, in the Set-Cookie header; only that header value is exempt.
+	status, hdr, raw := request(base, "POST", "/sessions", map[string]any{"email": "dba@example.com", "password": userPW}, "")
+	if m := envOf("POST /sessions", raw, true, "", ""); status != 200 || data(m)["csrf_token"] == "" {
+		t.Fatalf("login %d: %s", status, raw)
 	}
+	var session string
+	for _, c := range (&http.Response{Header: http.Header{"Set-Cookie": parseSetCookies(hdr)}}).Cookies() {
+		if c.Name == auth.SessionCookieName {
+			session = c.Value
+		}
+	}
+	if len(session) < 32 || strings.Count(hdr+raw, session) != 1 {
+		t.Fatalf("login: the session must be issued once, in Set-Cookie:\n%s\n%s", hdr, raw)
+	}
+	lk.secrets["session"] = session
+	lk.add("POST /sessions response (Set-Cookie value removed)", strings.Replace(hdr, auth.SessionCookieName+"="+session, auth.SessionCookieName+"=", 1)+"\n"+raw)
+	sessionCookie := auth.SessionCookieName + "=" + session
+	if m := call("GET", "/me", nil, sessionCookie, 200, ""); data(m)["kind"] != "session" {
+		t.Fatalf("me (session): %v", m)
+	}
+	call("GET", fmt.Sprintf("/projects/%d/audit", 1), nil, sessionCookie, 200, "")
+	call("POST", "/projects", map[string]any{"team_id": 1, "name": "no-csrf"}, sessionCookie, 403, "csrf_failed")
 	m := call("GET", "/projects", nil, token, 200, "")
 	projects, _ := m["data"].([]any)
 	if len(projects) != 1 {
@@ -419,7 +442,7 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	}
 	// A token minted over the API is returned once, in data.token; only that
 	// value in that field is exempt, the rest of the response is scanned.
-	status, hdr, raw := request(base, "POST", fmt.Sprintf("/projects/%d/tokens", pid), map[string]any{"scope": "agent:propose", "expires_in_hours": 1}, token)
+	status, hdr, raw = request(base, "POST", fmt.Sprintf("/projects/%d/tokens", pid), map[string]any{"scope": "agent:propose", "expires_in_hours": 1}, token)
 	m = envOf("POST /projects/{id}/tokens", raw, true, "", "")
 	agentToken, _ := data(m)["token"].(string)
 	if status != 201 || !strings.HasPrefix(agentToken, auth.TokenPrefix) {
@@ -438,12 +461,12 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		"files": []map[string]any{{"kind": "V", "name": "V3__col.sql", "sql": v3, "transactional": true}}}, agentToken, 201, "")
 	cid := num(data(m)["id"])
 	m = call("POST", fmt.Sprintf("/changes/%d/lint", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken, 200, "")
-	if status, _, raw := request(base, "POST", fmt.Sprintf("/changes/%d/rehearse", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken); status != 200 {
+	status, hdr, raw = request(base, "POST", fmt.Sprintf("/changes/%d/rehearse", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken)
+	lk.add("POST /changes/{id}/rehearse response", hdr+"\n"+raw)
+	if status != 200 {
 		t.Fatalf("rehearse %d %s\nlogs:\n%s", status, raw, logs.String())
-	} else {
-		lk.add("POST /changes/{id}/rehearse response", raw)
-		envOf("rehearse", raw, true, "", "")
 	}
+	envOf("rehearse", raw, true, "", "")
 	m = call("GET", fmt.Sprintf("/changes/%d/proof", cid), nil, token, 200, "")
 	pb, _ := json.MarshalIndent(data(m)["proof"], "", "  ")
 	isGreenProof("served proof", string(pb))
@@ -593,6 +616,13 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		}
 		lk.add("state table "+table, rows)
 	}
+	var sessionHash []byte
+	if err := st.QueryRow(ctx, "SELECT token_hash FROM sessions").Scan(&sessionHash); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sessionHash, auth.HashToken(session)) {
+		t.Fatalf("sessions.token_hash is not the SHA-256 of the issued session: %x", sessionHash)
+	}
 	var hash string
 	if err := st.QueryRow(ctx, "SELECT password_hash FROM users WHERE email = 'dba@example.com'").Scan(&hash); err != nil {
 		t.Fatal(err)
@@ -608,4 +638,15 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	}
 	lk.add("logs (slog)", logs.String())
 	lk.assert(t)
+}
+
+// parseSetCookies returns the Set-Cookie values of a header block written by http.Header.Write.
+func parseSetCookies(hdr string) []string {
+	var out []string
+	for _, line := range strings.Split(hdr, "\r\n") {
+		if v, ok := strings.CutPrefix(line, "Set-Cookie: "); ok {
+			out = append(out, v)
+		}
+	}
+	return out
 }
