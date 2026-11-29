@@ -35,6 +35,7 @@ var Names = []string{
 	"envelope.v1.json",
 	"manifest.v1.json",
 	"observation.v1.json",
+	"plan.v1.json",
 	"proof.v1.json",
 }
 

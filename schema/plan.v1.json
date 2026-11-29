@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/plan.v1.json",
+  "title": "pgairlock Plan v1",
+  "description": "The data inside the pgairlock plan --json response envelope. Static classification, not measured lock evidence or a verdict. The CLI does not serialize the engine's OneWay marker or per-statement unknown reasons; unknown is a boolean and envelope hints explain resolution limits.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["file", "transactional", "statements", "findings"],
+  "properties": {
+    "file": { "type": "string", "minLength": 1, "description": "Migration path supplied to the command." },
+    "transactional": { "type": "boolean", "description": "Whether the file runs in a transaction by default; false for the pgairlock:no-transaction header." },
+    "statements": {
+      "type": "array",
+      "description": "Statements in execution order. Empty for a file without SQL statements.",
+      "items": { "$ref": "#/$defs/statement" }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Plan-level problems, such as a concurrent index operation inside a transaction. Empty when none were found; not an exhaustive list of unknown reasons.",
+      "items": { "$ref": "#/$defs/finding" }
+    }
+  },
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n", "line", "operation", "lock", "subjects", "requires", "unknown", "sql"],
+      "properties": {
+        "n": { "type": "integer", "minimum": 1, "description": "One-based statement ordinal." },
+        "line": { "type": "integer", "minimum": 1, "description": "One-based source line." },
+        "operation": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\+[a-z][a-z0-9_]*)*$",
+          "description": "Classified operation, or unknown. Multiple ALTER TABLE operations are joined with '+', unlike proof statements. A recognized operation may still have unknown=true when its subjects or locks cannot be resolved."
+        },
+        "lock": {
+          "enum": ["", "SHARE UPDATE EXCLUSIVE", "SHARE", "SHARE ROW EXCLUSIVE", "ACCESS EXCLUSIVE"],
+          "description": "Strongest modeled lock. The empty string means no modeled lock; when unknown=true this is incomplete, not proof that no lock is taken."
+        },
+        "subjects": { "$ref": "#/$defs/strings", "description": "Existing tables to protect; may be empty." },
+        "requires": { "$ref": "#/$defs/strings", "description": "Required invariant kinds and attack IDs; may be empty. These are requirements, not evidence that checks passed." },
+        "unknown": { "type": "boolean", "description": "The statement is not fully understood, including unresolved names or unmodeled SQL. False does not imply reversibility." },
+        "sql": { "type": "string", "minLength": 1 }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "line", "message"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "line": { "type": "integer", "minimum": 1 },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

@@ -36,8 +36,8 @@ func examples(t *testing.T, dir string) []string {
 }
 
 func TestAllSchemasCompile(t *testing.T) {
-	if len(Names) != 7 {
-		t.Fatalf("expected 7 schemas, got %v", Names)
+	if len(Names) != 8 {
+		t.Fatalf("expected 8 schemas, got %v", Names)
 	}
 	for _, n := range Names {
 		if _, err := Compile(n); err != nil {

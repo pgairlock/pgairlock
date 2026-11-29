@@ -1,0 +1,35 @@
+{
+  "file": "V3__col.sql",
+  "transactional": true,
+  "statements": [
+    {
+      "n": 1,
+      "line": 1,
+      "operation": "set",
+      "lock": "",
+      "subjects": [],
+      "requires": [],
+      "unknown": false,
+      "sql": "SET lock_timeout = '50ms'"
+    },
+    {
+      "n": 2,
+      "line": 2,
+      "operation": "add_column",
+      "lock": "ACCESS EXCLUSIVE",
+      "subjects": [
+        "public.customer_interactions"
+      ],
+      "requires": [
+        "read_stall_budget",
+        "write_stall_budget",
+        "ATK-005a",
+        "rows_preserved",
+        "data_preserved"
+      ],
+      "unknown": true,
+      "sql": "ALTER TABLE customer_interactions ADD COLUMN note text"
+    }
+  ],
+  "findings": []
+}
