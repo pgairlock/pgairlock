@@ -153,7 +153,7 @@ type constraint struct {
 type state struct {
 	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
 	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
-	searchPath  bool                  // search_path was changed: unqualified names are unresolved
+	searchPath  bool                  // search_path was touched: unqualified names are unresolved from here on
 }
 
 // Build classifies every statement of the parsed file.
@@ -170,11 +170,18 @@ func Build(f parse.File) Plan {
 			case "begin":
 				explicit = true
 			case "commit", "rollback":
-				explicit = false
+				explicit = ps.Chain // AND CHAIN opens the next transaction at once
 			}
 		}
 		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" {
 			st.created[ps.Table] = true
+		}
+		// A renamed table no longer has a known identity under either name:
+		// the exemption ends for both (fail safe instead of tracking identity).
+		if ps.Kind == parse.KindRename && ps.Rename != nil && ps.Rename.Object == "table" {
+			schema, _, _ := strings.Cut(ps.Table, ".")
+			delete(st.created, ps.Table)
+			delete(st.created, schema+"."+ps.Rename.To)
 		}
 		if s.Operation == CreateIndexConcurrently && s.InTransaction {
 			msg := "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader
@@ -239,11 +246,11 @@ func classify(ps parse.Statement, st *state) Statement {
 		}
 	case parse.KindSet:
 		s.Operations = []Operation{SetOp}
-		switch {
-		case ps.Set.Name == "search_path":
-			st.searchPath = ps.Set.Value != "DEFAULT"
-		case ps.Set.Name == "ALL":
-			st.searchPath = false
+		// Any search_path change (SET, SET LOCAL, RESET, TO DEFAULT) leaves
+		// later unqualified names unresolved for the rest of the file: RESET
+		// and ROLLBACK restore values the plan cannot know (fail safe).
+		if ps.Set.Name == "search_path" {
+			st.searchPath = true
 		}
 	case parse.KindTransaction:
 		s.Operations = []Operation{TransactionOp}

@@ -74,6 +74,7 @@ type Statement struct {
 	Drop   *Drop
 	Set    *Set
 	Txn    string // begin | commit | rollback
+	Chain  bool   // COMMIT AND CHAIN / ROLLBACK AND CHAIN: a new transaction starts
 	Create *CreateTable
 }
 
@@ -214,8 +215,14 @@ func ParseFile(name, text string) (f File) {
 
 // add appends the statement text[start:end] (leading comments and space trimmed).
 func (f *File) add(start, end int, node *pg.Node, perr string) {
+	raw := start
 	start = skipNoise(f.Text, start, end)
 	sql := strings.TrimRight(f.Text[start:end], " \t\r\n;")
+	if sql == "" && perr != "" {
+		// The failure is in the noise itself (e.g. an unterminated block
+		// comment): keep it as an unknown statement, never an empty plan.
+		start, sql = raw, strings.TrimSpace(f.Text[raw:end])
+	}
 	if sql == "" {
 		return
 	}
@@ -420,6 +427,7 @@ func facts(s *Statement, n *pg.Node) {
 		s.Kind, s.Set = KindSet, st
 	case n.GetTransactionStmt() != nil:
 		s.Kind = KindTransaction
+		s.Chain = n.GetTransactionStmt().GetChain()
 		switch n.GetTransactionStmt().GetKind() {
 		case pg.TransactionStmtKind_TRANS_STMT_BEGIN, pg.TransactionStmtKind_TRANS_STMT_START:
 			s.Txn = "begin"
