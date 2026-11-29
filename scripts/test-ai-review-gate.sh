@@ -66,6 +66,33 @@ case_ fail "approval on head by someone else" "[$(rv 1 'pgairlock-claude-b[bot]'
 case_ fail "no reviews" '[]' codex "$tmp/in" $H
 case_ fail "reviews not JSON" 'oops' codex "$tmp/in" $H
 
+# Claude-authored PR, no-findings path: Codex posts no review, only an issue comment with a codex-review-state line;
+# the latest such comment from the connector must say completed, no unresolved findings, for the head SHA.
+st() { jq -cn --arg sha "$1" --arg st "$2" --argjson u "$3" '{code_review: {commit_sha: $sha, has_any_findings: $u,
+  has_unresolved_findings: $u, status: $st}, security_review: {commit_sha: null, has_any_findings: null, has_unresolved_findings: null, status: null}}'; }
+ic() { jq -cn --argjson id "$1" --arg u "$2" --arg t "$3" --arg b "$4" '{id: $id, user: {login: $u}, updated_at: $t, body: $b}'; }
+sb() { printf '<!-- codex-review-state:v1 %s -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: Completed</summary>\n</details>' "$1"; }
+receipt=$'<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn\'t find any major issues. Another round soon, please!\n\n**Reviewed commit:** `1111111111`'
+# cc <pass|fail> <name> <reviews json> <issue comments json>
+cc() { printf '%s' "$4" > "$tmp/ic"; case_ "$1" "$2" "$3" codex "$tmp/in" $H "$tmp/ic"; }
+good="$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st $H completed false)")")"
+cc pass "state comment: completed, no unresolved findings" '[]' "[$good]"
+cc pass "state comment updated after a later receipt comment" '[]' "[$good,$(ic 2 "$cx" 2026-11-29T09:55:35Z "$receipt")]"
+cc pass "review path still passes with no state comment" "[$(rv 1 "$cx" $H APPROVED "$ok")]" '[]'
+cc fail "state comment for another SHA" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st 2222 completed false)")")]"
+if grep -q "waiting for Codex review on $H" "$tmp/out"; then echo "ok   another SHA still asks for a review of the head"; else echo "FAIL another SHA message"; cat "$tmp/out"; fail=1; fi
+cc fail "latest state comment for another SHA, older for head" '[]' "[$good,$(ic 2 "$cx" 2026-11-29T10:10:00Z "$(sb "$(st 2222 completed false)")")]"
+cc fail "state comment still in progress" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st $H in_progress false)")")]"
+cc fail "state comment with unresolved findings" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "$(st $H completed true)")")]"
+cc fail "state comment without has_unresolved_findings" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "{\"code_review\":{\"commit_sha\":\"$H\",\"status\":\"completed\"}}")")]"
+cc fail "state comment with malformed JSON" '[]' "[$(ic 1 "$cx" 2026-11-29T09:55:37Z "$(sb "{\"code_review\":{\"commit_sha\":\"$H\",")")]"
+cc fail "state comment from someone else" '[]' "[$(ic 1 'pgairlock-claude-b[bot]' 2026-11-29T09:55:37Z "$(sb "$(st $H completed false)")")]"
+cc fail "receipt comment only" '[]' "[$(ic 2 "$cx" 2026-11-29T09:55:35Z "$receipt")]"
+cc fail "state completed but a P1 review on head" "[$(rv 1 "$cx" $H COMMENTED "$p1")]" "[$good]"
+cc fail "state completed but an approved review with a P0 inline comment" "[$(rv 1 "$cx" $H APPROVED "$ok\\n$p0c")]" "[$good]"
+cc fail "no reviews and no comments" '[]' '[]'
+cc fail "issue comments not JSON" '[]' 'oops'
+
 # Evidence (merge_group, or a review event without a model call): the LATEST ai-review check run for the SHA,
 # from a run of .github/workflows/ai-review.yml on a pull_request event for that SHA, must have succeeded.
 # cr <id> <suite> <status> <conclusion> [app] [name]; wr <run id> <suite> [workflow name] [path] [event] [sha]

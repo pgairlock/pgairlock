@@ -152,7 +152,9 @@ jobs:
                     && jq -n --slurpfile r "$t/rv.json" --slurpfile c "$t/rc.json" '[$c[0][][]] as $cs | [$r[0][][]
                       | .id as $i | .body = ([.body // ""] + [$cs[] | select(.pull_request_review_id == $i) | .body] | join("\n"))]' \
                       > "$t/reviews.json" || exit 1
-                  "$gate" codex "$t/reviews.json" "$HEAD_SHA"
+                  # With no findings Codex posts no review, only an issue comment carrying a codex-review-state line.
+                  gh api --paginate --slurp "repos/$R/issues/$PR/comments?per_page=100" | jq '[.[][]]' > "$t/ic.json" || exit 1
+                  "$gate" codex "$t/reviews.json" "$HEAD_SHA" "$t/ic.json"
                 elif [[ "$EVENT" == pull_request_review ]]; then
                   evidence "$HEAD_SHA" # a review event does not re-run the model; it re-checks the recorded result
                 elif [[ "$REVIEW_RESULT" == success ]]; then
