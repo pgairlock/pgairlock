@@ -67,9 +67,11 @@ export PGAIRLOCK_DEMO_PASSWORD='choose-a-password'          # for the three demo
 docker compose up --build
 ```
 
-Open <http://127.0.0.1:8080/console/> and sign in as `dev@demo.test`, `dba@demo.test` or `dba2@demo.test`. The `init` service seeds a team `demo` with a developer and two DBAs and a project `orders`, using `pgairlock admin` (there is no HTTP admin). Ports are overridable with `PGAIRLOCK_PORT` and `PGAIRLOCK_LAB_PORT`.
+Open <http://127.0.0.1:8080/console/> and sign in as `dev@demo.test`, `dba@demo.test` or `dba2@demo.test`. The `init` service runs `pgairlock lab init` on the compose lab (template `pgairlock_golden` and the least-privilege lab roles; the role passwords go to a named volume shared with `pgairlock`), then seeds a team `demo` with a developer and two DBAs and a project `orders`, using `pgairlock admin` (there is no HTTP admin). Ports are overridable with `PGAIRLOCK_PORT` and `PGAIRLOCK_LAB_PORT`.
 
-The demo serves the API and the console from one origin with a strict Content-Security-Policy. Rehearsals answer `503 engine_unavailable` until the engine adapter is wired into `serve`, so the demo shows sign-in, the change queue and change details, not proofs. The end-to-end path with proofs runs in the integration tests.
+Rehearsals run on the compose lab: a change proposed on `orders` (tables of the `pgairlock_golden` template, such as `customers`) is linted and rehearsed on a clone and gets a real Change Proof. Approval needs an environment in the project, which a DBA adds in the console; there is no admin command for it. The lab tools only connect to `127.0.0.1`, so `init` and `pgairlock` share the network namespace of the `lab` service. `docker compose down -v` removes the lab, the lab config and the console state together.
+
+The demo serves the API and the console from one origin with a strict Content-Security-Policy.
 
 Without Docker: `scripts/build-console.sh` builds `bin/pgairlock` with the console embedded; then `pgairlock admin migrate`, seed with `pgairlock admin …`, and `pgairlock serve` (`PGAIRLOCK_DATABASE_URL`, `PGAIRLOCK_SECRET_KEY`; add `--insecure-cookies` for plain HTTP on localhost and `--hsts` only behind TLS).
 
