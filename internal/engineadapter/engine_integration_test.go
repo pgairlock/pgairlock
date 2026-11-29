@@ -72,6 +72,15 @@ func TestManifestThenRehearseIsBoundAndGreen(t *testing.T) {
 		_, why := proof.Evaluate(p)
 		t.Fatalf("verdict %s: %v", p.Verdict, why)
 	}
+	// The unqualified customer_interactions is modeled because the adapter's
+	// rehearsal confirmed the migration session's search path is {public}.
+	confirmed := false
+	for _, o := range p.Observations {
+		confirmed = confirmed || (o.Type == "search_path_schemas" && o.Subject == "{public}")
+	}
+	if !confirmed {
+		t.Fatal("the adapter's rehearsal did not confirm a {public} search path")
+	}
 }
 
 // A budget overlaid by the store is the budget the proof is judged by.
