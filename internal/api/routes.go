@@ -111,6 +111,28 @@ type decisionInput struct {
 	Body           decisionBody
 }
 
+type LoginData struct {
+	CSRFToken string    `json:"csrf_token" doc:"send as X-CSRF-Token on unsafe requests"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type MeData struct {
+	UserID       int64             `json:"user_id"`
+	Kind         string            `json:"kind"`
+	Scope        string            `json:"scope,omitempty"`
+	TokenProject int64             `json:"token_project,omitempty"`
+	Roles        map[string]string `json:"roles" doc:"team id → role"`
+	CSRFToken    string            `json:"csrf_token,omitempty"`
+}
+
+type TokenData struct {
+	ID        int64     `json:"id"`
+	Scope     string    `json:"scope"`
+	ProjectID int64     `json:"project_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Token     string    `json:"token" doc:"shown once; only its hash is stored"`
+}
+
 type DecisionView struct {
 	ChangeID   int64  `json:"change_id"`
 	Status     string `json:"status"`
@@ -156,13 +178,9 @@ func (s *Server) routes() {
 			Password string `json:"password" minLength:"1"`
 		}
 	}
-	type loginData struct {
-		CSRFToken string    `json:"csrf_token" doc:"send as X-CSRF-Token on unsafe requests"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
 	type loginOut struct {
 		SetCookie http.Cookie `header:"Set-Cookie"`
-		Body      Env[loginData]
+		Body      Env[LoginData]
 	}
 	reg(s, http.MethodPost, "/sessions", "login", "Log in (session cookie)", 200, func(ctx context.Context, in *loginIn) (*loginOut, error) {
 		value, exp, err := s.app.Login(ctx, in.Body.Email, in.Body.Password)
@@ -171,7 +189,7 @@ func (s *Server) routes() {
 		}
 		c := auth.SessionCookie(value, exp)
 		c.Secure = !s.opts.InsecureCookies
-		return &loginOut{SetCookie: *c, Body: ok(ctx, loginData{CSRFToken: csrfToken(value), ExpiresAt: exp}, "").Body}, nil
+		return &loginOut{SetCookie: *c, Body: ok(ctx, LoginData{CSRFToken: csrfToken(value), ExpiresAt: exp}, "").Body}, nil
 	})
 	type logoutOut struct {
 		SetCookie http.Cookie `header:"Set-Cookie"`
@@ -189,17 +207,9 @@ func (s *Server) routes() {
 		c.Secure = !s.opts.InsecureCookies
 		return &logoutOut{SetCookie: *c, Body: ok(ctx, struct{}{}, "").Body}, nil
 	})
-	type meData struct {
-		UserID       int64             `json:"user_id"`
-		Kind         string            `json:"kind"`
-		Scope        string            `json:"scope,omitempty"`
-		TokenProject int64             `json:"token_project,omitempty"`
-		Roles        map[string]string `json:"roles" doc:"team id → role"`
-		CSRFToken    string            `json:"csrf_token,omitempty"`
-	}
-	reg(s, http.MethodGet, "/me", "me", "The authenticated principal", 200, func(ctx context.Context, _ *struct{}) (*Resp[meData], error) {
+	reg(s, http.MethodGet, "/me", "me", "The authenticated principal", 200, func(ctx context.Context, _ *struct{}) (*Resp[MeData], error) {
 		p := principal(ctx)
-		d := meData{UserID: p.UserID, Kind: string(p.Kind), Scope: p.Scope, TokenProject: p.TokenProject, Roles: map[string]string{}}
+		d := MeData{UserID: p.UserID, Kind: string(p.Kind), Scope: p.Scope, TokenProject: p.TokenProject, Roles: map[string]string{}}
 		for t, r := range p.Roles {
 			d.Roles[fmt.Sprint(t)] = r
 		}
@@ -359,17 +369,10 @@ func (s *Server) routes() {
 			ExpiresInHours int    `json:"expires_in_hours" minimum:"1" maximum:"2160"`
 		}
 	}
-	type tokenData struct {
-		ID        int64     `json:"id"`
-		Scope     string    `json:"scope"`
-		ProjectID int64     `json:"project_id"`
-		ExpiresAt time.Time `json:"expires_at"`
-		Token     string    `json:"token" doc:"shown once; only its hash is stored"`
-	}
-	reg(s, http.MethodPost, "/projects/{id}/tokens", "create-token", "Create an API token owned by the caller", 201, func(ctx context.Context, in *createTokenIn) (*Resp[tokenData], error) {
+	reg(s, http.MethodPost, "/projects/{id}/tokens", "create-token", "Create an API token owned by the caller", 201, func(ctx context.Context, in *createTokenIn) (*Resp[TokenData], error) {
 		exp := time.Now().Add(time.Duration(in.Body.ExpiresInHours) * time.Hour)
 		t, value, err := s.app.CreateToken(ctx, principal(ctx), in.ID, in.Body.Scope, in.Body.Name, exp)
-		return ok(ctx, tokenData{ID: t.ID, Scope: t.Scope, ProjectID: t.ProjectID, ExpiresAt: t.ExpiresAt, Token: value}, ""), err
+		return ok(ctx, TokenData{ID: t.ID, Scope: t.Scope, ProjectID: t.ProjectID, ExpiresAt: t.ExpiresAt, Token: value}, ""), err
 	})
 	reg(s, http.MethodDelete, "/tokens/{id}", "revoke-token", "Revoke a token (owner, or a DBA of the team)", 200, func(ctx context.Context, in *idPath) (*Resp[struct{}], error) {
 		return ok(ctx, struct{}{}, ""), s.app.RevokeToken(ctx, principal(ctx), in.ID)
