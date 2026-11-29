@@ -77,6 +77,8 @@ func Run(ctx context.Context, args []string, d Deps) int {
 	root.SetErr(d.Stderr)
 	root.SetArgs(args)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
+	root.Version = d.Version // --version prints the same line as `pgairlock version`
+	root.SetVersionTemplate("pgairlock {{.Version}}\n")
 	root.AddCommand(&cobra.Command{Use: "version", Short: "Print the version", Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			_, err := fmt.Fprintln(c.OutOrStdout(), "pgairlock", d.Version)
