@@ -28,7 +28,13 @@ j="$(jq '.statusCheckRollup |= (
 labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .isDraft <<<"$j")" == "false" ]] || { echo "refuse: draft"; exit 1; }
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
-bad="$(jq -r '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))] | length' <<<"$j")"
+# A trusted maintainer marker (posted after a documented triage, W10/W11) overrides a failed AI review run only;
+# every other check must still be green.
+trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
+n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
+      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
+bad="$(jq -r --argjson override "$n" '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))
+      | select(($override > 0 and ((.name // .context) | test("^(ai-review|ai-review prepare|claude-review)$"))) | not)] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
 # Branch rulesets are unavailable for private repositories on the free plan, so required checks are enforced here.
 required=("build + unit" "integration (postgres 17)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
@@ -41,13 +47,13 @@ done
 #   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
 # A push after review invalidates them. Maintainer policy (since v0.1): one Codex review is the gate for every change;
 # a second-reviewer marker is accepted as information but never replaces the Codex approval.
-trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
-n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
-      | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
 # Change type comes from exactly one maintainer-set label change:{reuse,combine,expand,new}.
 ct="$(jq -r '[.labels[].name | select(startswith("change:"))] | join(",")' <<<"$j")"
 [[ "$ct" =~ ^change:(reuse|combine|expand|new)$ ]] || { echo "refuse: exactly one change:* label required (have '${ct}')"; exit 1; }
-(( n >= 1 )) || { echo "refuse: needs a trusted Codex approval for head $head_sha"; exit 1; }
+# Since #114 the review runs in CI: a green `ai-review` check on the head (cross-family reviewer, W7) is the approval.
+# A trusted maintainer marker remains the explicit override after a documented triage (W10/W11).
+ai="$(jq '[.statusCheckRollup[] | select((.name // .context) == "ai-review") | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
+(( n >= 1 || ai >= 1 )) || { echo "refuse: needs a green ai-review check or a trusted review marker for head $head_sha"; exit 1; }
 # Bind the merge to the inspected commit: a push after inspection makes GitHub refuse the merge.
 # Stacked PRs: retarget children to this PR's base BEFORE the head branch is deleted, otherwise GitHub closes them
 # (and a closed PR whose head was later force-pushed cannot be reopened).
