@@ -111,7 +111,7 @@ func invariant(p proof.Proof, id string) proof.Invariant {
 }
 
 // R-AC6: a plain CREATE INDEX on the 1M-row table breaks the write budget
-// while holding the read budget.
+// while read probes cover the build window and stay within the read budget.
 func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "CREATE INDEX ON customer_interactions (kind);\n")
 	if p.Verdict != proof.VerdictRed {
@@ -120,8 +120,37 @@ func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusBroken {
 		t.Fatalf("write budget invariant %+v, want broken", inv)
 	}
-	if inv := invariant(p, "read_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
-		t.Fatalf("read budget invariant %+v, want held", inv)
+	// SHARE blocks writes, not reads, so the plan requires no read invariant.
+	// RecordProbeIn emits probe_gap for incomplete migration-window coverage.
+	performanceIDs := make(map[string]bool)
+	for _, trial := range p.Trials {
+		if trial.Kind == proof.TrialPerformance {
+			for _, id := range trial.ObservationIDs {
+				performanceIDs[id] = true
+			}
+		}
+	}
+	readStallFound := false
+	for _, o := range p.Observations {
+		if !performanceIDs[o.ID] || o.Subject != "public.customer_interactions" || o.Probe != proof.ProbeRead {
+			continue
+		}
+		switch o.Type {
+		case "probe_error", "probe_gap":
+			t.Fatalf("read probes must cover the build window without errors or gaps: %+v", o)
+		case "probe_stall_ms":
+			if o.Value == nil || o.Error != "" || o.LowerBound {
+				t.Fatalf("read probe max stall must be measured: %+v", o)
+			}
+			stall, err := strconv.ParseFloat(o.Value.String(), 64)
+			if err != nil || !(stall >= 0 && stall <= 200) {
+				t.Fatalf("read probe max stall %s ms, want within 200 ms (parse error: %v)", o.Value.String(), err)
+			}
+			readStallFound = true
+		}
+	}
+	if !readStallFound {
+		t.Fatal("missing performance-trial read probe series for public.customer_interactions")
 	}
 	if inv := invariant(p, "rows_preserved.public.customer_interactions"); inv.Status != proof.StatusHeld {
 		t.Fatalf("rows_preserved %+v", inv)

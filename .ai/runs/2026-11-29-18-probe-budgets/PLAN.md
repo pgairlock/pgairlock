@@ -28,3 +28,12 @@ Issue: #18 (T18.1, T18.2)   Spec: .ai/specs/2026-11-28-rehearsal.md   Branch: te
 ## Friction log
 - No integration DSN is available; database tests will not be run.
 - Default Go build cache was blocked by the sandbox; checks used a temporary GOCACHE.
+
+## PR #138 correction agreement
+- Goal/scope: enforce T18.1 through performance-trial read observations for public.customer_interactions: a measured maximum within 200 ms and no probe errors or coverage gaps.
+- Out of scope: changing the operation plan, required invariants, engine behavior or the concurrent-index test.
+- Success/proof: integration-tag vet passes; inspect the assertion against RecordProbeIn's missing-series and migration-window gap observations.
+- RED evidence: CI on c4e6124 failed at the read invariant assertion because plain CREATE INDEX requires only the write stall invariant (SHARE blocks writes).
+- Runtime verification limitation: no configured integration DSN and local lab port 55432 is unavailable.
+- GREEN (static): go vet -tags integration ./... passed with a temporary GOCACHE; targeted integration test compiled but skipped (PGAIRLOCK_TEST_DSN not set).
+- PASS: private-reference gate, agent checks and git diff --check. Assertions now require a measured read maximum in the performance trial and reject read errors, lower bounds and coverage gaps.
