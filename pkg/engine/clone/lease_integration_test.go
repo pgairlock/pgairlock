@@ -221,10 +221,14 @@ func TestLease_StaleHolderFencedFromAdmin(t *testing.T) {
 	cfg2.Hooks = Hooks{}
 	var w1Left atomic.Int64
 	w1Left.Store(-1)
-	cfg2.Hooks.BeforeTakeoverUpdate = func() {
+	cfg2.Hooks.BeforeTakeoverUpdate = func() error {
 		var n int64
-		_ = a.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1`, cfg1.appName()).Scan(&n)
+		// A failed read must fail the takeover, never count as "no backends left".
+		if err := a.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1`, cfg1.appName()).Scan(&n); err != nil {
+			return fmt.Errorf("sample W1 backends: %w", err)
+		}
 		w1Left.Store(n)
+		return nil
 	}
 
 	w1, err := Acquire(ctx, cfg1)

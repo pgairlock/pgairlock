@@ -35,6 +35,11 @@ import (
 var (
 	ErrLeaseLost    = errors.New("lease_lost")
 	ErrLeaseTimeout = errors.New("lease_timeout")
+	// ErrCloneExists: CreateClone found a database with that name already
+	// (duplicate_database). It is not ours, so nothing is recorded.
+	ErrCloneExists = errors.New("clone_exists")
+	// ErrCloneRecorded: this lease already records a clone; drop it first.
+	ErrCloneRecorded = errors.New("clone_already_recorded")
 )
 
 // Defaults (placeholders until calibrated).
@@ -68,7 +73,7 @@ type Config struct {
 type Hooks struct {
 	AfterValidate        func()                         // inside Step, after validation, before the first heartbeat
 	BeforeHeartbeat      func()                         // before every periodic heartbeat (may block)
-	BeforeTakeoverUpdate func()                         // after the advisory lock, before the conditional update
+	BeforeTakeoverUpdate func() error                   // after the advisory lock, before the conditional update; an error aborts the takeover
 	AfterTakeoverUpdate  func(pendingDrop string) error // after the update, before dropping pending_drop
 }
 
@@ -129,7 +134,8 @@ CREATE TABLE IF NOT EXISTS pgairlock_clone_leases (
   acquired_at   timestamptz,
   heartbeat_at  timestamptz,
   expires_at    timestamptz NOT NULL DEFAULT '-infinity'
-)`
+);
+ALTER TABLE pgairlock_clone_leases ADD COLUMN IF NOT EXISTS clone_oid bigint, ADD COLUMN IF NOT EXISTS pending_oid bigint`
 
 func (c *Config) open(ctx context.Context) (*pgx.Conn, error) {
 	conn, err := c.Connect(ctx)
@@ -302,7 +308,9 @@ func (l *Lease) claim(ctx context.Context) (retry bool, err error) {
 		return true, ErrLeaseTimeout // live holder between steps: wait
 	}
 	if l.cfg.Hooks.BeforeTakeoverUpdate != nil {
-		l.cfg.Hooks.BeforeTakeoverUpdate()
+		if err := l.cfg.Hooks.BeforeTakeoverUpdate(); err != nil {
+			return false, err
+		}
 	}
 	token, pending, err := takeoverUpdate(ctx, l.lock, l.cfg.Server, l.cfg.Holder, observed, l.cfg.TTL)
 	if err != nil {
@@ -310,11 +318,11 @@ func (l *Lease) claim(ctx context.Context) (retry bool, err error) {
 	}
 	l.token = token
 	if l.cfg.Hooks.AfterTakeoverUpdate != nil {
-		if err := l.cfg.Hooks.AfterTakeoverUpdate(pending); err != nil {
+		if err := l.cfg.Hooks.AfterTakeoverUpdate(pending.name); err != nil {
 			return false, err
 		}
 	}
-	if pending != "" {
+	if pending.name != "" {
 		if err := l.dropPending(ctx, pending); err != nil {
 			return false, err
 		}
@@ -324,30 +332,67 @@ func (l *Lease) claim(ctx context.Context) (retry bool, err error) {
 
 // takeoverUpdate is the single conditional update of the protocol: exactly one
 // racer that observed token `observed` wins.
-func takeoverUpdate(ctx context.Context, conn *pgx.Conn, server, holder string, observed int64, ttl time.Duration) (int64, string, error) {
+func takeoverUpdate(ctx context.Context, conn *pgx.Conn, server, holder string, observed int64, ttl time.Duration) (int64, pendingClone, error) {
 	var token int64
 	var pending *string
+	var oid *int64
 	err := conn.QueryRow(ctx, `UPDATE pgairlock_clone_leases SET fencing_token = nextval('pgairlock_lease_fence'),
-		holder_run = $2, pending_drop = coalesce(clone_name, pending_drop), clone_name = NULL,
+		holder_run = $2,
+		pending_drop = CASE WHEN clone_name IS NOT NULL THEN clone_name ELSE pending_drop END,
+		pending_oid = CASE WHEN clone_name IS NOT NULL THEN clone_oid ELSE pending_oid END,
+		clone_name = NULL, clone_oid = NULL,
 		acquired_at = now(), heartbeat_at = now(), expires_at = now() + make_interval(secs => $4)
 		WHERE server = $1 AND fencing_token = $3 AND (holder_run IS NULL OR expires_at <= now())
-		RETURNING fencing_token, pending_drop`, server, holder, observed, ttl.Seconds()).Scan(&token, &pending)
+		RETURNING fencing_token, pending_drop, pending_oid`, server, holder, observed, ttl.Seconds()).Scan(&token, &pending, &oid)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, "", ErrLeaseLost
+		return 0, pendingClone{}, ErrLeaseLost
 	}
 	if err != nil {
-		return 0, "", err
+		return 0, pendingClone{}, err
 	}
 	if pending == nil {
-		return token, "", nil
+		return token, pendingClone{}, nil
 	}
-	return token, *pending, nil
+	return token, pendingClone{name: *pending, oid: oid}, nil
 }
 
-// dropPending drops the previous holder's recorded clone under our token and clears pending_drop.
-func (l *Lease) dropPending(ctx context.Context, name string) error {
-	if !strings.HasPrefix(name, Prefix) {
-		return l.fenced(ctx, `UPDATE pgairlock_clone_leases SET pending_drop = NULL WHERE server = $1 AND fencing_token = $2`)
+// pendingClone is the previous holder's recorded clone: its name and the OID
+// that holder created it with (nil for a row recorded without one).
+type pendingClone struct {
+	name string
+	oid  *int64
+}
+
+// currentOID returns the OID a database name has now (nil when it does not exist).
+func currentOID(ctx context.Context, c *pgx.Conn, name string) (*int64, error) {
+	var oid int64
+	err := c.QueryRow(ctx, `SELECT oid::bigint FROM pg_database WHERE datname = $1`, name).Scan(&oid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &oid, nil
+}
+
+// dropPending drops the previous holder's recorded clone under our token and
+// clears pending_drop. It drops only a name that still has the OID the previous
+// holder created: a database recreated under that name by anyone else, or a
+// record without an OID, is left alone (reported by Leftovers) and the record
+// is cleared.
+func (l *Lease) dropPending(ctx context.Context, pc pendingClone) error {
+	const clear = `UPDATE pgairlock_clone_leases SET pending_drop = NULL, pending_oid = NULL WHERE server = $1 AND fencing_token = $2`
+	name := pc.name
+	if !strings.HasPrefix(name, Prefix) || pc.oid == nil {
+		return l.fenced(ctx, clear)
+	}
+	cur, err := currentOID(ctx, l.lab, name)
+	if err != nil {
+		return err
+	}
+	if cur == nil || *cur != *pc.oid {
+		return l.fenced(ctx, clear) // gone, or not the database the lease created
 	}
 	if _, err := l.lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("clone: drop pending %s: %w", name, err)
@@ -359,7 +404,7 @@ func (l *Lease) dropPending(ctx context.Context, name string) error {
 	if exists {
 		return fmt.Errorf("clone: pending clone %s still exists after drop", name)
 	}
-	return l.fenced(ctx, `UPDATE pgairlock_clone_leases SET pending_drop = NULL WHERE server = $1 AND fencing_token = $2`)
+	return l.fenced(ctx, clear)
 }
 
 // fenced runs one committed statement on the lock connection that must match our token.
@@ -484,18 +529,51 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 		if err != nil {
 			return err
 		}
-		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = $3 WHERE server = $1 AND fencing_token = $2`, name); err != nil {
+		if rec, _, err := l.recorded(ctx); err != nil {
 			return err
+		} else if rec != nil {
+			return fmt.Errorf("%w: %q", ErrCloneRecorded, *rec)
 		}
+		// Create first, record after: the lease records only a database this
+		// call created. duplicate_database means the name is someone else's.
 		start := time.Now()
 		if _, err := lab.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+
 			pgx.Identifier{template}.Sanitize()+" STRATEGY FILE_COPY"); err != nil {
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && pe.Code == "42P04" {
+				return fmt.Errorf("%w: %q", ErrCloneExists, name)
+			}
 			return fmt.Errorf("clone: create %s: %w", name, err)
 		}
 		c = Clone{Name: name, Template: template, Duration: time.Since(start)}
-		return lab.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, name).Scan(&c.OID)
+		if err := lab.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, name).Scan(&c.OID); err != nil {
+			return err
+		}
+		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = $3, clone_oid = $4
+			WHERE server = $1 AND fencing_token = $2 AND clone_name IS NULL`, name, int64(c.OID)); err != nil {
+			// Not recorded (lease lost): drop the database this call created, by OID.
+			if cur, cerr := currentOID(ctx, lab, name); cerr == nil && cur != nil && *cur == int64(c.OID) {
+				_, _ = lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+			}
+			return err
+		}
+		return nil
 	})
 	return c, err
+}
+
+// recorded returns the clone name and OID recorded under this lease's token.
+func (l *Lease) recorded(ctx context.Context) (*string, *int64, error) {
+	var name *string
+	var oid *int64
+	l.conn.Lock()
+	err := l.lock.QueryRow(ctx, `SELECT clone_name, clone_oid FROM pgairlock_clone_leases WHERE server = $1 AND fencing_token = $2`,
+		l.cfg.Server, l.token).Scan(&name, &oid)
+	l.conn.Unlock()
+	if err != nil {
+		return nil, nil, ErrLeaseLost
+	}
+	return name, oid, nil
 }
 
 // DropClone drops the clone recorded under this lease and clears clone_name.
@@ -504,21 +582,24 @@ func (l *Lease) DropClone(ctx context.Context, name string) error {
 		return err
 	}
 	return l.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
-		var recorded *string
-		l.conn.Lock()
-		err := l.lock.QueryRow(ctx, `SELECT clone_name FROM pgairlock_clone_leases WHERE server = $1 AND fencing_token = $2`,
-			l.cfg.Server, l.token).Scan(&recorded)
-		l.conn.Unlock()
+		recorded, oid, err := l.recorded(ctx)
 		if err != nil {
-			return ErrLeaseLost
+			return err
 		}
-		if recorded == nil || *recorded != name {
+		if recorded == nil || *recorded != name || oid == nil {
 			return fmt.Errorf("%w: %q is not the clone recorded under this lease", ErrNotLeaseHolder, name)
+		}
+		cur, err := currentOID(ctx, lab, name)
+		if err != nil {
+			return err
+		}
+		if cur != nil && *cur != *oid {
+			return fmt.Errorf("%w: %q now has OID %d, this lease created OID %d", ErrNotLeaseHolder, name, *cur, *oid)
 		}
 		if _, err := lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
 			return fmt.Errorf("clone: drop %s: %w", name, err)
 		}
-		return l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = NULL WHERE server = $1 AND fencing_token = $2`)
+		return l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = NULL, clone_oid = NULL WHERE server = $1 AND fencing_token = $2`)
 	})
 }
 
