@@ -24,22 +24,45 @@ case_ fail "findings missing" "{\"reviewed_sha\":\"$H\",\"state\":\"pass\"}" rev
 case_ fail "unknown severity" "$(out $H "$(f critical '"a.go"' 1)")" review "$tmp/in" $H
 case_ fail "reviewed another SHA" "$(out 2222222222222222222222222222222222222222 '')" review "$tmp/in" $H
 case_ fail "model says pass, code sees a located blocker" "{\"reviewed_sha\":\"$H\",\"state\":\"pass\",\"findings\":[$(f blocker '"a.go"' 1)]}" review "$tmp/in" $H
+# Schema: every required field present (null allowed where the schema allows it), no unknown property.
+g() { printf '{"id":"f1","rule":"8","severity":"blocker",%s"problem":"p","scenario":"s","fix":"x"}' "$1"; }
+case_ fail "blocker without the file field" "$(out $H "$(g '"line_start":3,')")" review "$tmp/in" $H
+case_ fail "blocker without the line_start field" "$(out $H "$(g '"file":"a.go",')")" review "$tmp/in" $H
+case_ fail "blocker without file and line_start fields" "$(out $H "$(g '')")" review "$tmp/in" $H
+case_ fail "finding without a fix" "$(out $H '{"id":"f1","rule":"8","severity":"major","file":null,"line_start":null,"problem":"p","scenario":"s"}')" review "$tmp/in" $H
+case_ fail "state missing" "{\"reviewed_sha\":\"$H\",\"findings\":[]}" review "$tmp/in" $H
+case_ fail "unknown top-level property" "{\"reviewed_sha\":\"$H\",\"state\":\"pass\",\"findings\":[],\"verdict\":\"approve\"}" review "$tmp/in" $H
+case_ fail "unknown finding property" "$(out $H '{"id":"f1","rule":"8","severity":"major","file":null,"line_start":null,"problem":"p","scenario":"s","fix":"x","waived":true}')" review "$tmp/in" $H
+case_ fail "line_start below 1" "$(out $H "$(f major '"a.go"' 0)")" review "$tmp/in" $H
+mkdir -p "$tmp/noschema/scripts"; cp "$root/scripts/ai-review-gate.sh" "$tmp/noschema/scripts/"
+printf '%s' "$(out $H '')" > "$tmp/valid.json"
+if bash "$tmp/noschema/scripts/ai-review-gate.sh" review "$tmp/valid.json" $H >/dev/null 2>&1; then echo "FAIL schema file missing passes"; fail=1; else echo "ok   schema file missing"; fi
 
 # Claude-authored PR: the latest Codex Connector review on the head SHA must be APPROVED, or COMMENTED without P0/P1.
 cx='chatgpt-codex-connector[bot]'
 rv() { printf '{"id":%s,"user":{"login":"%s"},"commit_id":"%s","state":"%s","body":"%s"}' "$@"; }
 p1='![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat) stale proof accepted'
-case_ pass "codex approved on head" "[$(rv 1 "$cx" $H APPROVED '')]" codex "$tmp/in" $H
-case_ pass "codex commented without P0/P1" "[$(rv 1 "$cx" $H COMMENTED 'Didnt find any major issues. ![P2 Badge](https://img.shields.io/badge/P2-yellow)')]" codex "$tmp/in" $H
+ok='Codex Review: no major issues found.'
+p0c='![P0 Badge](https://img.shields.io/badge/P0-red) data loss'
+case_ pass "codex approved on head with a body" "[$(rv 1 "$cx" $H APPROVED "$ok")]" codex "$tmp/in" $H
+case_ pass "codex commented without P0/P1" "[$(rv 1 "$cx" $H COMMENTED 'Suggestions. ![P2 Badge](https://img.shields.io/badge/P2-yellow)')]" codex "$tmp/in" $H
+case_ fail "codex approved with an empty body" "[$(rv 1 "$cx" $H APPROVED '')]" codex "$tmp/in" $H
+case_ fail "codex commented with a blank body" "[$(rv 1 "$cx" $H COMMENTED '  ')]" codex "$tmp/in" $H
+case_ fail "codex review without a body field" "[{\"id\":1,\"user\":{\"login\":\"$cx\"},\"commit_id\":\"$H\",\"state\":\"COMMENTED\"}]" codex "$tmp/in" $H
+case_ fail "codex could not complete the review" "[$(rv 1 "$cx" $H COMMENTED 'Codex could not complete this review. Try again later.')]" codex "$tmp/in" $H
+case_ fail "codex hit an error" "[$(rv 1 "$cx" $H COMMENTED 'Something went wrong while reviewing.')]" codex "$tmp/in" $H
+case_ fail "codex approved with a P0 inline comment" "[$(rv 1 "$cx" $H APPROVED "$ok\\n$p0c")]" codex "$tmp/in" $H
 case_ fail "codex commented with a P1" "[$(rv 1 "$cx" $H COMMENTED "$p1")]" codex "$tmp/in" $H
-case_ fail "codex commented with a P0" "[$(rv 1 "$cx" $H COMMENTED '![P0 Badge](https://img.shields.io/badge/P0-red)')]" codex "$tmp/in" $H
-case_ fail "codex requested changes" "[$(rv 1 "$cx" $H CHANGES_REQUESTED '')]" codex "$tmp/in" $H
-case_ fail "codex review dismissed" "[$(rv 1 "$cx" $H DISMISSED '')]" codex "$tmp/in" $H
-case_ fail "codex review without a state" "[{\"id\":1,\"user\":{\"login\":\"$cx\"},\"commit_id\":\"$H\",\"body\":\"\"}]" codex "$tmp/in" $H
-case_ fail "codex review with an unknown state" "[$(rv 1 "$cx" $H PENDING '')]" codex "$tmp/in" $H
-case_ fail "latest codex review has a P1, older approved" "[$(rv 1 "$cx" $H APPROVED ''),$(rv 2 "$cx" $H COMMENTED "$p1")]" codex "$tmp/in" $H
+case_ fail "codex commented with a P0" "[$(rv 1 "$cx" $H COMMENTED "$p0c")]" codex "$tmp/in" $H
+case_ fail "codex requested changes" "[$(rv 1 "$cx" $H CHANGES_REQUESTED "$ok")]" codex "$tmp/in" $H
+case_ fail "codex review dismissed" "[$(rv 1 "$cx" $H DISMISSED "$ok")]" codex "$tmp/in" $H
+case_ fail "codex review without a state" "[{\"id\":1,\"user\":{\"login\":\"$cx\"},\"commit_id\":\"$H\",\"body\":\"$ok\"}]" codex "$tmp/in" $H
+case_ fail "codex review with an unknown state" "[$(rv 1 "$cx" $H PENDING "$ok")]" codex "$tmp/in" $H
+case_ fail "latest codex review has a P1, older approved" "[$(rv 1 "$cx" $H APPROVED "$ok"),$(rv 2 "$cx" $H COMMENTED "$p1")]" codex "$tmp/in" $H
+case_ fail "older codex review on head has a P1, latest clean" "[$(rv 1 "$cx" $H COMMENTED "$p1"),$(rv 2 "$cx" $H APPROVED "$ok")]" codex "$tmp/in" $H
+case_ pass "P1 on an older SHA, clean review on head" "[$(rv 1 "$cx" 2222 COMMENTED "$p1"),$(rv 2 "$cx" $H APPROVED "$ok")]" codex "$tmp/in" $H
 case_ fail "codex review on an older SHA only" "[$(rv 1 "$cx" 2222 APPROVED '')]" codex "$tmp/in" $H
-case_ fail "approval on head by someone else" "[$(rv 1 'pgairlock-claude-b[bot]' $H APPROVED '')]" codex "$tmp/in" $H
+case_ fail "approval on head by someone else" "[$(rv 1 'pgairlock-claude-b[bot]' $H APPROVED "$ok")]" codex "$tmp/in" $H
 case_ fail "no reviews" '[]' codex "$tmp/in" $H
 case_ fail "reviews not JSON" 'oops' codex "$tmp/in" $H
 
@@ -65,6 +88,11 @@ case_ fail "check run without a workflow run" "$(ev "$(cr 11 101 completed '"suc
 case_ fail "success from another app" "$(ev "$(cr 11 101 completed '"success"' other-app)" "$(wr 2 101)")" evidence "$tmp/in" $H
 case_ fail "no ai-review run" '{"check_runs":[],"workflow_runs":[]}' evidence "$tmp/in" $H
 case_ fail "evidence not JSON" 'oops' evidence "$tmp/in" $H
+
+# merge_group fails closed until the merge queue is enabled (W6).
+case_ fail "merge group" - merge-group
+mg="$(bash "$root/scripts/ai-review-gate.sh" merge-group 2>&1)"
+if [[ "$mg" == *"merge queue not enabled for ai-review yet"* ]]; then echo "ok   merge group message"; else echo "FAIL merge group message"; fail=1; fi
 
 # Diff and author family.
 case_ fail "empty diff" $'\n \n' diff "$tmp/in"

@@ -128,8 +128,6 @@ jobs:
           REVIEW: ${{ needs.claude-review.outputs.review }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MG_BASE: ${{ github.event.merge_group.base_sha }}
-          MG_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           gate=scripts/ai-review-gate.sh; t="$RUNNER_TEMP"; R="$GITHUB_REPOSITORY"
           evidence() {  # all ai-review check runs for $1 plus the workflow runs they belong to; the current run is excluded
@@ -143,14 +141,8 @@ jobs:
           {
             case "$EVENT" in
               merge_group)
-                # No model call: every PR in the group needs a successful ai-review for its exact head SHA (W7).
-                gh api "repos/$R/compare/$MG_BASE...$MG_HEAD" --jq '.commits[].commit.message | split("\n")[0]' > "$t/subjects" \
-                  && [[ -s "$t/subjects" ]] || { echo "ai-review: cannot list merge group commits"; exit 1; }
-                while IFS= read -r s; do
-                  [[ "$s" =~ \(#([0-9]+)\)$ ]] || { echo "ai-review: no PR number in '$s'"; exit 1; }
-                  n="${BASH_REMATCH[1]}"; sha="$(gh api "repos/$R/pulls/$n" --jq .head.sha)" || exit 1
-                  echo "PR #$n head $sha"; evidence "$sha" || exit 1
-                done < "$t/subjects" ;;
+                # Fails closed until the merge queue is enabled (W6); then: evidence for every PR head in the group (W7).
+                "$gate" merge-group ;;
               *)
                 if [[ "$FAMILY" == claude ]]; then
                   # Codex puts P0/P1 badges in inline comments; append each review's comment bodies to its body.
