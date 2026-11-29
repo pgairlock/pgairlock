@@ -74,6 +74,20 @@ func TestComputeVerdict(t *testing.T) {
 		{"no required invariants", func(p *Proof) {
 			p.Invariants[0].Required = false
 		}, VerdictAmber},
+		// A statement the planner does not understand requires
+		// statement_understood. No evidence can satisfy it, so the proof is
+		// amber, never green, whether the invariant is undeclared or declared
+		// as held with evidence.
+		{"not-understood statement, invariant undeclared", func(p *Proof) {
+			p.Change.Statements[0].Operation = "unknown"
+			p.Change.Statements[0].Requires = append(p.Change.Statements[0].Requires, "statement_understood")
+		}, VerdictAmber},
+		{"not-understood statement, invariant declared held", func(p *Proof) {
+			p.Change.Statements[0].Operation = "unknown"
+			p.Change.Statements[0].Requires = append(p.Change.Statements[0].Requires, "statement_understood")
+			p.Invariants = append(p.Invariants, Invariant{ID: "statement_understood.public.t", Required: true,
+				Status: StatusHeld, Evidence: []string{"O-2"}})
+		}, VerdictAmber},
 
 		// optional invariants do not decide the color
 		{"optional invariant broken stays green", func(p *Proof) {

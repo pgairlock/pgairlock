@@ -199,6 +199,7 @@ type ChangeRequest struct {
 	ID          string              `json:"id"`
 	Project     string              `json:"project"`
 	Title       string              `json:"title,omitempty"`
+	Intent      string              `json:"intent,omitempty"` // metadata only, not a manifest input
 	Author      Author              `json:"author"`
 	Status      string              `json:"status"`
 	Files       []ChangeRequestFile `json:"files"`
