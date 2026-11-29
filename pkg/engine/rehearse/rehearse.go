@@ -1065,8 +1065,20 @@ func ident(table string) string { return attack.QuoteTable(table) }
 // previous holder recorded (by name and OID). Databases with this change's
 // prefix that are still there were never recorded as ours: report them and
 // stop, never drop them (clone.Leftovers is report-only).
+//
+// clone.Leftovers takes the clone advisory lock this lease already holds, so
+// the same report-only listing runs on the lease's lab connection.
 func (r *run) checkLeftovers(ctx context.Context) error {
-	left, err := clone.Leftovers(ctx, r.o.Admin, r.prefix)
+	var left []string
+	err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		rows, err := lab.Query(ctx, `SELECT datname FROM pg_database
+			WHERE left(datname, length($1)) = $1 AND NOT datistemplate ORDER BY datname`, r.prefix)
+		if err != nil {
+			return err
+		}
+		left, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("rehearse: leftovers: %w", err)
 	}
