@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/store/storetest"
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/lab/labtest"
@@ -214,41 +215,91 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	cli := func(name string, stdin string, args ...string) (string, int) {
+	// cli runs a command, requires the exit code and records stdout and stderr.
+	cli := func(name, stdin string, wantCode int, args ...string) (stdout, stderr string) {
 		t.Helper()
 		var out, errb bytes.Buffer
 		code := Run(ctx, args, Deps{Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, OSUser: "op", Getenv: getenv})
 		lk.add(name+" stdout", out.String())
 		lk.add(name+" stderr", errb.String())
-		return out.String(), code
+		if code != wantCode {
+			t.Fatalf("%s: exit %d, want %d\nstdout:\n%s\nstderr:\n%s", name, code, wantCode, out.String(), errb.String())
+		}
+		return out.String(), errb.String()
+	}
+	// envOf parses a JSON envelope and requires ok, or the error code and a message fragment.
+	envOf := func(name, s string, wantOK bool, errCode, errMsg string) map[string]any {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			t.Fatalf("%s: not a JSON envelope: %v\n%s", name, err, s)
+		}
+		if ok, _ := m["ok"].(bool); ok != wantOK {
+			t.Fatalf("%s: ok=%v, want %v\n%s", name, m["ok"], wantOK, s)
+		}
+		if !wantOK {
+			e, _ := m["error"].(map[string]any)
+			if e["code"] != errCode || !strings.Contains(fmt.Sprint(e["message"]), errMsg) {
+				t.Fatalf("%s: error %v, want code %s with %q", name, e, errCode, errMsg)
+			}
+		}
+		return m
+	}
+	data := func(m map[string]any) map[string]any { d, _ := m["data"].(map[string]any); return d }
+	num := func(v any) int64 { f, _ := v.(float64); return int64(f) }
+	isSARIF := func(name, s string) {
+		t.Helper()
+		var v struct {
+			Version string            `json:"version"`
+			Runs    []json.RawMessage `json:"runs"`
+		}
+		if err := json.Unmarshal([]byte(s), &v); err != nil || v.Version != "2.1.0" || len(v.Runs) != 1 {
+			t.Fatalf("%s: not a SARIF 2.1.0 log (%v):\n%s", name, err, s)
+		}
+	}
+	isGreenProof := func(name, s string) {
+		t.Helper()
+		var v struct {
+			Verdict      string            `json:"verdict"`
+			Observations []json.RawMessage `json:"observations"`
+		}
+		if err := json.Unmarshal([]byte(s), &v); err != nil || v.Verdict != "green" || len(v.Observations) == 0 {
+			t.Fatalf("%s: not a green proof with observations (%v):\n%.2000s", name, err, s)
+		}
+	}
+	isMarkdownProof := func(name, s string) {
+		t.Helper()
+		if !strings.HasPrefix(s, "<!-- pgairlock-proof -->") || !strings.Contains(s, "GREEN") {
+			t.Fatalf("%s: not a green Markdown proof:\n%s", name, s)
+		}
 	}
 
 	// Admin setup on the state database.
-	if _, code := cli("admin migrate", "", "admin", "migrate"); code != 0 {
-		t.Fatalf("admin migrate exit %d", code)
+	cli("admin migrate", "", 0, "admin", "migrate")
+	if out, _ := cli("admin team create", "", 0, "admin", "team", "create", "ops"); !strings.HasPrefix(out, "team ") {
+		t.Fatalf("team create: %q", out)
 	}
-	for _, args := range [][]string{
-		{"admin", "team", "create", "ops"},
-		{"admin", "project", "create", "ops", "shop"},
-	} {
-		if _, code := cli(strings.Join(args, " "), "", args...); code != 0 {
-			t.Fatalf("%v exit %d", args, code)
-		}
+	if out, _ := cli("admin project create", "", 0, "admin", "project", "create", "ops", "shop"); !strings.HasPrefix(out, "project ") {
+		t.Fatalf("project create: %q", out)
 	}
-	if _, code := cli("admin user create", userPW+"\n", "admin", "user", "create", "dba@example.com", "--password-stdin"); code != 0 {
-		t.Fatalf("user create exit %d", code)
+	if out, _ := cli("admin user create", userPW+"\n", 0, "admin", "user", "create", "dba@example.com", "--password-stdin"); !strings.HasPrefix(out, "user ") {
+		t.Fatalf("user create: %q", out)
 	}
-	if _, code := cli("admin member add", "", "admin", "member", "add", "dba@example.com", "ops", "--role", "dba"); code != 0 {
-		t.Fatalf("member add exit %d", code)
-	}
-	// The token is printed once by design; that output is not checked for it.
+	cli("admin member add", "", 0, "admin", "member", "add", "dba@example.com", "ops", "--role", "dba")
+	// The token is printed once by design: stdout must be exactly that token,
+	// which alone is exempt; stderr is scanned as is.
 	var tout, terr bytes.Buffer
 	if code := Run(ctx, []string{"admin", "token", "create", "--owner", "dba@example.com", "--project", "ops/shop", "--scope", "human"},
 		Deps{Stdout: &tout, Stderr: &terr, OSUser: "op", Getenv: getenv}); code != 0 {
 		t.Fatalf("token create exit %d: %s", code, terr.String())
 	}
-	token := strings.TrimSpace(tout.String())
+	token := strings.TrimSuffix(tout.String(), "\n")
+	if !strings.HasPrefix(token, auth.TokenPrefix) || strings.ContainsAny(token, " \n") || len(token) < len(auth.TokenPrefix)+32 {
+		t.Fatalf("admin token create stdout is not one token: %q", tout.String())
+	}
 	lk.secrets["API token"] = token
+	lk.add("admin token create stdout (issued token removed)", strings.Replace(tout.String(), token, "", 1))
+	lk.add("admin token create stderr", terr.String())
 
 	// startServe runs serve with getenv; stop shuts it down and records its output.
 	startServe := func(name string, getenv func(string) string) (base string, stop func()) {
@@ -277,7 +328,10 @@ func TestSecrets_NeverLeak(t *testing.T) {
 			stopped = true
 			cancel()
 			select {
-			case <-done:
+			case code := <-done:
+				if code != 0 {
+					t.Errorf("%s exit %d: %s", name, code, serr.String())
+				}
 			case <-time.After(10 * time.Second):
 				t.Errorf("%s did not stop", name)
 			}
@@ -289,7 +343,8 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	}
 	base, stop := startServe("serve", getenv)
 
-	callAt := func(base, method, path string, body any, bearer string) (int, map[string]any) {
+	// request sends one API request and returns the status, the headers and the body (not recorded).
+	request := func(base, method, path string, body any, bearer string) (int, string, string) {
 		t.Helper()
 		var rd io.Reader
 		if body != nil {
@@ -309,87 +364,108 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		var hdr strings.Builder
 		_ = r.Header.Write(&hdr)
-		lk.add(method+" "+path+" response", hdr.String()+"\n"+string(raw))
-		var m map[string]any
-		_ = json.Unmarshal(raw, &m)
-		return r.StatusCode, m
+		return r.StatusCode, hdr.String(), string(raw)
 	}
-	call := func(method, path string, body any, bearer string) (int, map[string]any) {
+	// callAt records the response and requires the status and the envelope
+	// (ok for 2xx, else errCode).
+	callAt := func(base, method, path string, body any, bearer string, wantStatus int, errCode string) map[string]any {
 		t.Helper()
-		return callAt(base, method, path, body, bearer)
+		status, hdr, raw := request(base, method, path, body, bearer)
+		name := fmt.Sprintf("%s %s → %d", method, path, status)
+		lk.add(name+" response", hdr+"\n"+raw)
+		if status != wantStatus {
+			t.Fatalf("%s, want %d:\n%s", name, wantStatus, raw)
+		}
+		return envOf(name, raw, wantStatus < 300, errCode, "")
 	}
-	data := func(m map[string]any) map[string]any { d, _ := m["data"].(map[string]any); return d }
-	num := func(v any) int64 { f, _ := v.(float64); return int64(f) }
+	call := func(method, path string, body any, bearer string, wantStatus int, errCode string) map[string]any {
+		t.Helper()
+		return callAt(base, method, path, body, bearer, wantStatus, errCode)
+	}
 
 	// A session login with the user's password.
-	if code, m := call("POST", "/sessions", map[string]any{"email": "dba@example.com", "password": userPW}, ""); code != 200 {
-		t.Fatalf("login %d %v", code, m)
+	if m := call("POST", "/sessions", map[string]any{"email": "dba@example.com", "password": userPW}, "", 200, ""); data(m)["csrf_token"] == "" {
+		t.Fatalf("login: %v", m)
 	}
-	code, m := call("GET", "/projects", nil, token)
-	if code != 200 {
-		t.Fatalf("projects %d %v", code, m)
-	}
+	m := call("GET", "/projects", nil, token, 200, "")
 	projects, _ := m["data"].([]any)
 	if len(projects) != 1 {
 		t.Fatalf("projects %v", m)
 	}
 	pid := num(projects[0].(map[string]any)["id"])
 
-	// Connections: URL and keyword/value DSNs, an update, and a refused input.
+	// Connections: URL and keyword/value DSNs, an update, and refused inputs.
+	conns := fmt.Sprintf("/projects/%d/connections", pid)
 	urlDSN := "postgres://app_owner:" + connPW + "@db.example.internal:5432/app?sslmode=verify-full&sslpassword=" + sslPW
-	code, m = call("POST", fmt.Sprintf("/projects/%d/connections", pid), map[string]any{"env": "prod", "kind": "other", "dsn": urlDSN}, token)
-	if code != 201 || !strings.Contains(fmt.Sprint(data(m)["dsn"]), "***") {
-		t.Fatalf("create connection %d %v", code, m)
+	m = call("POST", conns, map[string]any{"env": "prod", "kind": "other", "dsn": urlDSN}, token, 201, "")
+	if got := data(m)["dsn"]; got != "postgres://app_owner:***@db.example.internal:5432/app?sslmode=verify-full&sslpassword=***" {
+		t.Fatalf("create connection: dsn %v", got)
 	}
 	connID := num(data(m)["id"])
 	kvDSN := "host=db2.example.internal user=app password='" + connPW2 + "' dbname=app"
-	if code, m = call("POST", fmt.Sprintf("/projects/%d/connections", pid), map[string]any{"env": "stage", "kind": "lab_target", "dsn": kvDSN}, token); code != 201 {
-		t.Fatalf("create kv connection %d %v", code, m)
+	if m = call("POST", conns, map[string]any{"env": "stage", "kind": "lab_target", "dsn": kvDSN}, token, 201, ""); data(m)["dsn"] != "host=db2.example.internal user=app password=*** dbname=app" {
+		t.Fatalf("create kv connection: dsn %v", data(m)["dsn"])
 	}
-	call("POST", fmt.Sprintf("/projects/%d/connections", pid), map[string]any{"env": "bad", "kind": "nope", "dsn": urlDSN}, token)
-	call("POST", fmt.Sprintf("/projects/%d/connections", pid), map[string]any{"env": "prod", "kind": "other", "dsn": urlDSN}, token) // duplicate env
-	call("POST", fmt.Sprintf("/projects/%d/connections", pid), map[string]any{"env": "broken", "kind": "other",
-		"dsn": "postgres://app:" + connPW + "@[bad"}, token) // does not parse
-	if code, m = call("PATCH", fmt.Sprintf("/connections/%d", connID), map[string]any{"dsn": strings.Replace(urlDSN, connPW, connPW2, 1)}, token); code != 200 {
-		t.Fatalf("update connection %d %v", code, m)
+	call("POST", conns, map[string]any{"env": "bad", "kind": "nope", "dsn": urlDSN}, token, 422, "invalid_input")
+	call("POST", conns, map[string]any{"env": "prod", "kind": "other", "dsn": urlDSN}, token, 422, "invalid_input") // duplicate env
+	if m = call("POST", conns, map[string]any{"env": "broken", "kind": "other", "dsn": "postgres://app:" + connPW + "@[bad"}, token, 201, ""); data(m)["dsn"] != "(DSN not shown: it does not parse)" {
+		t.Fatalf("unparsable DSN shown as %v", data(m)["dsn"])
 	}
-	if code, m = call("GET", fmt.Sprintf("/projects/%d/connections", pid), nil, token); code != 200 {
-		t.Fatalf("list connections %d %v", code, m)
+	if m = call("PATCH", fmt.Sprintf("/connections/%d", connID), map[string]any{"dsn": strings.Replace(urlDSN, connPW, connPW2, 1)}, token, 200, ""); !strings.Contains(fmt.Sprint(data(m)["dsn"]), "app_owner:***@") {
+		t.Fatalf("update connection: dsn %v", data(m)["dsn"])
 	}
-	// A token minted over the API is returned once by design; it must not appear anywhere else.
-	code, m = call("POST", fmt.Sprintf("/projects/%d/tokens", pid), map[string]any{"scope": "agent:propose", "expires_in_hours": 1}, token)
-	if code != 201 {
-		t.Fatalf("create token %d %v", code, m)
+	if list, _ := call("GET", conns, nil, token, 200, "")["data"].([]any); len(list) != 3 {
+		t.Fatalf("list connections: %v", list)
 	}
-	lk.outputs = lk.outputs[:len(lk.outputs)-1]
-	agentToken := fmt.Sprint(data(m)["token"])
+	// A token minted over the API is returned once, in data.token; only that
+	// value in that field is exempt, the rest of the response is scanned.
+	status, hdr, raw := request(base, "POST", fmt.Sprintf("/projects/%d/tokens", pid), map[string]any{"scope": "agent:propose", "expires_in_hours": 1}, token)
+	m = envOf("POST /projects/{id}/tokens", raw, true, "", "")
+	agentToken, _ := data(m)["token"].(string)
+	if status != 201 || !strings.HasPrefix(agentToken, auth.TokenPrefix) {
+		t.Fatalf("create token %d: %s", status, raw)
+	}
+	field := `"token":"` + agentToken + `"`
+	if strings.Count(raw, agentToken) != 1 || !strings.Contains(raw, field) {
+		t.Fatalf("create token: the token must appear once, in data.token:\n%s", raw)
+	}
 	lk.secrets["API token (agent)"] = agentToken
+	lk.add("POST /projects/{id}/tokens response (data.token removed)", hdr+"\n"+strings.Replace(raw, field, `"token":""`, 1))
 
 	// A change rehearsed on the lab by the agent, then read by the DBA.
 	v3 := "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN note text;\n"
-	code, m = call("POST", fmt.Sprintf("/projects/%d/changes", pid), map[string]any{"title": "add note",
-		"files": []map[string]any{{"kind": "V", "name": "V3__col.sql", "sql": v3, "transactional": true}}}, agentToken)
-	if code != 201 {
-		t.Fatalf("create change %d %v", code, m)
-	}
+	m = call("POST", fmt.Sprintf("/projects/%d/changes", pid), map[string]any{"title": "add note",
+		"files": []map[string]any{{"kind": "V", "name": "V3__col.sql", "sql": v3, "transactional": true}}}, agentToken, 201, "")
 	cid := num(data(m)["id"])
-	if code, m = call("POST", fmt.Sprintf("/changes/%d/lint", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken); code != 200 {
-		t.Fatalf("lint %d %v", code, m)
+	m = call("POST", fmt.Sprintf("/changes/%d/lint", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken, 200, "")
+	if status, _, raw := request(base, "POST", fmt.Sprintf("/changes/%d/rehearse", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken); status != 200 {
+		t.Fatalf("rehearse %d %s\nlogs:\n%s", status, raw, logs.String())
+	} else {
+		lk.add("POST /changes/{id}/rehearse response", raw)
+		envOf("rehearse", raw, true, "", "")
 	}
-	if code, m = call("POST", fmt.Sprintf("/changes/%d/rehearse", cid), map[string]any{"expected_version": num(data(m)["version"])}, agentToken); code != 200 {
-		t.Fatalf("rehearse %d %v\nlogs:\n%s", code, m, logs.String())
-	}
-	code, m = call("GET", fmt.Sprintf("/changes/%d/proof", cid), nil, token)
-	if code != 200 {
-		t.Fatalf("proof %d %v", code, m)
-	}
+	m = call("GET", fmt.Sprintf("/changes/%d/proof", cid), nil, token, 200, "")
 	pb, _ := json.MarshalIndent(data(m)["proof"], "", "  ")
+	isGreenProof("served proof", string(pb))
+	lk.add("served proof.json", string(pb))
 	for _, p := range []string{fmt.Sprintf("/changes/%d", cid), fmt.Sprintf("/changes/%d/files", cid), fmt.Sprintf("/projects/%d/changes", pid),
-		fmt.Sprintf("/projects/%d/audit", pid), "/me", "/openapi.json", "/console/"} {
-		call("GET", p, nil, token)
+		fmt.Sprintf("/projects/%d/audit", pid), "/me"} {
+		call("GET", p, nil, token, 200, "")
 	}
-	call("GET", "/me", nil, "pgairlock_not_a_token")
-	call("GET", "/me", nil, agentToken)
+	if audit, _ := call("GET", fmt.Sprintf("/projects/%d/audit", pid), nil, token, 200, "")["data"].([]any); len(audit) == 0 {
+		t.Fatal("audit log is empty")
+	}
+	call("GET", "/me", nil, "pgal_not_a_token", 401, "unauthenticated")
+	if m = call("GET", "/me", nil, agentToken, 200, ""); data(m)["scope"] != "agent:propose" {
+		t.Fatalf("me (agent): %v", m)
+	}
+	for _, p := range []string{"/openapi.json", "/console/"} {
+		status, hdr, raw := request(base, "GET", p, nil, token)
+		lk.add("GET "+p+" response", hdr+"\n"+raw)
+		if status != 200 || len(raw) < 100 {
+			t.Fatalf("GET %s: %d %.200s", p, status, raw)
+		}
+	}
 
 	// The proof as served, rendered by the CLI.
 	dir := t.TempDir()
@@ -397,10 +473,16 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	if err := os.WriteFile(proofPath, pb, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lk.add("served proof.json", string(pb))
+	checkRender := map[string]func(string, string){"md": isMarkdownProof, "sarif": isSARIF, "json": isGreenProof}
 	for _, f := range []string{"md", "sarif", "json"} {
-		cli("prove --format "+f, "", "prove", "--proof", proofPath, "--format", f)
-		cli("prove --json --format "+f, "", "prove", "--json", "--proof", proofPath, "--format", f)
+		out, _ := cli("prove --format "+f, "", 0, "prove", "--proof", proofPath, "--format", f)
+		checkRender[f]("prove --format "+f, out)
+		out, _ = cli("prove --json --format "+f, "", 0, "prove", "--json", "--proof", proofPath, "--format", f)
+		d := data(envOf("prove --json --format "+f, out, true, "", ""))
+		if d["format"] != f || d["verdict"] != "green" {
+			t.Fatalf("prove --json --format %s: %v", f, d)
+		}
+		checkRender[f]("prove --json --format "+f+" content", fmt.Sprint(d["content"]))
 	}
 
 	// The local commands against the same lab: proof files and --json envelopes.
@@ -409,77 +491,120 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "out")
-	if _, code := cli("prove --json --out", "", "prove", "--json", "--out", out, "--lab-config", cfgPath, "--", v3Path); code != 0 {
-		t.Fatalf("prove --out exit %d: %v", code, lk.outputs[len(lk.outputs)-2:])
+	stdout, _ := cli("prove --json --out", "", 0, "prove", "--json", "--out", out, "--lab-config", cfgPath, "--", v3Path)
+	if d := data(envOf("prove --json --out", stdout, true, "", "")); d["verdict"] != "green" {
+		t.Fatalf("prove --json --out: %v", d)
 	}
-	for _, f := range []string{outProof, outMarkdown, outSARIF} {
+	for f, check := range map[string]func(string, string){outProof: isGreenProof, outMarkdown: isMarkdownProof, outSARIF: isSARIF} {
 		b, err := os.ReadFile(filepath.Join(out, f))
 		if err != nil {
 			t.Fatal(err)
 		}
+		check("prove --out "+f, string(b))
 		lk.add("prove --out "+f, string(b))
 	}
-	cli("rehearse --json", "", "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path)
-	cli("lint --json", "", "lint", "--json", v3Path)
-	cli("plan --json", "", "plan", "--json", v3Path)
+	stdout, _ = cli("rehearse --json", "", 0, "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path)
+	d := data(envOf("rehearse --json", stdout, true, "", ""))
+	pj, _ := json.Marshal(d["proof"])
+	isGreenProof("rehearse --json data.proof", string(pj))
+	stdout, _ = cli("lint --json", "", 0, "lint", "--json", v3Path)
+	if d := data(envOf("lint --json", stdout, true, "", "")); num(d["files"]) != 1 {
+		t.Fatalf("lint --json: %v", d)
+	}
+	stdout, _ = cli("plan --json", "", 0, "plan", "--json", v3Path)
+	envOf("plan --json", stdout, true, "", "")
 
-	// Error paths that carry a DSN.
+	// Error paths that carry a DSN: each must fail the intended way.
 	wrongPW := *lu
 	wrongPW.User = url.UserPassword(labRole, labPW+"-wrong")
-	cli("rehearse --json wrong lab password", "", "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path, "--lab-dsn", wrongPW.String())
-	notLab := "postgres://" + labRole + ":" + labPW + "@198.51.100.7:5432/postgres"
-	cli("rehearse --json not a lab", "", "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path, "--lab-dsn", notLab)
-	cli("rehearse --json unparsable lab DSN", "", "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path,
-		"--lab-dsn", "postgres://"+labRole+":"+labPW+"@127.0.0.1:"+lu.Port()+"/postgres?sslmode=bogus")
-	cli("rehearse --json unparsable keyword/value lab DSN", "", "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path,
-		"--lab-dsn", "host=127.0.0.1 port="+lu.Port()+" dbname=postgres user="+labRole+" password="+labPW+" sslmode=bogus")
-	cli("rehearse --json unparsable lab DSN, password parameter", "", "rehearse", "--json", "--lab-config", cfgPath, "--file", v3Path,
-		"--lab-dsn", "postgres://"+labRole+"@127.0.0.1:"+lu.Port()+"/postgres?password="+labPW+"&sslmode=bogus")
-	cli("prove --json wrong lab password", "", "prove", "--json", "--out", filepath.Join(dir, "out2"), "--lab-config", cfgPath,
-		"--lab-dsn", wrongPW.String(), "--", v3Path)
+	lab := []string{"--json", "--lab-config", cfgPath}
+	for _, c := range []struct {
+		name, dsn, code, msg string
+		exit                 int
+	}{
+		{"wrong lab password", wrongPW.String(), "environment", "password authentication failed", 5},
+		{"not a lab", "postgres://" + labRole + ":" + labPW + "@198.51.100.7:5432/postgres", "policy_refused", `refusing host "198.51.100.7"`, 4},
+		{"unparsable URL lab DSN", "postgres://" + labRole + ":" + labPW + "@127.0.0.1:" + lu.Port() + "/postgres?sslmode=bogus", "usage", "invalid lab DSN", 2},
+		{"unparsable keyword/value lab DSN", "host=127.0.0.1 port=" + lu.Port() + " dbname=postgres user=" + labRole + " password=" + labPW + " sslmode=bogus",
+			"usage", "invalid lab DSN", 2},
+		{"unparsable lab DSN, password parameter", "postgres://" + labRole + "@127.0.0.1:" + lu.Port() + "/postgres?password=" + labPW + "&sslmode=bogus",
+			"usage", "invalid lab DSN", 2},
+	} {
+		name := "rehearse --json " + c.name
+		stdout, _ := cli(name, "", c.exit, append([]string{"rehearse", "--file", v3Path, "--lab-dsn", c.dsn}, lab...)...)
+		envOf(name, stdout, false, c.code, c.msg)
+	}
+	stdout, _ = cli("prove --json wrong lab password", "", 5, append([]string{"prove", "--out", filepath.Join(dir, "out2"), "--lab-dsn", wrongPW.String()},
+		append(lab, "--", v3Path)...)...)
+	envOf("prove --json wrong lab password", stdout, false, "environment", "password authentication failed")
 	badState := "postgres://op:" + badStatePW + "@127.0.0.1:1/state?connect_timeout=2"
-	cli("serve unreachable state database", "", "serve", "--addr", "127.0.0.1:0", "--database-url", badState)
-	cli("admin unreachable state database", "", "admin", "team", "list", "--database-url", badState)
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"serve unreachable state database", []string{"serve", "--addr", "127.0.0.1:0", "--database-url", badState}},
+		{"admin unreachable state database", []string{"admin", "team", "list", "--database-url", badState}},
+	} {
+		if _, stderr := cli(c.name, "", 5, c.args...); !strings.Contains(stderr, "failed to connect to `user=op database=state`") {
+			t.Fatalf("%s: stderr %q", c.name, stderr)
+		}
+	}
 
 	// A rehearsal that fails inside the engine (the lab rejects the password):
-	// the server logs the error and answers 500.
+	// the server answers the documented 500 envelope and logs the error.
 	badEnv := map[string]string{}
 	for k, v := range env {
 		badEnv[k] = v
 	}
 	badEnv[EnvLabDSN] = wrongPW.String()
 	badBase, badStop := startServe("serve with a wrong lab password", func(k string) string { return badEnv[k] })
-	code, m = call("POST", fmt.Sprintf("/projects/%d/changes", pid), map[string]any{"title": "again",
-		"files": []map[string]any{{"kind": "V", "name": "V4__col.sql", "sql": v3, "transactional": true}}}, agentToken)
-	if code != 201 {
-		t.Fatalf("create change %d %v", code, m)
-	}
+	m = call("POST", fmt.Sprintf("/projects/%d/changes", pid), map[string]any{"title": "again",
+		"files": []map[string]any{{"kind": "V", "name": "V4__col.sql", "sql": v3, "transactional": true}}}, agentToken, 201, "")
 	cid2 := num(data(m)["id"])
-	code, m = callAt(badBase, "POST", fmt.Sprintf("/changes/%d/lint", cid2), map[string]any{"expected_version": num(data(m)["version"])}, agentToken)
-	if code != 200 {
-		t.Fatalf("lint %d %v", code, m)
+	m = callAt(badBase, "POST", fmt.Sprintf("/changes/%d/lint", cid2), map[string]any{"expected_version": num(data(m)["version"])}, agentToken, 200, "")
+	mark := len(logs.String())
+	m = callAt(badBase, "POST", fmt.Sprintf("/changes/%d/rehearse", cid2), map[string]any{"expected_version": num(data(m)["version"])}, agentToken, 500, "internal")
+	if e, _ := m["error"].(map[string]any); e["message"] != "internal error" {
+		t.Fatalf("failed rehearsal: %v", m)
 	}
-	if code, m = callAt(badBase, "POST", fmt.Sprintf("/changes/%d/rehearse", cid2), map[string]any{"expected_version": num(data(m)["version"])}, agentToken); code == 200 {
-		t.Fatalf("rehearse with a wrong lab password succeeded: %v", m)
+	failLogs := logs.String()[mark:]
+	reqID := fmt.Sprint(m["diagnostics"].(map[string]any)["request_id"])
+	if !strings.Contains(failLogs, `msg="request failed" request_id=`+reqID) || !strings.Contains(failLogs, "password authentication failed") {
+		t.Fatalf("the failed rehearsal was not logged with its request id; logs from the request on:\n%s", failLogs)
 	}
-	if !strings.Contains(logs.String(), "password authentication failed") {
-		t.Errorf("the failed rehearsal was not logged; logs:\n%s", logs.String())
-	}
+	lk.add("logs of the failed rehearsal", failLogs)
 	badStop()
 	stop()
 
-	// What the server stored: connections hold only the sealed DSN and its mask, the audit log no secret.
+	// What the server stored: connections hold only the sealed DSN and its
+	// mask, users an Argon2id hash, the other rows no secret.
 	st, err := pgx.Connect(ctx, stateDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close(ctx)
-	for _, table := range []string{"connections", "audit_log", "api_tokens", "sessions", "runs", "proofs", "observations"} {
+	for _, table := range []string{"users", "connections", "audit_log", "api_tokens", "sessions", "runs", "proofs", "observations"} {
 		var rows string
 		if err := st.QueryRow(ctx, "SELECT coalesce(json_agg(t)::text, '') FROM "+pgx.Identifier{table}.Sanitize()+" t").Scan(&rows); err != nil {
 			t.Fatalf("%s: %v", table, err)
 		}
+		if rows == "" && table != "runs" {
+			t.Fatalf("state table %s is empty", table)
+		}
 		lk.add("state table "+table, rows)
+	}
+	var hash string
+	if err := st.QueryRow(ctx, "SELECT password_hash FROM users WHERE email = 'dba@example.com'").Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(hash, "$argon2id$") {
+		t.Fatalf("password_hash is not Argon2id: %q", hash)
+	}
+	if ok, err := auth.VerifyPassword(hash, userPW); !ok || err != nil {
+		t.Fatalf("password_hash does not validate the password: %v %v", ok, err)
+	}
+	if ok, _ := auth.VerifyPassword(hash, userPW+"x"); ok {
+		t.Fatal("password_hash validates a wrong password")
 	}
 	lk.add("logs (slog)", logs.String())
 	lk.assert(t)
