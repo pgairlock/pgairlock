@@ -5,6 +5,7 @@ package clone
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -61,6 +62,51 @@ func TestCreateClone_ExistingNameIsNeverRecorded(t *testing.T) {
 	}
 	if !dbExists(t, a, foreign) {
 		t.Fatal("a database the lease did not create was dropped")
+	}
+}
+
+// Round-4 #82: a recorded clone that no longer exists is never dropped by
+// name (someone could create that name in between): DropClone clears the
+// record and sends no DROP DATABASE.
+func TestDropClone_GoneCloneIsNotDroppedByName(t *testing.T) {
+	a := adminConn(t)
+	ensureTinyTemplate(t, a)
+	ctx := context.Background()
+	log := &statementLog{}
+	cfg := testConfig(t, "gone")
+	dsn := testDSN(t)
+	cfg.Connect = func(ctx context.Context) (*pgx.Conn, error) {
+		c, err := pgx.ParseConfig(dsn)
+		if err != nil {
+			return nil, err
+		}
+		c.Tracer = log
+		return pgx.ConnectConfig(ctx, c)
+	}
+	name := cloneName(t, "gone")
+	err := WithLease(ctx, cfg, func(ctx context.Context, l *Lease) error {
+		if _, err := l.CreateClone(ctx, tinyTemplate, name); err != nil {
+			return err
+		}
+		if _, err := a.Exec(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			return err
+		}
+		before := len(log.all())
+		if err := l.DropClone(ctx, name); err != nil {
+			return err
+		}
+		for _, s := range log.all()[before:] {
+			if strings.HasPrefix(s, "DROP DATABASE") {
+				t.Errorf("DropClone dropped a missing clone by name: %q", s)
+			}
+		}
+		if n := recordedClone(t, a, cfg.Server); n != nil {
+			t.Errorf("record not cleared: %q", *n)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

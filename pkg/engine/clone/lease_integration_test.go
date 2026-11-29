@@ -454,7 +454,9 @@ func TestLease_PendingDropSweep(t *testing.T) {
 		t.Fatal("startup sweep did not drop pending_drop")
 	}
 	var pending *string
-	_ = a.QueryRow(ctx, `SELECT pending_drop FROM pgairlock_clone_leases WHERE server = $1`, cfg1.Server).Scan(&pending)
+	if err := a.QueryRow(ctx, `SELECT pending_drop FROM pgairlock_clone_leases WHERE server = $1`, cfg1.Server).Scan(&pending); err != nil {
+		t.Fatalf("read pending_drop: %v", err) // a failed read is not a cleared record
+	}
 	if pending != nil {
 		t.Fatalf("pending_drop not cleared: %q", *pending)
 	}

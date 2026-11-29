@@ -593,13 +593,17 @@ func (l *Lease) DropClone(ctx context.Context, name string) error {
 		if err != nil {
 			return err
 		}
-		if cur != nil && *cur != *oid {
+		const clear = `UPDATE pgairlock_clone_leases SET clone_name = NULL, clone_oid = NULL WHERE server = $1 AND fencing_token = $2`
+		if cur == nil {
+			return l.fenced(ctx, clear) // already gone: never drop by name
+		}
+		if *cur != *oid {
 			return fmt.Errorf("%w: %q now has OID %d, this lease created OID %d", ErrNotLeaseHolder, name, *cur, *oid)
 		}
 		if _, err := lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
 			return fmt.Errorf("clone: drop %s: %w", name, err)
 		}
-		return l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = NULL, clone_oid = NULL WHERE server = $1 AND fencing_token = $2`)
+		return l.fenced(ctx, clear)
 	})
 }
 
