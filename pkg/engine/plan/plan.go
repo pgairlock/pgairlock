@@ -158,7 +158,7 @@ type constraint struct {
 type state struct {
 	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
 	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
-	searchPath  bool                  // search_path was touched: unqualified names are unresolved from here on
+	searchPath  bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
 	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
 	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
 	txnBroken   bool                  // transaction control in the middle of the file: nothing later is known
@@ -287,7 +287,10 @@ func classify(ps parse.Statement, st *state) Statement {
 		// Any search_path change (SET, SET LOCAL, RESET, TO DEFAULT) leaves
 		// later unqualified names unresolved for the rest of the file: RESET
 		// and ROLLBACK restore values the plan cannot know (fail safe).
-		if ps.Set.Name == "search_path" {
+		// RESET ALL, SET/RESET ROLE and SET/RESET SESSION AUTHORIZATION can
+		// change the effective path too ("$user" is the new role's schema).
+		switch strings.ToLower(ps.Set.Name) {
+		case "search_path", "all", "role", "session_authorization":
 			st.searchPath = true
 		}
 	case parse.KindTransaction:

@@ -80,7 +80,8 @@ func New(a *app.App, o Options) *Server {
 	cfg.Security = []map[string][]string{{"bearer": {}}, {"session": {}}}
 	// proof.Number is stored as its JSON literal (a Go string) and sent as an
 	// unquoted JSON number: describe it as a number.
-	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[proof.Number](), reflect.TypeFor[float64]())
+	// Every proof.Number field is a pointer (a failed probe has no value), so alias to *float64 to keep it nullable.
+	cfg.Components.Schemas.RegisterTypeAlias(reflect.TypeFor[proof.Number](), reflect.TypeFor[*float64]())
 	s.api = humachi.New(s.router, cfg)
 	s.routes()
 	if o.Web != nil {
