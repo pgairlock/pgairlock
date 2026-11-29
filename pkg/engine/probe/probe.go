@@ -318,8 +318,38 @@ func (p *running) restoreIdle(err error) error {
 	return err
 }
 
+// SplitQualified splits a possibly schema-qualified table name into its parts.
+// Double-quoted parts are taken literally ("" is an embedded quote), so names
+// containing dots, quotes, semicolons, comment markers or newlines are kept
+// intact; unquoted parts are split on dots. The result is only ever used
+// through pgx.Identifier.Sanitize, never spliced into SQL as text.
+func SplitQualified(name string) pgx.Identifier {
+	var parts pgx.Identifier
+	var cur strings.Builder
+	inQuote := false
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case inQuote && c == '"' && i+1 < len(name) && name[i+1] == '"':
+			cur.WriteByte('"')
+			i++
+		case c == '"' && (inQuote || cur.Len() == 0):
+			inQuote = !inQuote
+		case !inQuote && c == '.':
+			parts = append(parts, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	return append(parts, cur.String())
+}
+
+// probeSQL builds the probe statement from fixed templates: identifiers are
+// quoted with pgx.Identifier.Sanitize and the key is an integer (a $1
+// parameter for the read probe).
 func probeSQL(t Target) string {
-	tbl := pgx.Identifier(strings.Split(t.Table, ".")).Sanitize()
+	tbl := SplitQualified(t.Table).Sanitize()
 	if t.Kind == Write {
 		col := pgx.Identifier{t.Column}.Sanitize()
 		return fmt.Sprintf("BEGIN; UPDATE %s SET %s = %s WHERE id = %d; ROLLBACK", tbl, col, col, t.Key)
