@@ -92,6 +92,20 @@ cc fail "state completed but a P1 review on head" "[$(rv 1 "$cx" $H COMMENTED "$
 cc fail "state completed but an approved review with a P0 inline comment" "[$(rv 1 "$cx" $H APPROVED "$ok\\n$p0c")]" "[$good]"
 cc fail "no reviews and no comments" '[]' '[]'
 cc fail "issue comments not JSON" '[]' 'oops'
+# Review and state comment both present for the head: the newer signal decides (P0/P1 still fails first).
+rt() { printf '{"id":%s,"user":{"login":"%s"},"commit_id":"%s","state":"%s","body":"%s","submitted_at":"%s"}' "$@"; }
+gs() { ic 1 "$cx" "$1" "$(sb "$(st $H "$2" "$3")")"; }
+T1=2026-11-29T10:00:00Z; T2=2026-11-29T11:00:00Z
+cc fail "newer empty review overrides an older passing state" "[$(rt 1 "$cx" $H APPROVED '' $T2)]" "[$(gs $T1 completed false)]"
+cc fail "newer incomplete review overrides an older passing state" "[$(rt 1 "$cx" $H COMMENTED 'Codex could not complete this review.' $T2)]" "[$(gs $T1 completed false)]"
+cc fail "newer dismissed review overrides an older passing state" "[$(rt 1 "$cx" $H DISMISSED "$ok" $T2)]" "[$(gs $T1 completed false)]"
+cc pass "newer passing state overrides an older incomplete review" "[$(rt 1 "$cx" $H COMMENTED 'Codex could not complete this review.' $T1)]" "[$(gs $T2 completed false)]"
+cc pass "newer passing review overrides an older in-progress state" "[$(rt 1 "$cx" $H APPROVED "$ok" $T2)]" "[$(gs $T1 in_progress false)]"
+cc fail "newer state with unresolved findings overrides an older passing review" "[$(rt 1 "$cx" $H APPROVED "$ok" $T1)]" "[$(gs $T2 completed true)]"
+cc pass "both signals pass" "[$(rt 1 "$cx" $H APPROVED "$ok" $T1)]" "[$(gs $T2 completed false)]"
+cc fail "same time, review fails and state passes" "[$(rt 1 "$cx" $H APPROVED '' $T1)]" "[$(gs $T1 completed false)]"
+cc fail "failing review without a time and a passing state" "[$(rv 1 "$cx" $H APPROVED '')]" "[$(gs $T2 completed false)]"
+cc fail "newer passing state does not hide a P1 in an older review" "[$(rt 1 "$cx" $H COMMENTED "$p1" $T1)]" "[$(gs $T2 completed false)]"
 
 # Evidence (merge_group, or a review event without a model call): the LATEST ai-review check run for the SHA,
 # from a run of .github/workflows/ai-review.yml on a pull_request event for that SHA, must have succeeded.
@@ -138,4 +152,18 @@ out="$(bash -e -c 't=$(mktemp -d); { echo gate; exit 3; } 2>&1 | tee "$t/g.txt";
 wf="$root/.github/workflows/ai-review.yml"
 if grep -q '| tee "$t/gate.txt"; rc=${PIPESTATUS\[0\]}' "$wf" && ! grep -q '| tee "$t/gate.txt" || rc=' "$wf"; then echo "ok   gate exit status survives the tee pipeline"; else echo "FAIL gate exit status is lost in the tee pipeline"; fail=1; fi
 if grep -q 'del(."$schema")' "$wf" && grep -q 'jq -ce .del(."\$schema"). .ai/review-output.schema.json)" || {' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
+# Re-run after the Codex state comment (no review event fires in the no-findings case).
+rr="$root/.github/workflows/ai-review-rerun.yml"
+chk() { if [[ -f "$rr" ]] && grep -qE -- "$2" "$rr"; then echo "ok   rerun workflow: $1"; else echo "FAIL rerun workflow: $1"; fail=1; fi; }
+chk "issue_comment trigger" '^  issue_comment:$'
+chk "created and edited comments" '^    types: \[created, edited\]$'
+chk "PR comments only" "github\.event\.issue\.pull_request"
+chk "connector bot only" "github\.event\.comment\.user\.login == 'chatgpt-codex-connector\[bot\]'"
+chk "state comments only" "contains\(github\.event\.comment\.body, 'codex-review-state:v1'\)"
+chk "actions: write" '^  actions: write$'
+chk "pull-requests: read" '^  pull-requests: read$'
+chk "contents: read" '^  contents: read$'
+chk "re-runs the ai-review workflow" 'gh run list .*--workflow ai-review\.yml --commit'
+if [[ -f "$rr" ]] && [[ "$(grep -cE '^  [a-z-]+: (read|write|none)$' "$rr")" == 3 ]] && ! grep -qE 'pull_request\.head|refs/pull|github\.head_ref' "$rr"; then
+  echo "ok   rerun workflow: no other permission, nothing from the PR checked out"; else echo "FAIL rerun workflow: extra permission or PR ref"; fail=1; fi
 exit $fail
