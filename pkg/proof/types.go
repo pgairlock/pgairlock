@@ -85,7 +85,17 @@ type Proof struct {
 	Runs         []Run         `json:"runs"`
 }
 
+// ChangeClass describes structural compatibility, never a verdict or rollback guarantee.
+type ChangeClass string
+
+const (
+	ClassExpand   ChangeClass = "expand"
+	ClassContract ChangeClass = "contract"
+	ClassOneWay   ChangeClass = "one_way"
+)
+
 type Change struct {
+	Class      ChangeClass  `json:"class"`
 	ID         string       `json:"id"`
 	Files      []ChangeFile `json:"files"`
 	Statements []Statement  `json:"statements"`
@@ -98,6 +108,7 @@ type ChangeFile struct {
 }
 
 type Statement struct {
+	OneWay    bool     `json:"one_way"`
 	File      string   `json:"file"` // names the change file (files[].name) the statement runs in
 	N         int      `json:"n"`
 	SQL       string   `json:"sql"`

@@ -406,6 +406,7 @@ export interface components {
             result: string;
         };
         Change: {
+            class: string;
             files: components["schemas"]["ChangeFile"][] | null;
             id: string;
             statements: components["schemas"]["Statement"][] | null;
@@ -842,6 +843,7 @@ export interface components {
             lock: string;
             /** Format: int64 */
             n: number;
+            one_way: boolean;
             operation: string;
             requires: string[] | null;
             sql: string;

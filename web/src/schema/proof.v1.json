@@ -90,8 +90,9 @@
     "change": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "files", "statements"],
+      "required": ["id", "class", "files", "statements"],
       "properties": {
+        "class": { "type": "string", "enum": ["expand", "contract", "one_way"], "description": "Informational plan classification; never changes the verdict. Expand is additive and reversible, contract removes indexes/constraints with matching down-plan recreation, one_way includes information loss, compatibility breaks and unmodeled operations. Restoration is verified separately by ATK-004." },
         "id": { "type": "string", "pattern": "^CR-[1-9][0-9]*$" },
         "files": {
           "description": "Migration files in execution order. File names must be unique: statements refer to a file by name. JSON Schema cannot enforce this, so code treats a repeated name as ambiguous (amber), and as red when any file of that name is transactional and a *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) names it.",
@@ -113,7 +114,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["file", "n", "sql", "lock", "operation", "subjects", "requires"],
+            "required": ["file", "n", "sql", "lock", "operation", "one_way", "subjects", "requires"],
             "properties": {
               "file": {
                 "description": "Name of the change file (files[].name) the statement runs in. A *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) in a transactional file makes the proof red (checked by code: JSON Schema cannot cross-reference files).",
@@ -130,6 +131,7 @@
                 ]
               },
               "operation": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "one_way": { "type": "boolean", "description": "True for RENAME, DROP COLUMN/TABLE or type change, including mixed statements. Informational; false is not a rollback guarantee." },
               "subjects": {
                 "description": "Schema-qualified objects the statement touches (both tables for a foreign key). Each invariant kind in requires must be checked as a required invariant <kind>.<subject> for every subject.",
                 "type": "array",

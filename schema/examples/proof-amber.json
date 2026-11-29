@@ -1,9 +1,10 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:06f2ced928f93fcf0b0b97bdbd6dac4b3c6b7e6c905f4aff70364e66ecb88292",
+  "proof_digest": "sha256:b9428d30c4733b860a1f6adeb63bb6ec598a99ee9bee90c68effb642acda063f",
   "manifest_sha": "sha256:2e4f6a8c0b1d3f5e7a9c1b3d5f7e9a0c2b4d6f8e0a1c3e5b7d9f1a3c5e7b9d0f",
   "label": "evidence from this workload on this clone",
   "change": {
+    "class": "expand",
     "id": "CR-2",
     "files": [
       { "name": "V3__add_note.sql", "transactional": true, "sha": "sha256:5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b" }
@@ -14,6 +15,7 @@
         "n": 1,
         "sql": "ALTER TABLE public.orders ADD COLUMN note text",
         "lock": "ACCESS EXCLUSIVE",
+        "one_way": false,
         "operation": "add_column",
         "subjects": ["public.orders"],
         "requires": ["read_stall_budget", "write_stall_budget", "ATK-005a"]

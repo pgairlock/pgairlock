@@ -92,6 +92,10 @@ export interface Proof {
   }[];
 }
 export interface Change {
+  /**
+   * Informational plan classification; never changes the verdict. Expand is additive and reversible, contract removes indexes/constraints with matching down-plan recreation, one_way includes information loss, compatibility breaks and unmodeled operations. Restoration is verified separately by ATK-004.
+   */
+  class: "expand" | "contract" | "one_way";
   id: string;
   /**
    * Migration files in execution order. File names must be unique: statements refer to a file by name. JSON Schema cannot enforce this, so code treats a repeated name as ambiguous (amber), and as red when any file of that name is transactional and a *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) names it.
@@ -132,6 +136,10 @@ export interface Change {
       | "ACCESS EXCLUSIVE"
       | "UNKNOWN";
     operation: string;
+    /**
+     * True for RENAME, DROP COLUMN/TABLE or type change, including mixed statements. Informational; false is not a rollback guarantee.
+     */
+    one_way: boolean;
     /**
      * Schema-qualified objects the statement touches (both tables for a foreign key). Each invariant kind in requires must be checked as a required invariant <kind>.<subject> for every subject.
      *

@@ -186,7 +186,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		}
 
 		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label,
-			Change: proof.Change{ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
+			Change: proof.Change{Class: pl.ChangeClass(undo), ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
 		for _, s := range pl.Statements {
 			if len(s.Subjects) > 0 {
 				p.Change.Statements = append(p.Change.Statements, s.Proof())

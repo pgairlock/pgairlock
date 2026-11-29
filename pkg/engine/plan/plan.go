@@ -95,6 +95,8 @@ var table = map[Operation]rule{
 
 // Statement is a classified statement.
 type Statement struct {
+	// OneWay marks rename, drop column/table and type changes, even with a down migration.
+	OneWay bool
 	parse.Statement
 	File       string
 	Operations []Operation // one per ALTER TABLE subcommand, else one
@@ -299,7 +301,7 @@ func BuildWith(f parse.File, o Options) Plan {
 func constraintKey(table, name string) string { return table + "\x00" + name }
 
 func classify(ps parse.Statement, st *state) Statement {
-	s := Statement{Statement: ps}
+	s := Statement{Statement: ps, OneWay: ps.Kind == parse.KindRename}
 	var subjects []string
 	unresolved, dml := false, false
 	switch ps.Kind {
@@ -425,6 +427,9 @@ func classify(ps parse.Statement, st *state) Statement {
 	var names []string
 	for _, op := range s.Operations {
 		names = append(names, string(op))
+		if op == RenameOp || op == DropColumnOp || op == DropTableOp || op == AlterTypeOp {
+			s.OneWay = true
+		}
 		if op == Unknown {
 			s.Unknown = true
 		}
@@ -519,7 +524,7 @@ func (s Statement) Proof() proof.Statement {
 		lock = "NONE"
 	}
 	op := strings.ReplaceAll(string(s.Operation), "+", "_and_") // schema: ^[a-z][a-z0-9_]*$
-	ps := proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
+	ps := proof.Statement{OneWay: s.OneWay, File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
 		Subjects: slices.Clone(s.Subjects), Requires: slices.Clone(s.Requires)}
 	if s.Unknown {
 		ps.Operation = string(Unknown)
