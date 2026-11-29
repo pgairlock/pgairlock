@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pgairlock/pgairlock/internal/store"
@@ -33,6 +34,31 @@ func TestValidFiles_TransactionHeader(t *testing.T) {
 				}
 				if files[0].Transactional != tc.want {
 					t.Fatalf("transactional = %v; want %v", files[0].Transactional, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestValidFiles_SizeLimit(t *testing.T) {
+	for _, kind := range []string{"V", "U"} {
+		for _, tc := range []struct {
+			name   string
+			sql    string
+			reject bool
+		}{
+			{"boundary", strings.Repeat("x", 256*1024), false},
+			{"over", strings.Repeat("x", 256*1024+1), true},
+			{"multibyte_over", strings.Repeat("é", 128*1024+1), true},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				files := []store.File{{Kind: kind, Name: kind + "1__test.sql", Body: []byte(tc.sql)}}
+				if kind == "U" {
+					files = append(files, store.File{Kind: "V", Name: "V1__test.sql", Body: []byte(strings.Repeat("x", 256*1024))})
+				}
+				err := validFiles(files)
+				if (err != nil) != tc.reject {
+					t.Fatalf("validFiles() error = %v; want rejection %v", err, tc.reject)
 				}
 			})
 		}

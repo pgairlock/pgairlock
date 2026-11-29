@@ -290,6 +290,9 @@ func (a *App) SetBudget(ctx context.Context, p auth.Principal, projectID int64, 
 
 // --- changes ---
 
+// maxFileBytes limits each migration SQL body independently.
+const maxFileBytes = 256 * 1024
+
 func validFiles(files []store.File) error {
 	kinds := map[string]bool{}
 	for i, f := range files {
@@ -301,6 +304,9 @@ func validFiles(files []store.File) error {
 		}
 		if f.Name == "" || len(f.Body) == 0 {
 			return invalid("file name and sql are required")
+		}
+		if len(f.Body) > maxFileBytes {
+			return invalid("file sql is limited to 256 KiB")
 		}
 		files[i].Transactional = !parse.NoTransaction(string(f.Body))
 		kinds[f.Kind] = true

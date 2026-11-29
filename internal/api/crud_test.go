@@ -569,3 +569,58 @@ func TestBudget_ValidateInput(t *testing.T) {
 		})
 	}
 }
+
+func TestChange_FileValidation(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	file := func(kind, name, sql string) map[string]any {
+		return map[string]any{"kind": kind, "name": name, "sql": sql, "transactional": true}
+	}
+	for _, tc := range []struct {
+		name   string
+		files  []any
+		status int
+	}{
+		{"empty", []any{}, 422},
+		{"missing_v", []any{file("U", "U1__test.sql", "SELECT 1;")}, 422},
+		{"two_v", []any{vFile, file("V", "V2__test.sql", "SELECT 2;")}, 422},
+		{"oversized_v", []any{file("V", "V1__test.sql", strings.Repeat("x", 256*1024+1))}, 422},
+		{"oversized_u", []any{vFile, file("U", "U1__test.sql", strings.Repeat("x", 256*1024+1))}, 422},
+		{"boundary_per_file", []any{
+			file("V", "V1__test.sql", strings.Repeat("x", 256*1024)),
+			file("U", "U1__test.sql", strings.Repeat("x", 256*1024)),
+		}, 201},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := dev.do("POST", fmt.Sprintf("/projects/%d/changes", w.pa.ID), map[string]any{"files": tc.files})
+			if r.Status != tc.status || (tc.status == 422 && r.code() != "invalid_input") {
+				t.Fatalf("create: %d %s", r.Status, r.Raw)
+			}
+		})
+	}
+}
+
+func TestChange_AgentAttribution(t *testing.T) {
+	w := newWorld(t)
+	agent := w.token(w.agentA)
+	r := agent.do("POST", fmt.Sprintf("/projects/%d/changes", w.pa.ID), map[string]any{"files": []any{vFile}})
+	if r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Raw)
+	}
+	var created ChangeView
+	r.data(t, &created)
+	assertAuthor := func(ch ChangeView) {
+		t.Helper()
+		if ch.AuthorOwner != w.dbaA.ID || ch.AuthorToken == nil || *ch.AuthorToken != w.agentAID || ch.AuthorUser != nil {
+			t.Fatalf("agent attribution: owner=%d token=%v user=%v", ch.AuthorOwner, ch.AuthorToken, ch.AuthorUser)
+		}
+	}
+	assertAuthor(created)
+	r = agent.do("GET", fmt.Sprintf("/changes/%d", created.ID), nil)
+	if r.Status != 200 {
+		t.Fatalf("read: %d %s", r.Status, r.Raw)
+	}
+	var shown ChangeView
+	r.data(t, &shown)
+	assertAuthor(shown)
+}
