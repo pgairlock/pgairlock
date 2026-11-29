@@ -58,8 +58,8 @@ func advRun(t *testing.T, a *pgx.Conn, cr string, model *scriptedModel) (rehears
 		Admin: a, Roles: roles(t, a), Template: golden.TestOptions.Database, ChangeID: cr, FixtureSeed: int64(golden.TestOptions.Seed),
 		Forward: rehearse.File{Name: "V3__col.sql", SQL: advSQL}, HoldMS: 1500,
 		Adversary: &rehearse.AdversaryOptions{Model: model, Label: "fake:openai/fake-1", AuthorFamily: "anthropic"},
-		Lease: func(c *clone.Config) { // a short lease: a model call outlasts it unless it heartbeats
-			c.TTL, c.TakeoverWait = 900*time.Millisecond, 1200*time.Millisecond
+		Lease: func(c *clone.Config) { // a short lease (3 s; shorter lost the lease between steps on slow CI runners): a model call outlasts it unless it heartbeats
+			c.TTL, c.TakeoverWait = 3*time.Second, 4*time.Second
 		},
 	})
 }
@@ -77,7 +77,7 @@ func notChecked(p proof.Proof, prefix string) bool {
 // step that heartbeats), so the run the model then picks still executes.
 func TestRehearse_SlowAdversaryKeepsTheLease(t *testing.T) {
 	a := admin(t, golden.TestOptions)
-	model := &scriptedModel{delay: 3 * time.Second, answer: advATK005a}
+	model := &scriptedModel{delay: 9 * time.Second, answer: advATK005a}
 	res, err := advRun(t, a, "CR-SLOW", model)
 	if err != nil {
 		t.Fatalf("a slow model call lost the rehearsal: %v", err)
