@@ -45,23 +45,24 @@ type ConnectionUpdateView struct {
 }
 
 type ChangeView struct {
-	ID          int64         `json:"id"`
-	ProjectID   int64         `json:"project_id"`
-	Title       string        `json:"title"`
-	Intent      string        `json:"intent,omitempty" doc:"why, in the author's words; not a manifest input"`
-	Status      string        `json:"status"`
-	Version     int64         `json:"version"`
-	ManifestSHA string        `json:"manifest_sha,omitempty"`
-	ProofDigest string        `json:"proof_digest,omitempty"`
-	AuthorUser  *int64        `json:"author_user,omitempty"`
-	AuthorToken *int64        `json:"author_token,omitempty"`
-	AuthorOwner int64         `json:"author_owner" doc:"the author, or the owner of the token that authored it (R02)"`
-	UpdatedAt   time.Time     `json:"updated_at"`
-	Findings    []app.Finding `json:"findings,omitempty"`
+	ExpectedTransformations []proof.Transformation `json:"expected_transformations,omitempty"`
+	ID                      int64                  `json:"id"`
+	ProjectID               int64                  `json:"project_id"`
+	Title                   string                 `json:"title"`
+	Intent                  string                 `json:"intent,omitempty" doc:"why, in the author's words; not a manifest input"`
+	Status                  string                 `json:"status"`
+	Version                 int64                  `json:"version"`
+	ManifestSHA             string                 `json:"manifest_sha,omitempty"`
+	ProofDigest             string                 `json:"proof_digest,omitempty"`
+	AuthorUser              *int64                 `json:"author_user,omitempty"`
+	AuthorToken             *int64                 `json:"author_token,omitempty"`
+	AuthorOwner             int64                  `json:"author_owner" doc:"the author, or the owner of the token that authored it (R02)"`
+	UpdatedAt               time.Time              `json:"updated_at"`
+	Findings                []app.Finding          `json:"findings,omitempty"`
 }
 
 func changeView(c store.Change) ChangeView {
-	return ChangeView{ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Intent: c.Intent, Status: string(c.Status), Version: c.Version,
+	return ChangeView{ExpectedTransformations: c.ExpectedTransformations, ID: c.ID, ProjectID: c.ProjectID, Title: c.Title, Intent: c.Intent, Status: string(c.Status), Version: c.Version,
 		ManifestSHA: c.ManifestSHA, ProofDigest: c.ProofDigest, AuthorUser: c.AuthorUser, AuthorToken: c.AuthorToken, AuthorOwner: c.AuthorOwner, UpdatedAt: c.UpdatedAt}
 }
 
@@ -329,13 +330,14 @@ func (s *Server) routes() {
 		IdempotencyKey string `header:"Idempotency-Key" maxLength:"200" doc:"Optional retry key scoped to the owner and project route. The same body replays the original 201 change snapshot; a different body returns 409 idempotency_key_reused. The response body, including creation diagnostics, is replayed unchanged."`
 		ID             int64  `path:"id"`
 		Body           struct {
-			Title  string     `json:"title,omitempty"`
-			Intent string     `json:"intent,omitempty" maxLength:"2000"`
-			Files  []FileBody `json:"files" minItems:"1" maxItems:"2"`
+			ExpectedTransformations []proof.Transformation `json:"expected_transformations,omitempty"`
+			Title                   string                 `json:"title,omitempty"`
+			Intent                  string                 `json:"intent,omitempty" maxLength:"2000"`
+			Files                   []FileBody             `json:"files" minItems:"1" maxItems:"2"`
 		}
 	}
 	reg(s, http.MethodPost, "/projects/{id}/changes", "create-change", "Propose a change (V and optional U file)", 201, func(ctx context.Context, in *createChangeIn) (*Resp[ChangeView], error) {
-		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files), in.IdempotencyKey)
+		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files), in.IdempotencyKey, in.Body.ExpectedTransformations...)
 		out := ok(ctx, changeView(c), fmt.Sprintf("pgairlock lint CR-%d", c.ID))
 		if in.IdempotencyKey != "" {
 			out.Body.Diagnostics.RequestID = c.CreationRequestID
@@ -407,14 +409,15 @@ func (s *Server) routes() {
 	type patchChangeIn struct {
 		ID   int64 `path:"id"`
 		Body struct {
-			ExpectedVersion int64   `json:"expected_version" minimum:"1"`
-			Title           *string `json:"title,omitempty" doc:"unchanged when absent"`
-			Intent          *string `json:"intent,omitempty" maxLength:"2000" doc:"unchanged when absent"`
+			ExpectedTransformations *[]proof.Transformation `json:"expected_transformations,omitempty" doc:"unchanged when absent; empty array clears declarations"`
+			ExpectedVersion         int64                   `json:"expected_version" minimum:"1"`
+			Title                   *string                 `json:"title,omitempty" doc:"unchanged when absent"`
+			Intent                  *string                 `json:"intent,omitempty" maxLength:"2000" doc:"unchanged when absent"`
 		}
 	}
-	reg(s, http.MethodPatch, "/changes/{id}", "update-change", "Edit the title or intent of a draft (author or DBA)", 200,
+	reg(s, http.MethodPatch, "/changes/{id}", "update-change", "Edit draft metadata or expected transformations (author or DBA)", 200,
 		func(ctx context.Context, in *patchChangeIn) (*Resp[ChangeView], error) {
-			c, err := s.app.UpdateChangeMeta(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion, store.ChangeMeta{Title: in.Body.Title, Intent: in.Body.Intent})
+			c, err := s.app.UpdateChangeMeta(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion, store.ChangeMeta{ExpectedTransformations: in.Body.ExpectedTransformations, Title: in.Body.Title, Intent: in.Body.Intent})
 			return ok(ctx, changeView(c), ""), err
 		})
 	type deleteChangeIn struct {

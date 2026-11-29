@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/pgairlock/pgairlock/internal/policy"
+	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
 // ErrDuplicateEnv is an environment name already used in the project.
@@ -21,10 +22,11 @@ func duplicateEnv(err error) error {
 	return err
 }
 
-// ChangeMeta is a title and intent edit; nil fields are unchanged.
+// ChangeMeta edits draft metadata and declarations; nil fields are unchanged.
 type ChangeMeta struct {
-	Title  *string
-	Intent *string
+	ExpectedTransformations *[]proof.Transformation
+	Title                   *string
+	Intent                  *string
 }
 
 // draftWrite locks the project row (shared) and the change row, checks the
@@ -63,13 +65,18 @@ func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion i
 	return out, err
 }
 
-// UpdateChangeMeta edits the title and intent of a draft. They are not manifest
-// inputs: the status is unchanged and no proof is affected.
+// UpdateChangeMeta edits draft metadata and declarations. Drafts have never had a proof.
 func (s *Store) UpdateChangeMeta(ctx context.Context, a Actor, crID, expectedVersion int64, m ChangeMeta) (Change, error) {
+	if m.ExpectedTransformations != nil {
+		if err := proof.ValidateTransformations(*m.ExpectedTransformations); err != nil {
+			return Change{}, err
+		}
+	}
 	var updated Change
 	_, err := s.draftWrite(ctx, a, crID, expectedVersion, "change.update", policy.CanEditMetadata, func(tx pgx.Tx, c Change) error {
 		tag, err := tx.Exec(ctx, `UPDATE change_requests SET title = coalesce($2, title), intent = coalesce($3, intent),
-			version = version + 1, updated_at = now() WHERE id = $1 AND version = $4`, crID, m.Title, m.Intent, c.Version)
+			expected_transformations = coalesce($5, expected_transformations),
+			version = version + 1, updated_at = now() WHERE id = $1 AND version = $4`, crID, m.Title, m.Intent, c.Version, m.ExpectedTransformations)
 		if err != nil {
 			return err
 		}
