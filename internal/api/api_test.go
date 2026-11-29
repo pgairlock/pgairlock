@@ -4,7 +4,14 @@ package api
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"time"
+
 	"fmt"
+	"github.com/pgairlock/pgairlock/internal/app"
+	"github.com/pgairlock/pgairlock/internal/auth"
 	"strings"
 	"testing"
 
@@ -309,5 +316,72 @@ func TestRehearse_AuthorFamilyHeader(t *testing.T) {
 	bad := dev.do("POST", fmt.Sprintf("/changes/%d/rehearse", ch.ID), map[string]any{"expected_version": after.Version}, "X-Pgairlock-Author-Family", "Anthropic Claude")
 	if bad.Status != 422 || bad.code() != "invalid_input" {
 		t.Fatalf("invalid family: %d %s", bad.Status, bad.Raw)
+	}
+}
+
+func TestLogin_FailedAttemptsAudited(t *testing.T) {
+	w := newWorld(t)
+	for i, email := range []string{"dev@a.test", "unknown@a.test"} {
+		r := w.token("").do("POST", "/sessions", map[string]string{"email": email, "password": "wrong-password-sentinel"})
+		if r.Status != 401 || r.code() != "unauthenticated" {
+			t.Fatalf("failed login: %d %s", r.Status, r.Raw)
+		}
+		entries, err := w.st.Audit(context.Background(), store.AuditFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var attempts []store.AuditEntry
+		for _, e := range entries {
+			if e.Action == "session.login" {
+				attempts = append(attempts, e)
+			}
+		}
+		if len(attempts) != i+1 {
+			t.Fatalf("login audit rows = %d, want %d", len(attempts), i+1)
+		}
+		for _, e := range attempts {
+			if e.ID == 0 || e.At.IsZero() || e.RequestID == "" {
+				t.Fatalf("missing audit metadata: %+v", e)
+			}
+			// Every stored payload field is pinned, excluding generated correlation metadata.
+			// Neither credentials nor account existence may appear anywhere in the row.
+			e.ID, e.At, e.RequestID = 0, time.Time{}, ""
+			want := store.AuditEntry{ActorKind: "system", ActorName: "anonymous",
+				Action: "session.login", ResourceKind: "session", Result: "denied", ErrorCode: "unauthenticated"}
+			if !reflect.DeepEqual(e, want) {
+				t.Fatalf("unexpected login audit payload: %+v", e)
+			}
+		}
+	}
+}
+
+func TestLogin_AdminCLIUserSecureCookie(t *testing.T) {
+	w := newWorld(t)
+	w.admin(password+"\n", "user", "create", "browser@a.test", "--password-stdin")
+	srv := httptest.NewTLSServer(New(app.New(w.st, w.engine), Options{InsecureCookies: false}).Handler())
+	defer srv.Close()
+	resp, err := srv.Client().Post(srv.URL+"/sessions", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"email":"browser@a.test","password":%q}`, password)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status: %d", resp.StatusCode)
+	}
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == auth.SessionCookieName {
+			if session != nil {
+				t.Fatal("duplicate session cookie")
+			}
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatalf("missing session Set-Cookie: %v", resp.Header.Values("Set-Cookie"))
+	}
+	if session.Value == "" || !session.HttpOnly || !session.Secure || session.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("session cookie attributes: %s", session)
 	}
 }

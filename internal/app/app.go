@@ -153,6 +153,9 @@ func (a *App) Login(ctx context.Context, email, password string) (string, time.T
 		_, _ = auth.VerifyPassword(dummyHash, password) // same work for unknown users
 	}
 	if !ok {
+		if err := a.st.RecordFailedLogin(ctx, requestID(ctx)); err != nil {
+			return "", time.Time{}, err
+		}
 		return "", time.Time{}, policy.Refuse(policy.CodeUnauthenticated)
 	}
 	value, hash, err := auth.NewSessionToken()

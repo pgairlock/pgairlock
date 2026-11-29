@@ -62,3 +62,10 @@ func (s *Store) DisableUser(ctx context.Context, a Actor, userID int64) error {
 		return audit(ctx, tx, a, AuditEntry{Action: "user.disable", ResourceKind: "user", ResourceID: id(userID)})
 	})
 }
+
+// RecordFailedLogin records an anonymous denial without accepting credentials or
+// a user ID, so the audit payload cannot reveal whether an account exists.
+func (s *Store) RecordFailedLogin(ctx context.Context, requestID string) error {
+	return s.RecordAudit(ctx, Actor{Kind: ActorSystem, Name: "anonymous", RequestID: requestID},
+		AuditEntry{Action: "session.login", ResourceKind: "session", Result: "denied", ErrorCode: "unauthenticated"})
+}
