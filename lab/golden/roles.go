@@ -80,12 +80,23 @@ var dangerousRoles = []string{"pg_execute_server_program", "pg_read_server_files
 // stores their passwords in the config file at path (mode 0600). Existing
 // passwords in the file are kept; otherwise new random ones are generated.
 func EnsureRoles(ctx context.Context, admin *pgx.Conn, path string) (LabConfig, error) {
+	return EnsureRolesNamed(ctx, admin, path, RehearseRole, ProbeRole)
+}
+
+// EnsureRolesNamed is EnsureRoles with the role names to use when the config
+// file at path does not exist yet (an existing file keeps its names).
+// Integration tests use it with their own role names, so they never alter the
+// shared lab roles.
+func EnsureRolesNamed(ctx context.Context, admin *pgx.Conn, path, rehearse, probe string) (LabConfig, error) {
+	if rehearse == "" || probe == "" || rehearse == probe {
+		return LabConfig{}, fmt.Errorf("lab roles: need two distinct role names, got %q and %q", rehearse, probe)
+	}
 	cfg, err := LoadLabConfig(path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return LabConfig{}, err
 		}
-		cfg = LabConfig{Rehearse: Credential{User: RehearseRole}, Probe: Credential{User: ProbeRole}}
+		cfg = LabConfig{Rehearse: Credential{User: rehearse}, Probe: Credential{User: probe}}
 		if cfg.Rehearse.Password, err = password(); err != nil {
 			return LabConfig{}, err
 		}

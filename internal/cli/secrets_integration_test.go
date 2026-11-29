@@ -137,7 +137,7 @@ func (l *leakCheck) assert(t *testing.T) {
 // rendered in the browser from the API responses checked here.
 func TestSecrets_NeverLeak(t *testing.T) {
 	stateDSN := storetest.NewDatabase(t)
-	testDSN := os.Getenv(storetest.EnvDSN)
+	testDSN := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, testDSN)
 	if err != nil {
@@ -148,11 +148,7 @@ func TestSecrets_NeverLeak(t *testing.T) {
 	if err := golden.EnsureTestTemplate(ctx, admin); err != nil {
 		t.Fatal(err)
 	}
-	cfgPath := labtest.RolesConfigPath()
-	lc, err := golden.EnsureRoles(ctx, admin, cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	lc, cfgPath := labtest.Roles(t, admin)
 
 	// A lab admin role whose password is a known secret.
 	labRole := "pgairlock_leak_" + randHex(t, 4)

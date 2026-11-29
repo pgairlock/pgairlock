@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/pgairlock/pgairlock/lab/labtest"
 )
 
 // Short timings so the protocol's waits fit in a test: heartbeat every 300 ms.
@@ -25,10 +25,7 @@ const (
 
 func testDSN(t *testing.T) string {
 	t.Helper()
-	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
-	if dsn == "" {
-		t.Skip("PGAIRLOCK_TEST_DSN not set")
-	}
+	dsn := labtest.DSN(t)
 	return dsn
 }
 
