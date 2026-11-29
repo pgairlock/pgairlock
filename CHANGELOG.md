@@ -18,6 +18,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - CLI, release, docs site and demo (#71, #77, #79, #87)
 - Adversary and its wiring (#78, #80)
 - **cli:** `pgairlock diff` derives DDL from two schema dumps (#135)
+- **cli:** `pgairlock diff` plans and lints the derived statements (#141)
 - **mcp:** Server-mode MCP backend and `POST /mcp` on serve (#129)
 - **cli:** `--version` flag (#145)
 - **auth:** Expire console sessions after an idle window (#147)
@@ -31,6 +32,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **api:** Declared transformations on change requests reach the rehearsal (#168)
 
 ### Fixed
+
+- **rehearse:** Judge correctness and rollback checksums each against their own pair; measure the table of a DELETE or UPDATE (#167)
+- **demo:** The compose console demo runs real rehearsals (#171)
 
 - **harness:** Trusted, distinct reviewer approvals and required checks in merge gate (#1)
 - **harness:** Pre-commit export keeps staged paths so scanner allowlists apply (#93)
