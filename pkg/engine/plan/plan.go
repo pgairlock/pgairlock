@@ -56,6 +56,11 @@ const (
 	ATK004        = "ATK-004"
 	ATK005a       = "ATK-005a"
 	ATK005b       = "ATK-005b"
+	// Understood is required by every statement the plan does not understand
+	// (Statement.Proof). No evidence can satisfy it: undeclared it is
+	// unchecked, declared its kind cannot be verified by code. Either way the
+	// proof is amber, never green.
+	Understood = "statement_understood"
 )
 
 // rule is one row of the operation table.
@@ -154,15 +159,43 @@ type state struct {
 	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
 	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
 	searchPath  bool                  // search_path was touched: unqualified names are unresolved from here on
+	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
+	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
+	txnBroken   bool                  // transaction control in the middle of the file: nothing later is known
 }
 
-// Build classifies every statement of the parsed file.
-func Build(f parse.File) Plan {
+// Options are facts about the rehearsal environment the plan cannot see.
+type Options struct {
+	// PublicSearchPath: rehearsal confirmed that current_schemas(false) of
+	// the rehearsal role is exactly {public}, so an unqualified name means
+	// public.<name>. Without it unqualified names are unresolved (unknown).
+	PublicSearchPath bool
+}
+
+// Build classifies every statement of the parsed file with no confirmed
+// environment: unqualified names are unresolved.
+func Build(f parse.File) Plan { return BuildWith(f, Options{}) }
+
+// BuildWith classifies every statement of the parsed file.
+func BuildWith(f parse.File, o Options) Plan {
 	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
-	st := state{created: map[string]bool{}, constraints: map[string]constraint{}}
+	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
 	explicit := false // inside an explicit BEGIN of a no-transaction file
-	for _, ps := range f.Statements {
+	last := len(f.Statements) - 1
+	onlySettings := true // every statement so far is SET or RESET
+	for i, ps := range f.Statements {
 		s := classify(ps, &st)
+		// Only a leading BEGIN (only SET/RESET before it) and a trailing
+		// COMMIT are modeled. Any other
+		// transaction control (COMMIT or ROLLBACK in the middle, AND CHAIN,
+		// SAVEPOINT, ROLLBACK TO, RELEASE, PREPARE …) can undo DDL and
+		// settings the plan already counted, so it and every later
+		// statement are unknown (fail safe instead of modeling rollback).
+		if ps.Kind == parse.KindTransaction && !modeledTxn(ps, i, last, onlySettings) {
+			st.txnBroken = true
+			s.Unknown = true
+		}
+		onlySettings = onlySettings && ps.Kind == parse.KindSet
 		s.File = f.Name
 		s.InTransaction = p.File.Transactional || explicit
 		if ps.Kind == parse.KindTransaction && !p.File.Transactional {
@@ -173,8 +206,13 @@ func Build(f parse.File) Plan {
 				explicit = ps.Chain // AND CHAIN opens the next transaction at once
 			}
 		}
-		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" {
+		// Only a create the plan understands exempts its table: never a
+		// temporary table, an unresolved name or an unsupported form.
+		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" && !s.Unknown {
 			st.created[ps.Table] = true
+		}
+		if ps.Kind == parse.KindCreateTable && ps.Create != nil && ps.Create.Temp {
+			st.temp[relName(ps.Table)] = true
 		}
 		// A renamed table no longer has a known identity under either name:
 		// the exemption ends for both (fail safe instead of tracking identity).
@@ -269,8 +307,19 @@ func classify(ps parse.Statement, st *state) Statement {
 		s.Operations = []Operation{Unknown}
 	}
 
-	if ps.Ambiguous != "" || (st.searchPath && ps.Unqualified) {
+	// An unqualified name is public only with a confirmed {public}
+	// search_path that the file has not touched since.
+	if ps.Ambiguous != "" || st.txnBroken || (ps.Unqualified && (!st.publicPath || st.searchPath)) {
 		unresolved = true
+	}
+	// pg_temp is searched first: after a temporary table of a name, an
+	// unqualified reference to that name may mean the temporary table.
+	if ps.Unqualified && len(st.temp) > 0 {
+		for _, n := range append([]string{ps.Table}, subjects...) {
+			if st.temp[relName(n)] {
+				unresolved = true
+			}
+		}
 	}
 	var names []string
 	for _, op := range s.Operations {
@@ -309,6 +358,22 @@ func classify(ps parse.Statement, st *state) Statement {
 	return s
 }
 
+// modeledTxn reports whether a transaction statement is one the plan models,
+// without AND CHAIN: the leading BEGIN (the first transaction control, with
+// only SET/RESET before it, whose session settings stay in force for the
+// transaction) or COMMIT as the last statement.
+func modeledTxn(ps parse.Statement, i, last int, onlySettings bool) bool {
+	return !ps.Chain && ((ps.Txn == "begin" && onlySettings) || (ps.Txn == "commit" && i == last))
+}
+
+// relName is the relation name of a qualified schema.relname.
+func relName(q string) string {
+	if i := strings.LastIndex(q, "."); i >= 0 {
+		return q[i+1:]
+	}
+	return q
+}
+
 func alterOp(c parse.AlterCmd) Operation {
 	switch c.Op {
 	case parse.AddColumn:
@@ -338,7 +403,10 @@ func alterOp(c parse.AlterCmd) Operation {
 	return Unknown
 }
 
-// Proof converts the statement to the proof contract.
+// Proof converts the statement to the proof contract. A statement the plan
+// does not understand keeps that in the contract: its operation is unknown and
+// it requires Understood, which no evidence satisfies, so the proof cannot be
+// green whatever was measured.
 func (s Statement) Proof() proof.Statement {
 	lock := string(s.Lock)
 	switch {
@@ -348,6 +416,13 @@ func (s Statement) Proof() proof.Statement {
 		lock = "NONE"
 	}
 	op := strings.ReplaceAll(string(s.Operation), "+", "_and_") // schema: ^[a-z][a-z0-9_]*$
-	return proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
+	ps := proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
 		Subjects: slices.Clone(s.Subjects), Requires: slices.Clone(s.Requires)}
+	if s.Unknown {
+		ps.Operation = string(Unknown)
+		if !slices.Contains(ps.Requires, Understood) {
+			ps.Requires = append(ps.Requires, Understood)
+		}
+	}
+	return ps
 }

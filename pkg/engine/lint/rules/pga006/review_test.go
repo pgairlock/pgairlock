@@ -18,13 +18,14 @@ func TestTimeoutMustBeInForce(t *testing.T) {
 		"SET SESSION then RESET ALL":            "SET SESSION lock_timeout = '1s';\nRESET ALL;" + ddl,
 		"a statement_timeout is not a lock one": "SET statement_timeout = '1s';" + ddl,
 		"set_config is not modeled":             "SELECT set_config('lock_timeout', '1s', false);" + ddl,
+		// Round 5: a COMMIT in the middle of the file is not modeled; no timeout counts after it.
+		"session SET before a mid-file COMMIT": "-- pgairlock:no-transaction\nBEGIN;\nSET lock_timeout = '50ms';\nCOMMIT;" + ddl,
 	} {
 		if f := check(sql); len(f) != 1 {
 			t.Errorf("%s: %d findings, want 1", name, len(f))
 		}
 	}
 	for name, sql := range map[string]string{
-		"session SET survives COMMIT":             "-- pgairlock:no-transaction\nBEGIN;\nSET lock_timeout = '50ms';\nCOMMIT;" + ddl,
 		"SET LOCAL inside the file's transaction": "SET LOCAL lock_timeout = '2s';" + ddl,
 		"SET LOCAL inside an explicit BEGIN":      "-- pgairlock:no-transaction\nBEGIN;\nSET LOCAL lock_timeout = '2s';" + ddl + "\nCOMMIT;",
 		"1min":                                    "SET lock_timeout = '1min';" + ddl,

@@ -141,38 +141,19 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := o.checkRoles(); err != nil {
 		return Result{}, err
 	}
-	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
-	r := &run{o: o, plan: pl, b: &book{}}
+	r := &run{o: o, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
 	r.prefix = prefix
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return Result{}, err
 	}
-	var undo *plan.Plan
-	if o.Undo != nil {
-		u := plan.Build(parse.ParseFile(o.Undo.Name, o.Undo.SQL))
-		undo = &u
-	}
-
-	p := proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label,
-		Change: proof.Change{ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
-	for _, s := range pl.Statements {
-		if len(s.Subjects) > 0 {
-			p.Change.Statements = append(p.Change.Statements, s.Proof())
-		}
-		if s.Unknown {
-			why := "statement " + fmt.Sprint(s.N) + " is not modeled by the plan (" + string(s.Kind) + ")"
-			if s.Err != "" {
-				why = fmt.Sprintf("statement %d does not parse: %s", s.N, s.Err)
-			}
-			r.b.add(proof.Observation{Type: "plan_unknown_statement", Subject: pl.File.Name, ScheduledAt: attack.Ts(time.Now()),
-				StartedAt: attack.Ts(time.Now()), SHA: attack.SHA(s.SQL), Error: why})
-			p.NotChecked = append(p.NotChecked, proof.NotChecked{What: fmt.Sprintf("statement %d (line %d)", s.N, s.Line), Why: why})
-		}
-	}
-
-	env := r.env(undo, true)
-	planned := planAttacks(pl, env)
+	var (
+		pl      plan.Plan
+		undo    *plan.Plan
+		p       proof.Proof
+		env     attack.Env
+		planned planned
+	)
 	// Every clone operation, trial and attack runs as a step of one lease:
 	// validated under the fencing token, heartbeating while it runs.
 	err := clone.WithLease(ctx, r.leaseConfig(), func(ctx context.Context, l *clone.Lease) error {
@@ -180,6 +161,38 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		if err := r.checkLeftovers(ctx); err != nil {
 			return err
 		}
+		// Unqualified names mean public.<name> only if the migration session's
+		// current_schemas(false) is exactly {public}; otherwise they stay unknown.
+		popts, err := r.searchPath(ctx)
+		if err != nil {
+			return err
+		}
+		pl = plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+		r.plan = pl
+		if o.Undo != nil {
+			u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
+			undo = &u
+		}
+
+		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label,
+			Change: proof.Change{ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
+		for _, s := range pl.Statements {
+			if len(s.Subjects) > 0 {
+				p.Change.Statements = append(p.Change.Statements, s.Proof())
+			}
+			if s.Unknown {
+				why := "statement " + fmt.Sprint(s.N) + " is not modeled by the plan (" + string(s.Kind) + ")"
+				if s.Err != "" {
+					why = fmt.Sprintf("statement %d does not parse: %s", s.N, s.Err)
+				}
+				r.b.add(proof.Observation{Type: "plan_unknown_statement", Subject: pl.File.Name, ScheduledAt: attack.Ts(time.Now()),
+					StartedAt: attack.Ts(time.Now()), SHA: attack.SHA(s.SQL), Error: why})
+				p.NotChecked = append(p.NotChecked, proof.NotChecked{What: fmt.Sprintf("statement %d (line %d)", s.N, s.Line), Why: why})
+			}
+		}
+
+		env = r.env(undo, true)
+		planned = planAttacks(pl, env)
 		perf, err := r.performance(ctx)
 		if err != nil {
 			return err
@@ -423,20 +436,29 @@ func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
 		return proof.Manifest{}, err
 	}
 	o.Manifest = nil
-	pl := plan.Build(parse.ParseFile(o.Forward.Name, o.Forward.SQL))
-	var undo *plan.Plan
-	if o.Undo != nil {
-		u := plan.Build(parse.ParseFile(o.Undo.Name, o.Undo.SQL))
-		undo = &u
-	}
-	r := &run{o: o, plan: pl, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
+	r := &run{o: o, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
 	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
 		return proof.Manifest{}, err
 	}
+	var (
+		pl   plan.Plan
+		undo *plan.Plan
+	)
 	err := clone.WithLease(ctx, r.leaseConfig(), func(ctx context.Context, l *clone.Lease) error {
 		r.lease = l
 		if err := r.checkLeftovers(ctx); err != nil {
 			return err
+		}
+		// The same plan as Run: unqualified names resolve only on a confirmed {public} search path.
+		popts, err := r.searchPath(ctx)
+		if err != nil {
+			return err
+		}
+		pl = plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+		r.plan = pl
+		if o.Undo != nil {
+			u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
+			undo = &u
 		}
 		cfg, drop, _, err := r.newClone(ctx, "manifest")
 		if err != nil {
@@ -1086,4 +1108,31 @@ func (r *run) checkLeftovers(ctx context.Context) error {
 		return fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, r.prefix, left)
 	}
 	return nil
+}
+
+// searchPath checks, on a short-lived clone as the migration session sees
+// it, whether current_schemas(false) is exactly {public}. Only then do
+// unqualified names in the plan resolve to public (plan.Options). The result
+// is recorded as a search_path_schemas observation.
+func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
+	cfg, drop, _, err := r.newClone(ctx, "path")
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path clone: %w", err)
+	}
+	var schemas []string
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err == nil {
+		err = c.QueryRow(ctx, "SELECT current_schemas(false)::text[]").Scan(&schemas)
+		_ = c.Close(ctx)
+	}
+	if derr := drop(); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path: %w", err)
+	}
+	now := attack.Ts(time.Now())
+	r.b.add(proof.Observation{Type: "search_path_schemas", Subject: "{" + strings.Join(schemas, ",") + "}",
+		Value: attack.Num(float64(len(schemas))), ScheduledAt: now, StartedAt: now, SHA: attack.SHA(schemas)})
+	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public"}, nil
 }
