@@ -2,6 +2,7 @@ package proof
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 )
 
@@ -22,6 +23,59 @@ type Manifest struct {
 	Budgets          map[string]int64        `json:"budgets"`
 	ServerVersionNum int                     `json:"server_version_num"`
 	EngineVersion    string                  `json:"engine_version"`
+	// ExpectedTransformations are the change request's declared data
+	// transformations. Omitted when empty, so manifests without declarations
+	// keep their sha.
+	ExpectedTransformations []Transformation `json:"expected_transformations,omitempty"`
+}
+
+// Transformation kinds a change request may declare (rehearsal spec). Nothing else is excused.
+const (
+	RowCountDelta = "row_count_delta" // table, delta: rows_preserved expects after = before + delta
+	ColumnChanged = "column_changed"  // table, column: excluded from data_preserved (a backfill)
+	ColumnDropped = "column_dropped"  // table, column: not supported yet (listed in not_checked)
+)
+
+// Transformation is one declared expected data transformation. Table is
+// schema-qualified, as in invariant ids (public.customers).
+type Transformation struct {
+	Kind   string `json:"kind"`
+	Table  string `json:"table"`
+	Column string `json:"column,omitempty"`
+	Delta  *int64 `json:"delta,omitempty"`
+}
+
+// ValidateTransformations rejects unknown kinds, missing or extra fields, and
+// a table or column declared twice for the same kind.
+func ValidateTransformations(ts []Transformation) error {
+	seen := map[Transformation]bool{}
+	for _, t := range ts {
+		switch {
+		case t.Table == "":
+			return fmt.Errorf("transformation %s: table is required", t.Kind)
+		case t.Kind == RowCountDelta && (t.Delta == nil || t.Column != ""):
+			return fmt.Errorf("transformation %s on %s: needs delta and no column", t.Kind, t.Table)
+		case (t.Kind == ColumnChanged || t.Kind == ColumnDropped) && (t.Column == "" || t.Delta != nil):
+			return fmt.Errorf("transformation %s on %s: needs column and no delta", t.Kind, t.Table)
+		case t.Kind != RowCountDelta && t.Kind != ColumnChanged && t.Kind != ColumnDropped:
+			return fmt.Errorf("transformation kind %q is not supported", t.Kind)
+		}
+		key := Transformation{Kind: t.Kind, Table: t.Table, Column: t.Column}
+		if seen[key] {
+			return fmt.Errorf("transformation %s on %s %s is declared twice", t.Kind, t.Table, t.Column)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+// SortTransformations returns a sorted copy (kind, table, column): the manifest's canonical order.
+func SortTransformations(ts []Transformation) []Transformation {
+	out := slices.Clone(ts)
+	slices.SortFunc(out, func(a, b Transformation) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Table, b.Table), cmp.Compare(a.Column, b.Column))
+	})
+	return out
 }
 
 // ManifestFile is one migration file. Files keep execution order.
@@ -58,6 +112,7 @@ func (m Manifest) normalized() Manifest {
 	m.Files = orEmpty(m.Files)
 	m.Rules = sortRefs(m.Rules)
 	m.Attacks = sortRefs(m.Attacks)
+	m.ExpectedTransformations = SortTransformations(m.ExpectedTransformations)
 	if m.AttackParams == nil {
 		m.AttackParams = map[string]AttackParams{}
 	}

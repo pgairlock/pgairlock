@@ -2,8 +2,17 @@ package proof
 
 import (
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
+)
+
+// Observation types of a declared row_count_delta (values are never
+// negative, so the sign is the type): rows_preserved expects
+// after = before + added − removed.
+const (
+	ObsDeclaredRowsAdded   = "declared_rows_added"
+	ObsDeclaredRowsRemoved = "declared_rows_removed"
 )
 
 // isBudgetKind reports whether an invariant kind is a stall budget, which
@@ -60,7 +69,7 @@ func dataPreserved(label string, ev []Observation) (red, amber []string) {
 var predicateTypes = map[string][]string{
 	"no_invalid_index":   {"invalid_indexes_after_repair"},
 	"old_app_queries_ok": {"old_app_query_errors"},
-	"rows_preserved":     {"row_count_before", "row_count_after"},
+	"rows_preserved":     {"row_count_before", "row_count_after", ObsDeclaredRowsAdded, ObsDeclaredRowsRemoved},
 	"data_preserved":     {"table_checksum_before", "table_checksum_after"},
 }
 
@@ -104,6 +113,9 @@ func rowsPreserved(label string, ev []Observation) (red, amber []string) {
 	if len(before) == 0 || len(after) == 0 {
 		return nil, []string{fmt.Sprintf("%s needs both row_count_before and row_count_after", label)}
 	}
+	if decl := append(ofType(ev, ObsDeclaredRowsAdded), ofType(ev, ObsDeclaredRowsRemoved)...); len(decl) > 0 {
+		return rowsWithDelta(label, before, after, decl)
+	}
 	for _, b := range before {
 		for _, a := range after {
 			c := val(b).Cmp(val(a))
@@ -114,6 +126,35 @@ func rowsPreserved(label string, ev []Observation) (red, amber []string) {
 					label, b.ID, atLeast(b), b.Value, a.ID, atLeast(a), a.Value))
 			case b.LowerBound || a.LowerBound:
 				amber = append(amber, fmt.Sprintf("%s incomplete: %s/%s is a lower bound", label, b.ID, a.ID))
+			}
+		}
+	}
+	return red, amber
+}
+
+// rowsWithDelta checks after = before + declared delta exactly. More than one
+// declaration, a lower-bound count or a value too large to add is amber.
+func rowsWithDelta(label string, before, after, decl []Observation) (red, amber []string) {
+	if len(decl) > 1 {
+		return nil, []string{fmt.Sprintf("%s: more than one declared row count delta", label)}
+	}
+	delta, ok := val(decl[0]).integer()
+	if !ok {
+		return nil, []string{fmt.Sprintf("%s: declared delta %s is not a usable integer", label, decl[0].ID)}
+	}
+	if decl[0].Type == ObsDeclaredRowsRemoved {
+		delta.Neg(delta)
+	}
+	for _, b := range before {
+		for _, a := range after {
+			bi, ok1 := val(b).integer()
+			ai, ok2 := val(a).integer()
+			switch {
+			case b.LowerBound || a.LowerBound || decl[0].LowerBound || !ok1 || !ok2:
+				amber = append(amber, fmt.Sprintf("%s incomplete: %s/%s cannot be compared with declared delta %s", label, b.ID, a.ID, decl[0].ID))
+			case new(big.Int).Add(bi, delta).Cmp(ai) != 0:
+				red = append(red, fmt.Sprintf("%s broken: %s before %s plus declared delta %s (%s) is not %s after %s",
+					label, b.ID, b.Value, decl[0].ID, delta, a.ID, a.Value))
 			}
 		}
 	}

@@ -59,12 +59,28 @@ func rehearseWithUndo(t *testing.T, opts golden.Options, name, sql string, undo 
 
 func rehearseWithRoles(t *testing.T, opts golden.Options, a *pgx.Conn, ro *rehearse.Roles, name, sql string, undo *rehearse.File) proof.Proof {
 	t.Helper()
-	res, err := rehearse.Run(context.Background(), rehearse.Options{
+	return rehearseOptions(t, rehearse.Options{
 		Admin: a, Roles: ro, Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
 		Forward: rehearse.File{Name: name, SQL: sql}, Undo: undo,
 		HoldMS:     1500,
 		OldQueries: []attack.Query{{ID: "q001", SQL: "SELECT id, name FROM customers WHERE id = 0"}},
 	})
+}
+
+// rehearseDeclared rehearses a forward file with declared expected transformations.
+func rehearseDeclared(t *testing.T, opts golden.Options, name, sql string, decl ...proof.Transformation) proof.Proof {
+	t.Helper()
+	a := admin(t, opts)
+	return rehearseOptions(t, rehearse.Options{
+		Admin: a, Roles: roles(t, a), Template: opts.Database, ChangeID: "CR-1", FixtureSeed: int64(opts.Seed),
+		Forward: rehearse.File{Name: name, SQL: sql}, HoldMS: 1500, Transformations: decl,
+	})
+}
+
+func rehearseOptions(t *testing.T, o rehearse.Options) proof.Proof {
+	t.Helper()
+	name := o.Forward.Name
+	res, err := rehearse.Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -638,5 +654,74 @@ func TestRehearse_MigrationOutcomeObserved(t *testing.T) {
 	}
 	if v, why := proof.Evaluate(forged); v != proof.VerdictRed || !strings.Contains(strings.Join(why, "\n"), "claims the migration completed") {
 		t.Fatalf("flag forged to true: %s %v", v, why)
+	}
+}
+
+// R-AC14: a declared column_changed backfill excludes that column from
+// data_preserved; every other column must still match. Undeclared, the same
+// backfill breaks data_preserved.
+func TestCorrectness_DeclaredColumnChanged(t *testing.T) {
+	const sql = lt + "ALTER TABLE customers ADD COLUMN note text;\nUPDATE customers SET name = upper(name);\n"
+	const id = "data_preserved.public.customers"
+	if inv := invariant(rehearseFile(t, golden.TestOptions, "V20__backfill.sql", sql), id); inv.Status != proof.StatusBroken {
+		t.Fatalf("undeclared backfill: %s = %+v, want broken", id, inv)
+	}
+	decl := proof.Transformation{Kind: proof.ColumnChanged, Table: "public.customers", Column: "name"}
+	p := rehearseDeclared(t, golden.TestOptions, "V20__backfill.sql", sql, decl)
+	if inv := invariant(p, id); inv.Status != proof.StatusHeld {
+		t.Fatalf("declared backfill: %s = %+v, want held\n%s", id, inv, reasonsOf(p))
+	}
+	listed := false
+	for _, nc := range p.NotChecked {
+		listed = listed || nc.What == "column public.customers.name"
+	}
+	if !listed {
+		t.Fatalf("the excluded column must be listed in not_checked: %+v", p.NotChecked)
+	}
+	// Declaring one column does not excuse a change to another.
+	other := lt + "ALTER TABLE customers ADD COLUMN note text;\nUPDATE customers SET name = upper(name), created_at = created_at + interval '1 day';\n"
+	if inv := invariant(rehearseDeclared(t, golden.TestOptions, "V21__backfill.sql", other, decl), id); inv.Status != proof.StatusBroken {
+		t.Fatalf("change outside the declared column: %s = %+v, want broken", id, inv)
+	}
+}
+
+// R-AC15: a migration that deletes rows breaks rows_preserved unless the
+// change request declares exactly that row_count_delta; any other declared
+// delta breaks it too.
+func TestCorrectness_DeclaredRowCountDelta(t *testing.T) {
+	const sql = lt + "ALTER TABLE customer_interactions ADD COLUMN note text;\nDELETE FROM customer_interactions WHERE id BETWEEN 1 AND 10;\n"
+	const id = "rows_preserved.public.customer_interactions"
+	decl := func(d int64) proof.Transformation {
+		return proof.Transformation{Kind: proof.RowCountDelta, Table: "public.customer_interactions", Delta: &d}
+	}
+	if inv := invariant(rehearseFile(t, golden.TestOptions, "V22__delete.sql", sql), id); inv.Status != proof.StatusBroken {
+		t.Fatalf("undeclared delete: %s = %+v, want broken", id, inv)
+	}
+	p := rehearseDeclared(t, golden.TestOptions, "V22__delete.sql", sql, decl(-10))
+	if inv := invariant(p, id); inv.Status != proof.StatusHeld {
+		t.Fatalf("declared delta -10: %s = %+v, want held\n%s", id, inv, reasonsOf(p))
+	}
+	// The declared delta changes the table's data, so data_preserved is not
+	// compared for it: listed in not_checked, never broken, never held.
+	const dataID = "data_preserved.public.customer_interactions"
+	if inv := invariant(p, dataID); inv.Status == proof.StatusBroken || inv.Status == proof.StatusHeld {
+		t.Fatalf("declared delta: %s = %+v, want neither broken nor held", dataID, inv)
+	}
+	if p.Verdict != proof.VerdictAmber {
+		t.Fatalf("declared delta: verdict %s, want amber\n%s", p.Verdict, reasonsOf(p))
+	}
+	listed := false
+	for _, nc := range p.NotChecked {
+		if strings.Contains(nc.Why, "not supported") && strings.Contains(nc.Why, "row_count_delta") {
+			t.Fatalf("row_count_delta is supported; not_checked must not say otherwise: %+v", nc)
+		}
+		listed = listed || (nc.What == "data of public.customer_interactions" && strings.Contains(nc.Why, "declared row_count_delta"))
+	}
+	if !listed {
+		t.Fatalf("the uncompared table must be listed in not_checked: %+v", p.NotChecked)
+	}
+	wrong := rehearseDeclared(t, golden.TestOptions, "V22__delete.sql", sql, decl(-9))
+	if inv := invariant(wrong, id); inv.Status != proof.StatusBroken || wrong.Verdict != proof.VerdictRed {
+		t.Fatalf("declared delta -9 for 10 deleted rows: %s = %+v, verdict %s, want broken and red", id, inv, wrong.Verdict)
 	}
 }

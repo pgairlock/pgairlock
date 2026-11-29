@@ -69,6 +69,9 @@ func TestManifestSHAChangesWithEveryInput(t *testing.T) {
 		"budget":             func(m *Manifest) { m.Budgets["write_stall_budget.public.t"] = 201 },
 		"server version":     func(m *Manifest) { m.ServerVersionNum = 170003 },
 		"engine version":     func(m *Manifest) { m.EngineVersion = "0.1.1" },
+		"declared transformation": func(m *Manifest) {
+			m.ExpectedTransformations = []Transformation{{Kind: ColumnChanged, Table: "public.t", Column: "a"}}
+		},
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -154,4 +157,41 @@ func mustManifestSHA(t *testing.T, m Manifest) string {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// No declaration keeps the manifest (and its sha) as it was before declarations
+// existed; declaration order does not change the sha.
+func TestManifestTransformationsCanonical(t *testing.T) {
+	m := baseManifest()
+	if b, _ := m.MarshalJSON(); strings.Contains(string(b), "expected_transformations") {
+		t.Fatalf("an empty declaration list must be omitted: %s", b)
+	}
+	d := int64(-10)
+	a, b := baseManifest(), baseManifest()
+	a.ExpectedTransformations = []Transformation{{Kind: ColumnChanged, Table: "public.t", Column: "a"}, {Kind: RowCountDelta, Table: "public.t", Delta: &d}}
+	b.ExpectedTransformations = []Transformation{a.ExpectedTransformations[1], a.ExpectedTransformations[0]}
+	if mustManifestSHA(t, a) != mustManifestSHA(t, b) {
+		t.Fatal("declaration order changed the sha; declarations must be sorted")
+	}
+}
+
+func TestValidateTransformations(t *testing.T) {
+	d := int64(-1)
+	ok := []Transformation{{Kind: RowCountDelta, Table: "public.t", Delta: &d}, {Kind: ColumnChanged, Table: "public.t", Column: "a"}, {Kind: ColumnDropped, Table: "public.t", Column: "b"}}
+	if err := ValidateTransformations(ok); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string][]Transformation{
+		"unknown kind":     {{Kind: "rows_renamed", Table: "public.t"}},
+		"no table":         {{Kind: ColumnChanged, Column: "a"}},
+		"delta no value":   {{Kind: RowCountDelta, Table: "public.t"}},
+		"column no column": {{Kind: ColumnChanged, Table: "public.t"}},
+		"delta twice":      {ok[0], ok[0]},
+		"column twice":     {ok[1], ok[1]},
+	}
+	for name, ts := range bad {
+		if ValidateTransformations(ts) == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
 }

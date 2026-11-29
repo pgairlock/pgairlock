@@ -112,6 +112,21 @@ func compareInts(a, b int) int {
 	return 0
 }
 
+// integer returns d as an integer when it is integral and at most 40 digits long.
+func (d decimal) integer() (*big.Int, bool) {
+	if d.Sign() == 0 {
+		return new(big.Int), true
+	}
+	if !d.exp.IsInt64() || d.exp.Int64() < int64(len(d.digits)) || d.exp.Int64() > 40 {
+		return nil, false
+	}
+	v, _ := new(big.Int).SetString(d.digits+strings.Repeat("0", int(d.exp.Int64())-len(d.digits)), 10)
+	if d.neg {
+		v.Neg(v)
+	}
+	return v, true
+}
+
 func decimalOf(i int64) decimal { d, _ := Number(strconv.FormatInt(i, 10)).parse(); return d }
 
 // measure returns an observation's value when it is a usable measurement:
