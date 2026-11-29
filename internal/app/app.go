@@ -26,13 +26,16 @@ type App struct {
 	st  *store.Store
 	eng Engine
 	Now func() time.Time
+	// SessionIdle ends a console session after this long without a request
+	// (default auth.DefaultSessionIdle).
+	SessionIdle time.Duration
 }
 
 func New(st *store.Store, eng Engine) *App {
 	if eng == nil {
 		eng = UnavailableEngine{}
 	}
-	return &App{st: st, eng: eng, Now: time.Now}
+	return &App{st: st, eng: eng, Now: time.Now, SessionIdle: auth.DefaultSessionIdle}
 }
 
 // InputError is a request the caller must fix (422 invalid_input).
@@ -163,8 +166,9 @@ func (a *App) Login(ctx context.Context, email, password string) (string, time.T
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	exp := a.Now().Add(auth.SessionLifetime)
-	if err := a.st.CreateSession(ctx, u.ID, hash, exp); err != nil {
+	now := a.Now()
+	exp := now.Add(auth.SessionLifetime)
+	if err := a.st.CreateSession(ctx, u.ID, hash, now, exp); err != nil {
 		return "", time.Time{}, err
 	}
 	return value, exp, nil
@@ -179,7 +183,7 @@ func (a *App) Logout(ctx context.Context, sessionValue string) error {
 
 // SessionPrincipal resolves a session cookie with the user's current roles.
 func (a *App) SessionPrincipal(ctx context.Context, value string) (auth.Principal, error) {
-	uid, err := auth.ResolveSession(ctx, a.st, value, a.Now())
+	uid, err := auth.ResolveSession(ctx, a.st, value, a.Now(), a.SessionIdle)
 	if err != nil {
 		return auth.Principal{}, err
 	}

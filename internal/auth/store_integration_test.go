@@ -72,29 +72,78 @@ func TestSession_Lifecycle(t *testing.T) {
 	s, u, _ := newStore(t)
 	ctx := context.Background()
 	value, hash, _ := NewSessionToken()
-	if err := s.CreateSession(ctx, u.ID, hash, time.Now().Add(SessionLifetime)); err != nil {
+	if err := s.CreateSession(ctx, u.ID, hash, time.Now(), time.Now().Add(SessionLifetime)); err != nil {
 		t.Fatal(err)
 	}
-	uid, err := ResolveSession(ctx, s, value, time.Now())
+	uid, err := ResolveSession(ctx, s, value, time.Now(), DefaultSessionIdle)
 	if err != nil || uid != u.ID {
 		t.Fatalf("session: %d %v", uid, err)
 	}
-	if _, err := ResolveSession(ctx, s, value, time.Now().Add(SessionLifetime+time.Minute)); !policy.Refuse(policy.CodeUnauthenticated).Is(err) {
+	if _, err := ResolveSession(ctx, s, value, time.Now().Add(SessionLifetime+time.Minute), SessionLifetime*2); !policy.Refuse(policy.CodeUnauthenticated).Is(err) {
 		t.Fatalf("expired session: %v", err)
 	}
 	if err := s.RevokeSession(ctx, hash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveSession(ctx, s, value, time.Now()); !policy.Refuse(policy.CodeUnauthenticated).Is(err) {
+	if _, err := ResolveSession(ctx, s, value, time.Now(), DefaultSessionIdle); !policy.Refuse(policy.CodeUnauthenticated).Is(err) {
 		t.Fatalf("revoked session: %v", err)
 	}
 	// a disabled user's live session stops working
 	v2, h2, _ := NewSessionToken()
-	_ = s.CreateSession(ctx, u.ID, h2, time.Now().Add(time.Hour))
+	_ = s.CreateSession(ctx, u.ID, h2, time.Now(), time.Now().Add(time.Hour))
 	if err := s.DisableUser(ctx, store.Actor{Kind: store.ActorAdminCLI, Name: "admin_cli:test"}, u.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ResolveSession(ctx, s, v2, time.Now()); !policy.Refuse(policy.CodeUnauthenticated).Is(err) {
+	if _, err := ResolveSession(ctx, s, v2, time.Now(), DefaultSessionIdle); !policy.Refuse(policy.CodeUnauthenticated).Is(err) {
 		t.Fatalf("disabled user session: %v", err)
+	}
+}
+
+// #5: idle expiry against the real store, on a fake clock. A session is
+// refused once now - last_seen_at > idle; a request refreshes last_seen_at,
+// but at most once per store.SessionTouchInterval; the absolute expires_at
+// still ends a session that is used throughout.
+func TestSession_IdleExpiry(t *testing.T) {
+	s, u, _ := newStore(t)
+	ctx := context.Background()
+	const idle = 30 * time.Minute
+	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	refused := func(err error) bool { return policy.Refuse(policy.CodeUnauthenticated).Is(err) }
+
+	value, hash, _ := NewSessionToken()
+	if err := s.CreateSession(ctx, u.ID, hash, t0, t0.Add(SessionLifetime)); err != nil {
+		t.Fatal(err)
+	}
+	if uid, err := ResolveSession(ctx, s, value, t0.Add(idle), idle); err != nil || uid != u.ID {
+		t.Fatalf("at exactly idle: %d %v", uid, err)
+	}
+	// that request was seen: the window now runs from t0+idle
+	seen := t0.Add(idle)
+	if _, err := ResolveSession(ctx, s, value, seen.Add(idle-time.Second), idle); err != nil {
+		t.Fatalf("within the moved window: %v", err)
+	}
+	seen = seen.Add(idle - time.Second)
+	// throttled: a request within SessionTouchInterval of the last write does not move last_seen_at
+	if _, err := ResolveSession(ctx, s, value, seen.Add(store.SessionTouchInterval/2), idle); err != nil {
+		t.Fatalf("throttled request: %v", err)
+	}
+	if _, err := ResolveSession(ctx, s, value, seen.Add(idle+store.SessionTouchInterval/4), idle); !refused(err) {
+		t.Fatalf("idle since the last write (throttled request must not count): %v", err)
+	}
+
+	// absolute expiry: used every idle/2, the session still ends at expires_at
+	v2, h2, _ := NewSessionToken()
+	if err := s.CreateSession(ctx, u.ID, h2, t0, t0.Add(SessionLifetime)); err != nil {
+		t.Fatal(err)
+	}
+	now := t0
+	for now.Add(idle / 2).Before(t0.Add(SessionLifetime)) {
+		now = now.Add(idle / 2)
+		if _, err := ResolveSession(ctx, s, v2, now, idle); err != nil {
+			t.Fatalf("active session at %v: %v", now.Sub(t0), err)
+		}
+	}
+	if _, err := ResolveSession(ctx, s, v2, t0.Add(SessionLifetime), idle); !refused(err) {
+		t.Fatalf("session at its lifetime: %v", err)
 	}
 }
