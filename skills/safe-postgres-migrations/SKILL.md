@@ -10,7 +10,7 @@ pgairlock rehearses a migration on a clone of a lab template under a synthetic w
 ## Workflow
 1. **Write** the forward file `V<n>__<what>.sql` and, when possible, the undo file `U<n>__<what>.sql`.
    - `CREATE INDEX CONCURRENTLY` must be in a file whose first line is `-- pgairlock:no-transaction`.
-   - Prefer `SET lock_timeout = '…'` before DDL that takes ACCESS EXCLUSIVE.
+   - Put `SET lock_timeout = '…'` before DDL that takes a blocking lock (ACCESS EXCLUSIVE, SHARE, SHARE ROW EXCLUSIVE), below the stall budget (e.g. `'100ms'` with the default 200 ms budget: queries queued behind the lock wait the whole `lock_timeout`), and retry on SQLSTATE 55P03.
 2. **Lint**: `pgairlock lint --json V<n>__<what>.sql`. Fix every finding (`rule`, `line`, `message`). Exit 1 means error findings.
 3. **Plan** (optional): `pgairlock plan --json V<n>__<what>.sql` shows each statement's lock and what must be proven.
 4. **Rehearse**: `pgairlock rehearse --json --file V<n>__<what>.sql [--undo U<n>__<what>.sql] --out proof.json`.

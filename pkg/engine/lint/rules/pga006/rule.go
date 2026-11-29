@@ -15,8 +15,14 @@ import (
 // ID is the rule id.
 const ID = "PGA006"
 
-// Fix is the safe alternative reported with each finding.
-const Fix = "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+// DefaultBudgetMS is the stall budget rehearsal applies when none is given
+// (rehearse.DefaultBudgetMS; lint does not see the configured budget).
+const DefaultBudgetMS = 200
+
+// Fix is the safe alternative reported with each finding. The statement
+// waits up to lock_timeout, and so does every query queued behind it, so the
+// timeout must stay below the table's stall budget.
+const Fix = "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
 
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
@@ -25,7 +31,7 @@ type rule struct{}
 
 func init() { lint.Register(rule{}) }
 
-func (rule) Version() string { return "1" }
+func (rule) Version() string { return "2" }
 
 func (rule) ID() string        { return ID }
 func (rule) Aliases() []string { return []string{"require-timeout-settings"} }
@@ -40,12 +46,20 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 	var t timeouts
 	for _, s := range p.Statements {
 		t.apply(s)
-		if len(s.Subjects) == 0 || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || t.inForce() {
+		if len(s.Subjects) == 0 || s.NewTable || !blocking(s.Lock) || t.inForce() {
 			continue
 		}
 		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force").WithFix(Fix))
 	}
 	return out
+}
+
+// blocking reports whether a lock blocks reads or writes of the table, so
+// that queries queue behind it while it waits: ACCESS EXCLUSIVE (reads and
+// writes), SHARE and SHARE ROW EXCLUSIVE (writes). SHARE UPDATE EXCLUSIVE
+// (CREATE INDEX CONCURRENTLY, VALIDATE CONSTRAINT) blocks neither.
+func blocking(l plan.Lock) bool {
+	return l == plan.LockAccessExclusive || l == plan.LockShare || l == plan.LockShareRowExclusive
 }
 
 // timeouts tracks whether a non-zero lock_timeout is in force, statement by

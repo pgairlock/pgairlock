@@ -40,7 +40,7 @@ func TestZeroOrResetDoesNotCount(t *testing.T) {
 	if f := check("SET LOCAL lock_timeout = '2s';\nCREATE INDEX ON customers (name);"); len(f) != 0 {
 		t.Errorf("SET LOCAL before SHARE: %+v", f)
 	}
-	if f := check("ALTER TABLE customers ADD CONSTRAINT f FOREIGN KEY (id) REFERENCES customers(id) NOT VALID;"); len(f) != 0 {
-		t.Errorf("SHARE ROW EXCLUSIVE is outside this rule: %+v", f)
+	if f := check("ALTER TABLE customers ADD CONSTRAINT f FOREIGN KEY (id) REFERENCES customers(id) NOT VALID;"); len(f) != 1 {
+		t.Errorf("SHARE ROW EXCLUSIVE blocks writes and queues them behind it: want one finding, got %+v", f)
 	}
 }

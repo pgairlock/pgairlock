@@ -208,7 +208,7 @@
         "statement": 1,
         "line": 1,
         "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA006",
@@ -217,7 +217,7 @@
         "statement": 2,
         "line": 2,
         "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA006",
@@ -226,7 +226,7 @@
         "statement": 3,
         "line": 3,
         "message": "ACCESS EXCLUSIVE lock on public.audit_log without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA008",
@@ -252,7 +252,7 @@
         "statement": 5,
         "line": 5,
         "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA008",
@@ -270,7 +270,7 @@
         "statement": 6,
         "line": 6,
         "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA010",
@@ -287,7 +287,7 @@
         "statement": 7,
         "line": 7,
         "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA001",
@@ -305,7 +305,7 @@
         "statement": 8,
         "line": 8,
         "message": "SHARE lock on public.customers without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
         "rule": "PGA001",
@@ -323,7 +323,16 @@
         "statement": 9,
         "line": 9,
         "message": "SHARE lock on public.orders without a lock_timeout in force",
-        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 10,
+        "line": 10,
+        "message": "SHARE ROW EXCLUSIVE lock on public.orders, public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       }
     ],
     "unknown": [

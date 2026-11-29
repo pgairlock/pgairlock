@@ -20,6 +20,8 @@ const (
 	SetNotNullOp              Operation = "set_not_null"
 	AddCheckOp                Operation = "add_check"
 	AddCheckNotValid          Operation = "add_check_not_valid"
+	AddUniqueOp               Operation = "add_unique"             // UNIQUE / PRIMARY KEY: builds its index
+	AddUniqueUsingIndexOp     Operation = "add_unique_using_index" // attaches an existing index
 	AddFK                     Operation = "add_fk"
 	AddFKNotValid             Operation = "add_fk_not_valid"
 	ValidateConstraintOp      Operation = "validate_constraint"
@@ -81,6 +83,8 @@ var table = map[Operation]rule{
 	SetNotNullOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
 	AddCheckOp:                {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
 	AddCheckNotValid:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddUniqueOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddUniqueUsingIndexOp:     {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
 	AddFK:                     {LockShareRowExclusive, []string{WriteStall}},
 	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall}},
 	ValidateConstraintOp:      {LockShareUpdateExclusive, []string{ReadStall, WriteStall}},
@@ -197,6 +201,11 @@ type state struct {
 	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
 	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
 	txnBroken   bool                  // transaction control in the middle of the file: nothing later is known
+	// createdUnq: tables created earlier in the file by an unqualified name
+	// the plan cannot resolve (no confirmed search_path). The same
+	// unqualified name means the same new table while nothing can change
+	// what it resolves to (see stableUnqualified).
+	createdUnq map[string]bool
 }
 
 // Options are facts about the rehearsal environment the plan cannot see.
@@ -222,7 +231,7 @@ func Build(f parse.File) Plan { return BuildWith(f, Options{}) }
 // BuildWith classifies every statement of the parsed file.
 func BuildWith(f parse.File, o Options) Plan {
 	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
-	st := state{created: map[string]bool{}, constraints: map[string]constraint{}, indexes: map[string]string{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
+	st := state{created: map[string]bool{}, createdUnq: map[string]bool{}, constraints: map[string]constraint{}, indexes: map[string]string{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
 	for name, table := range o.Indexes {
 		st.indexes[name] = table
 	}
@@ -266,6 +275,10 @@ func BuildWith(f parse.File, o Options) Plan {
 		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" && !s.Unknown {
 			st.created[ps.Table] = true
 		}
+		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" &&
+			!ps.Create.Temp && len(ps.Create.Refs) == 0 && st.stableUnqualified(ps) && !slices.Contains(s.Operations, Unknown) {
+			st.createdUnq[ps.Table] = true
+		}
 		if ps.Kind == parse.KindCreateTable && ps.Create != nil && ps.Create.Temp {
 			st.temp[relName(ps.Table)] = true
 		}
@@ -275,6 +288,8 @@ func BuildWith(f parse.File, o Options) Plan {
 			schema, _, _ := strings.Cut(ps.Table, ".")
 			delete(st.created, ps.Table)
 			delete(st.created, schema+"."+ps.Rename.To)
+			delete(st.createdUnq, ps.Table)
+			delete(st.createdUnq, schema+"."+ps.Rename.To)
 			for name, t := range st.indexes { // an index belongs to the table, not to its old name
 				if t == ps.Table {
 					st.indexes[name] = schema + "." + ps.Rename.To
@@ -296,6 +311,14 @@ func BuildWith(f parse.File, o Options) Plan {
 			dropped := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, t)
 			if dropped || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
 				delete(st.indexes, name)
+			}
+		}
+		// An unqualified name of a dropped table, or after a statement the plan
+		// does not model (SET SCHEMA, …), may resolve to another table.
+		for name := range st.createdUnq {
+			dropped := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, name)
+			if dropped || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
+				delete(st.createdUnq, name)
 			}
 		}
 		// The same holds for constraints; a created table (even IF NOT
@@ -364,7 +387,7 @@ func classify(ps parse.Statement, st *state) Statement {
 			}
 		}
 		for _, c := range ps.Alter {
-			if (c.Op == parse.AddForeignKey || c.Op == parse.AddCheck || c.Op == parse.AddOtherConstraint) && c.Name != "" {
+			if (c.Op == parse.AddForeignKey || c.Op == parse.AddCheck || c.Op == parse.AddUnique || c.Op == parse.AddOtherConstraint) && c.Name != "" {
 				st.constraints[constraintKey(ps.Table, c.Name)] = constraint{op: c.Op, ref: c.RefTable}
 			}
 		}
@@ -487,8 +510,15 @@ func classify(ps parse.Statement, st *state) Statement {
 			s.Unknown = true
 		}
 	}
-	// NewTable: every subject was created earlier in this file.
+	// NewTable: every subject was created earlier in this file. An
+	// unresolved unqualified name stays unknown (and keeps its subject for
+	// the proof), but it is still the table an unqualified CREATE TABLE made
+	// earlier in the file while nothing could change what the name means.
 	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
+	if !s.NewTable && ps.Kind != parse.KindDML && len(subjects) == 1 && subjects[0] == ps.Table &&
+		st.createdUnq[ps.Table] && st.stableUnqualified(ps) && !slices.Contains(s.Operations, Unknown) {
+		s.NewTable = true
+	}
 	if len(s.Subjects) == 0 {
 		s.Requires = nil
 	} else if len(s.Requires) > 0 || dml {
@@ -518,6 +548,16 @@ func lockedByParse(ps parse.Statement) []string {
 		}
 	}
 	return nil
+}
+
+// stableUnqualified reports that the statement names its table without a
+// schema and nothing earlier in the file can change what that name resolves
+// to: search_path, role and transaction control untouched, no temporary
+// table of the name (pg_temp is searched first) and not a pg_ name (pg_catalog
+// is searched before the path).
+func (st *state) stableUnqualified(ps parse.Statement) bool {
+	name := relName(ps.Table)
+	return ps.Unqualified && ps.Ambiguous == "" && !st.searchPath && !st.txnBroken && !st.temp[name] && !strings.HasPrefix(name, "pg_")
 }
 
 // modeledTxn reports whether a transaction statement is one the plan models,
@@ -555,6 +595,11 @@ func alterOp(c parse.AlterCmd) Operation {
 			return AddFKNotValid
 		}
 		return AddFK
+	case parse.AddUnique:
+		if c.UsingIndex {
+			return AddUniqueUsingIndexOp
+		}
+		return AddUniqueOp
 	case parse.ValidateConstraint:
 		return ValidateConstraintOp
 	case parse.DropColumn:
