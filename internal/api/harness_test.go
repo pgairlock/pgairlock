@@ -100,7 +100,7 @@ func newWorld(t *testing.T) *world {
 	must(err)
 	w.agentA, w.agentAID = value, tok.ID
 
-	server := New(app.New(st, w.engine), Options{})
+	server := New(app.New(st, w.engine), Options{Web: consoleFS, InsecureCookies: true})
 	w.srv = httptest.NewServer(server.Handler())
 	t.Cleanup(w.srv.Close)
 	return w
