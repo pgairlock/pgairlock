@@ -6,7 +6,7 @@ export type Trial = {
   kind: "performance" | "correctness";
   clone: string;
   /**
-   * False when the migration failed or was aborted during this trial. Any false makes the proof red.
+   * False when the migration failed or was aborted during this trial. Any false makes the proof red. Not trusted on its own: the trial must cite exactly one each of migration_statements_planned, migration_statements_executed and migration_final_sqlstate (subject = SQLSTATE, 00000 on success); true requires executed = planned and 00000, and a contradiction either way is red; a completed trial must not carry migration_error (also red); missing or unusable outcome observations are amber.
    */
   migration_completed: boolean;
   migration_error?: string;
@@ -94,6 +94,8 @@ export interface Proof {
 export interface Change {
   id: string;
   /**
+   * Migration files in execution order. File names must be unique: statements refer to a file by name. JSON Schema cannot enforce this, so code treats a repeated name as ambiguous (amber), and as red when any file of that name is transactional and a *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) names it.
+   *
    * @minItems 1
    */
   files: [
@@ -109,6 +111,10 @@ export interface Change {
     }[]
   ];
   statements: {
+    /**
+     * Name of the change file (files[].name) the statement runs in. A *_concurrently statement that PostgreSQL refuses inside a transaction block (create_index_concurrently, drop_index_concurrently, reindex_concurrently, detach_partition_concurrently, or any unknown *_concurrently form; refresh_materialized_view_concurrently is allowed) in a transactional file makes the proof red (checked by code: JSON Schema cannot cross-reference files).
+     */
+    file: string;
     n: number;
     sql: string;
     /**
@@ -128,8 +134,10 @@ export interface Change {
     operation: string;
     /**
      * Schema-qualified objects the statement touches (both tables for a foreign key). Each invariant kind in requires must be checked as a required invariant <kind>.<subject> for every subject.
+     *
+     * @minItems 1
      */
-    subjects: string[];
+    subjects: [string, ...string[]];
     /**
      * Invariant kinds and attack ids this operation requires (contract §3.3).
      */
@@ -145,7 +153,7 @@ export interface PgairlockObservationV1 {
    */
   id: string;
   /**
-   * What was measured, snake_case. Types ending in _ms are durations in milliseconds and are compared against invariant budgets.
+   * What was measured, snake_case. Types ending in _ms are durations in milliseconds. Stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).
    */
   type: string;
   /**
@@ -157,7 +165,7 @@ export interface PgairlockObservationV1 {
    */
   subject: string;
   /**
-   * The measured value. Null only when error is set.
+   * The measured value, kept as its JSON literal (integers above 2^53 are exact). Null only when error is set. Counts and durations are never negative: a negative value is unusable evidence (amber).
    */
   value: number | null;
   /**
@@ -182,7 +190,7 @@ export interface Invariant {
   id: string;
   required: boolean;
   /**
-   * Duration budget. Evidence observations whose type ends in _ms are compared against it.
+   * Duration budget, allowed only on *_stall_budget invariants. Stall budgets compare only to probe_stall_ms of the matching probe and subject (read_stall_budget: read probe, write_stall_budget: write probe); other evidence is supplementary and never compared. A *_stall_budget kind without a probe in code is unverified (amber).
    */
   budget_ms?: number;
   status: "held" | "broken" | "unobserved";

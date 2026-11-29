@@ -45,8 +45,8 @@ describe("change request detail renders the schema example proofs", () => {
   it("amber proof shows the lower bound as ≥ 150 ms and the probe error", async () => {
     await renderChange("CR-2");
     const table = screen.getByRole("table", { name: "Observations" });
-    expect(within(table).getByRole("row", { name: /^O-1/ })).toHaveTextContent("≥ 150 ms");
-    expect(within(table).getByRole("row", { name: /^O-3/ })).toHaveTextContent("Error: write probe connection reset by peer");
+    expect(within(table).getByRole("row", { name: /^O-1\b/ })).toHaveTextContent("≥ 150 ms");
+    expect(within(table).getByRole("row", { name: /^O-3\b/ })).toHaveTextContent("Error: write probe connection reset by peer");
   });
 
   it("developer viewing an agent-authored green change cannot approve (negative)", async () => {
