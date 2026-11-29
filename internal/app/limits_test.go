@@ -83,7 +83,7 @@ func newLimitsWorld(t *testing.T) *limitsWorld {
 	w.a.Now = func() time.Time { return w.now }
 	w.a.RunLimits = policy.RunLimits{Concurrent: 1, PerHour: 2}
 	c, err := w.a.CreateChange(ctx, w.agent, pr.ID, "limits", "",
-		[]store.File{{Kind: "V", Name: "V1__limits.sql", Body: []byte("ALTER TABLE t ADD COLUMN c int;")}})
+		[]store.File{{Kind: "V", Name: "V1__limits.sql", Body: []byte("ALTER TABLE t ADD COLUMN c int;")}}, "")
 	must(err)
 	c, _, err = w.a.Lint(ctx, w.agent, c.ID, c.Version)
 	must(err)
