@@ -28,6 +28,24 @@ func digest(t *testing.T, admin *pgx.Conn, db string) string {
 		t.Fatal(err)
 	}
 	defer c.Close(ctx)
+	// Discover every generated table so a future table cannot silently lack a sentinel.
+	rows, err := c.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) < 2 {
+		t.Fatalf("lab tables = %v, want at least both current tables", tables)
+	}
+	for _, table := range tables {
+		var count int
+		if err := c.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{"public", table}.Sanitize()+" WHERE id = $1", golden.SentinelID).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("%s sentinel rows = %d (%v), want 1", table, count, err)
+		}
+	}
 	var h string
 	err = c.QueryRow(ctx, `SELECT md5(
 		(SELECT string_agg(c::text, '|' ORDER BY id) FROM customers c) ||
