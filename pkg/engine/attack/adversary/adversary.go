@@ -26,12 +26,15 @@ import (
 
 // Template is a registered attack as the adversary sees it.
 type Template struct {
-	ID        string
-	Summary   string
-	Params    json.RawMessage // JSON Schema of this template's parameters (tables from the plan, ranges, enums)
-	Defaults  proof.AttackParams
-	Required  bool
-	Invariant string
+	ID       string
+	Summary  string
+	Params   json.RawMessage // JSON Schema of this template's parameters (tables from the plan, ranges, enums)
+	Defaults proof.AttackParams
+	Required bool
+	// Invariants are the registered invariant ids by subject (the "table"
+	// parameter, "" for a template without one). A template without one is
+	// not offered, and a run whose result names another invariant is refused.
+	Invariants map[string]string
 }
 
 // Planned is one run handed to the engine.
@@ -126,8 +129,19 @@ const outputSchemaName = "adversary-output.v1.json"
 // Run executes the required catalog attacks with defaults, then up to
 // MaxRounds adversary rounds whose valid runs are executed. g may be nil
 // (no model configured).
-func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in llm.Input, exec Executor) (Result, error) {
+func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.Input, exec Executor) (Result, error) {
 	var res Result
+	// R08: only template invariants decide. A template without a registered
+	// invariant for every subject is not offered, run or accepted.
+	var catalog []Template
+	for _, t := range all {
+		if !registered(t) {
+			res.Events = append(res.Events, Event{Type: EventParamsInvalid, Subject: sanitize.Inert(t.ID, 40),
+				Detail: "template has no registered invariant; not offered and not executed"})
+			continue
+		}
+		catalog = append(catalog, t)
+	}
 	byID := map[string]Template{}
 	var required []string
 	for _, t := range catalog {
@@ -147,6 +161,10 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 		a, err := exec.Execute(ctx, Planned{AttackID: t.ID, Template: t.ID, Origin: proof.OriginCatalog, Params: clone(t.Defaults)})
 		if err != nil {
 			return res, fmt.Errorf("adversary: catalog %s: %w", t.ID, err)
+		}
+		if ev, ok := checkInvariant(t, t.ID, t.Defaults, a); !ok {
+			res.Events = append(res.Events, ev)
+			continue
 		}
 		res.Attacks = append(res.Attacks, a)
 		previous = append(previous, llm.PreviousRun{Template: t.ID, Status: string(a.Status), Evidence: a.Evidence})
@@ -262,6 +280,10 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 			if err != nil {
 				return res, fmt.Errorf("adversary: %s: %w", t.ID, err)
 			}
+			if ev, ok := checkInvariant(t, id, params, a); !ok {
+				res.Events = append(res.Events, ev)
+				continue
+			}
 			res.Attacks = append(res.Attacks, a)
 			previous = append(previous, llm.PreviousRun{Template: t.ID, Status: string(a.Status), Evidence: a.Evidence})
 			for _, e := range a.Evidence {
@@ -276,6 +298,33 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 	res.Events = append(res.Events, Event{Type: EventIncomplete, Detail: "required templates neither run nor rejected with a reason: " +
 		strings.Join(missing(required, considered), ", ") + " (they ran with catalog defaults)"})
 	return res, nil
+}
+
+// registered: the template names a non-empty invariant for every subject.
+func registered(t Template) bool {
+	if len(t.Invariants) == 0 {
+		return false
+	}
+	for _, inv := range t.Invariants {
+		if inv == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// checkInvariant refuses an executed run whose result does not name the
+// template's registered invariant for the run's subject (the "table"
+// parameter, "" without one): its status was not decided by that invariant.
+func checkInvariant(t Template, id string, params proof.AttackParams, a proof.Attack) (Event, bool) {
+	subject, _ := params["table"].(string)
+	want := t.Invariants[subject]
+	if want != "" && a.Invariant == want {
+		return Event{}, true
+	}
+	// Both ids come from code (the executor and the registry), not from the model.
+	return Event{Type: EventParamsInvalid, Subject: id, Detail: fmt.Sprintf(
+		"%s result names invariant %q, not the registered %q; not recorded", t.ID, a.Invariant, want)}, false
 }
 
 // modelSchema is adversary-output.v1.json without the identification keywords

@@ -15,20 +15,25 @@ import (
 // catalog: two required templates with typed parameter schemas built from the plan.
 func catalog() []Template {
 	return []Template{
-		{ID: "ATK-005a", Summary: "Lock convoy behind a long reader.", Required: true, Invariant: "read_stall_budget.public.orders",
+		{ID: "ATK-005a", Summary: "Lock convoy behind a long reader.", Required: true, Invariants: map[string]string{"public.orders": "read_stall_budget.public.orders"},
 			Params:   json.RawMessage(`{"type":"object","additionalProperties":false,"required":["table","hold_ms"],"properties":{"table":{"enum":["public.orders"]},"hold_ms":{"type":"integer","minimum":1000,"maximum":30000}}}`),
 			Defaults: proof.AttackParams{"table": "public.orders", "hold_ms": json.Number("5000")}},
-		{ID: "ATK-001", Summary: "Previous-version application queries.", Required: true, Invariant: "old_app_queries_ok",
+		{ID: "ATK-001", Summary: "Previous-version application queries.", Required: true, Invariants: map[string]string{"": "old_app_queries_ok"},
 			Params:   json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"query_ids":{"type":"array","items":{"enum":["q1","q2"]}}}}`),
 			Defaults: proof.AttackParams{}},
-		{ID: "ATK-005b", Summary: "Blocked writes during an index build.", Required: false, Invariant: "write_stall_budget.public.orders",
+		{ID: "ATK-005b", Summary: "Blocked writes during an index build.", Required: false, Invariants: map[string]string{"public.orders": "write_stall_budget.public.orders"},
 			Params:   json.RawMessage(`{"type":"object","additionalProperties":false,"required":["table"],"properties":{"table":{"enum":["public.orders"]}}}`),
 			Defaults: proof.AttackParams{"table": "public.orders"}},
 	}
 }
 
-// executor records every planned run and returns a code-computed status per template.
-type executor struct{ executed []Planned }
+// executor records every planned run and returns a code-computed status per
+// template, naming the template's registered invariant for the subject unless
+// invariant overrides it.
+type executor struct {
+	executed  []Planned
+	invariant func(p Planned, registered string) string
+}
 
 func (e *executor) Execute(_ context.Context, p Planned) (proof.Attack, error) {
 	e.executed = append(e.executed, p)
@@ -36,7 +41,17 @@ func (e *executor) Execute(_ context.Context, p Planned) (proof.Attack, error) {
 	if p.Template == "ATK-005b" {
 		status = proof.AttackInconclusive
 	}
-	return proof.Attack{ID: p.AttackID, Origin: p.Origin, Params: p.Params, Status: status, Invariant: "index_valid.public.orders",
+	subject, _ := p.Params["table"].(string)
+	inv := ""
+	for _, t := range catalog() {
+		if t.ID == p.Template {
+			inv = t.Invariants[subject]
+		}
+	}
+	if e.invariant != nil {
+		inv = e.invariant(p, inv)
+	}
+	return proof.Attack{ID: p.AttackID, Origin: p.Origin, Params: p.Params, Status: status, Invariant: inv,
 		Evidence: []string{"O-1"}, Report: "Tried " + p.Template + ", expected the invariant to hold, got held."}, nil
 }
 
@@ -86,8 +101,12 @@ const honest = `{"round":1,"runs":[{"template":"ATK-005a","params":[{"name":"tab
 
 func run(t *testing.T, g Completer, cfg Config, in llm.Input) (Result, *executor) {
 	t.Helper()
-	ex := &executor{}
-	res, err := Run(context.Background(), g, cfg, catalog(), in, ex)
+	return runWith(t, g, cfg, catalog(), in, &executor{})
+}
+
+func runWith(t *testing.T, g Completer, cfg Config, cat []Template, in llm.Input, ex *executor) (Result, *executor) {
+	t.Helper()
+	res, err := Run(context.Background(), g, cfg, cat, in, ex)
 	if err != nil {
 		t.Fatal(err)
 	}

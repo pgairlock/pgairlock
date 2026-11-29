@@ -90,8 +90,10 @@ func snapshot(ctx context.Context, cfg *pgx.ConnConfig) (Snapshot, error) {
 // difference only is a warning). Broke: U failed, the diff is not empty, or
 // data differs. Inconclusive: no U, a touched object outside the model, or the
 // comparison failed.
+func (atk) Invariant(string) string { return Invariant }
+
 func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, ""), Invariant: Invariant}
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, ""), Invariant: a.Invariant("")}
 	report := func(format string, args ...any) proof.Attack {
 		res.Report = "Tried V then U on a fresh clone, " + fmt.Sprintf(format, args...)
 		return res

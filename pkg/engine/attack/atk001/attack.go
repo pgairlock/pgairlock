@@ -79,8 +79,10 @@ func (atk) Params(env attack.Env, _ string) proof.AttackParams {
 	return proof.AttackParams{"query_ids": ids}
 }
 
+func (atk) Invariant(string) string { return Invariant }
+
 func (a atk) Run(ctx context.Context, env attack.Env, subject string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, subject), Invariant: Invariant}
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, subject), Invariant: a.Invariant(subject)}
 	selected := selectQueries(env)
 	if len(selected) == 0 {
 		res.Report = "Tried the previous-version queries, expected at least one to reference a touched table, got none (catalog empty or unrelated)."
