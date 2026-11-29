@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/internal/engineadapter"
 	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 	"github.com/pgairlock/pgairlock/web"
 )
 
@@ -48,6 +50,23 @@ func withAdversaryFlag(getenv func(string) string, flag string) func(string) str
 			return flag
 		}
 		return getenv(k)
+	}
+}
+
+// sweepClones runs the engine's startup sweep before serve takes requests:
+// clones a crashed run recorded in the lease table are dropped. A failed
+// sweep does not stop the server (the console works without a lab, and every
+// rehearsal's own lease takeover drops the same records); it is reported.
+func sweepClones(ctx context.Context, d *Deps, eng app.Engine) {
+	s, ok := eng.(interface{ SweepClones(context.Context) error })
+	if !ok {
+		return
+	}
+	switch err := s.SweepClones(ctx); {
+	case errors.Is(err, clone.ErrLeaseTimeout):
+		fmt.Fprintln(d.Stderr, "serve: startup clone sweep skipped: another run holds the lab lease (its successor sweeps)")
+	case err != nil:
+		fmt.Fprintf(d.Stderr, "serve: startup clone sweep failed: %v\n", err)
 	}
 }
 
@@ -90,6 +109,7 @@ func serveCommand(d *Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sweepClones(ctx, d, eng)
 			a := app.New(st, eng)
 			// P-AC26: before serving, stale the changes an engine upgrade invalidated.
 			if _, _, err := a.SweepEngineUpgrade(ctx); err != nil {

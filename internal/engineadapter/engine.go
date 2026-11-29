@@ -187,6 +187,23 @@ func (e *Engine) options(ctx context.Context, c app.Change) (rehearse.Options, f
 	return o, func() { _ = admin.Close(context.Background()) }, nil
 }
 
+// SweepClones runs the startup sweep on the lab (rehearse.Sweep): it drops
+// the clones the lease table records for a crashed or expired holder. It does
+// nothing without a lab DSN.
+func (e *Engine) SweepClones(ctx context.Context) error {
+	if e.cfg.DSN == "" {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	admin, err := e.cfg.Connect(ctx, e.cfg.DSN)
+	if err != nil {
+		return fmt.Errorf("engine: lab: %w", err)
+	}
+	defer admin.Close(context.Background())
+	return rehearse.Sweep(ctx, admin, nil)
+}
+
 // Manifest computes the inputs of a rehearsal of c (golden schema from a short-lived clone).
 func (e *Engine) Manifest(ctx context.Context, c app.Change) (proof.Manifest, error) {
 	e.mu.Lock()
