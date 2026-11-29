@@ -46,12 +46,20 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 	var t timeouts
 	for _, s := range p.Statements {
 		t.apply(s)
-		if len(s.Subjects) == 0 || s.NewTable || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || t.inForce() {
+		if len(s.Subjects) == 0 || s.NewTable || !blocking(s.Lock) || t.inForce() {
 			continue
 		}
 		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force").WithFix(Fix))
 	}
 	return out
+}
+
+// blocking reports whether a lock blocks reads or writes of the table, so
+// that queries queue behind it while it waits: ACCESS EXCLUSIVE (reads and
+// writes), SHARE and SHARE ROW EXCLUSIVE (writes). SHARE UPDATE EXCLUSIVE
+// (CREATE INDEX CONCURRENTLY, VALIDATE CONSTRAINT) blocks neither.
+func blocking(l plan.Lock) bool {
+	return l == plan.LockAccessExclusive || l == plan.LockShare || l == plan.LockShareRowExclusive
 }
 
 // timeouts tracks whether a non-zero lock_timeout is in force, statement by

@@ -98,6 +98,8 @@ Out of scope (v0.1):
 | `ADD COLUMN … NOT NULL` without default, `SET NOT NULL` | ACCESS EXCLUSIVE (+ scan) | as above + ATK-001 (old application INSERT) |
 | `ADD CONSTRAINT … CHECK` without `NOT VALID` | ACCESS EXCLUSIVE on the table (+ full scan; blocks reads and writes) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
 | `ADD CONSTRAINT … CHECK … NOT VALID` | ACCESS EXCLUSIVE on the table (short, no scan) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
+| `ADD CONSTRAINT … UNIQUE` / `PRIMARY KEY` without `USING INDEX` | ACCESS EXCLUSIVE on the table (+ index build; blocks reads and writes) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
+| `ADD CONSTRAINT … UNIQUE` / `PRIMARY KEY` `USING INDEX` | ACCESS EXCLUSIVE on the table (short, attaches an existing index) | `read_stall_budget`, `write_stall_budget`, ATK-005a |
 | `ADD CONSTRAINT … FOREIGN KEY` without `NOT VALID` | SHARE ROW EXCLUSIVE on both tables (+ scan; blocks writes, not reads) | `write_stall_budget` of both tables |
 | `ADD CONSTRAINT … FOREIGN KEY … NOT VALID` | SHARE ROW EXCLUSIVE on both tables (short, no scan) | `write_stall_budget` of both tables |
 | `VALIDATE CONSTRAINT` (CHECK or FK) | SHARE UPDATE EXCLUSIVE on the table; FK also ROW SHARE on the referenced table | `read_stall_budget`, `write_stall_budget` of the table (both tables for FK) |

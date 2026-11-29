@@ -20,6 +20,8 @@ const (
 	SetNotNullOp              Operation = "set_not_null"
 	AddCheckOp                Operation = "add_check"
 	AddCheckNotValid          Operation = "add_check_not_valid"
+	AddUniqueOp               Operation = "add_unique"             // UNIQUE / PRIMARY KEY: builds its index
+	AddUniqueUsingIndexOp     Operation = "add_unique_using_index" // attaches an existing index
 	AddFK                     Operation = "add_fk"
 	AddFKNotValid             Operation = "add_fk_not_valid"
 	ValidateConstraintOp      Operation = "validate_constraint"
@@ -81,6 +83,8 @@ var table = map[Operation]rule{
 	SetNotNullOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
 	AddCheckOp:                {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
 	AddCheckNotValid:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddUniqueOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	AddUniqueUsingIndexOp:     {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
 	AddFK:                     {LockShareRowExclusive, []string{WriteStall}},
 	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall}},
 	ValidateConstraintOp:      {LockShareUpdateExclusive, []string{ReadStall, WriteStall}},
@@ -383,7 +387,7 @@ func classify(ps parse.Statement, st *state) Statement {
 			}
 		}
 		for _, c := range ps.Alter {
-			if (c.Op == parse.AddForeignKey || c.Op == parse.AddCheck || c.Op == parse.AddOtherConstraint) && c.Name != "" {
+			if (c.Op == parse.AddForeignKey || c.Op == parse.AddCheck || c.Op == parse.AddUnique || c.Op == parse.AddOtherConstraint) && c.Name != "" {
 				st.constraints[constraintKey(ps.Table, c.Name)] = constraint{op: c.Op, ref: c.RefTable}
 			}
 		}
@@ -591,6 +595,11 @@ func alterOp(c parse.AlterCmd) Operation {
 			return AddFKNotValid
 		}
 		return AddFK
+	case parse.AddUnique:
+		if c.UsingIndex {
+			return AddUniqueUsingIndexOp
+		}
+		return AddUniqueOp
 	case parse.ValidateConstraint:
 		return ValidateConstraintOp
 	case parse.DropColumn:

@@ -105,6 +105,7 @@ const (
 	SetNotNull         AlterOp = "set_not_null"
 	AddCheck           AlterOp = "add_check"
 	AddForeignKey      AlterOp = "add_fk"
+	AddUnique          AlterOp = "add_unique" // UNIQUE or PRIMARY KEY table constraint
 	AddOtherConstraint AlterOp = "add_constraint"
 	ValidateConstraint AlterOp = "validate_constraint"
 	DropConstraint     AlterOp = "drop_constraint"
@@ -122,6 +123,7 @@ type AlterCmd struct {
 	RefTable     string // add_fk: referenced table (qualified)
 	Inline       bool   // add_check / add_fk / other: an inline constraint of an added column
 	Cascade      bool   // drop_constraint: CASCADE
+	UsingIndex   bool   // add_unique: USING INDEX (attaches an existing index)
 }
 
 func (c AlterCmd) String() string {
@@ -143,6 +145,9 @@ func (c AlterCmd) String() string {
 	}
 	if c.RefTable != "" {
 		parts = append(parts, "ref="+c.RefTable)
+	}
+	if c.UsingIndex {
+		parts = append(parts, "using_index")
 	}
 	return strings.Join(parts, " ")
 }
@@ -553,6 +558,8 @@ func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 			out.Op = AddCheck
 		case pg.ConstrType_CONSTR_FOREIGN:
 			out.Op, out.RefTable = AddForeignKey, s.qualify(k.GetPktable())
+		case pg.ConstrType_CONSTR_UNIQUE, pg.ConstrType_CONSTR_PRIMARY:
+			out.Op, out.UsingIndex = AddUnique, k.GetIndexname() != ""
 		}
 	}
 	return append([]AlterCmd{out}, inline...)

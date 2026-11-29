@@ -3,6 +3,7 @@ package pga001
 
 import (
 	"embed"
+	"slices"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
@@ -14,6 +15,9 @@ const ID = "PGA001"
 // Fix is the safe alternative reported with each finding.
 const Fix = "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
 
+// FixUnique is the safe alternative for ADD CONSTRAINT … UNIQUE / PRIMARY KEY.
+const FixUnique = "build the index first with CREATE UNIQUE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction, then ADD CONSTRAINT … UNIQUE USING INDEX (PRIMARY KEY USING INDEX for a key) with a lock_timeout"
+
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
 
@@ -21,7 +25,7 @@ type rule struct{}
 
 func init() { lint.Register(rule{}) }
 
-func (rule) Version() string { return "1" }
+func (rule) Version() string { return "2" }
 
 func (rule) ID() string        { return ID }
 func (rule) Aliases() []string { return []string{"require-concurrent-index-creation"} }
@@ -34,8 +38,13 @@ func (rule) Fixtures() lint.Fixtures {
 func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
 	for _, s := range p.Statements {
-		if s.Operation == plan.CreateIndex && !s.NewTable {
+		if s.NewTable {
+			continue
+		}
+		if s.Operation == plan.CreateIndex {
 			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX on "+s.Subjects[0]+" without CONCURRENTLY blocks writes for the whole build").WithFix(Fix))
+		} else if slices.Contains(s.Operations, plan.AddUniqueOp) {
+			out = append(out, lint.At(ID, lint.Error, s, "ADD CONSTRAINT … UNIQUE / PRIMARY KEY on "+s.Subjects[0]+" builds its index under ACCESS EXCLUSIVE: reads and writes wait for the whole build").WithFix(FixUnique))
 		}
 	}
 	return out
