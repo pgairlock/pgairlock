@@ -1,0 +1,165 @@
+// Package diff derives the DDL that turns one schema dump into another for a
+// supported subset: add and drop table, column, index and constraint, and a
+// column type change. A changed index or constraint is dropped and re-added.
+// Every other difference is returned as Unknown; nothing is ignored.
+package diff
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+)
+
+// Op is the kind of a derived statement.
+type Op string
+
+const (
+	CreateTable    Op = "create_table"
+	DropTable      Op = "drop_table"
+	AddColumn      Op = "add_column"
+	DropColumn     Op = "drop_column"
+	AlterType      Op = "alter_column_type"
+	CreateIndex    Op = "create_index"
+	DropIndex      Op = "drop_index"
+	AddConstraint  Op = "add_constraint"
+	DropConstraint Op = "drop_constraint"
+)
+
+// Statement is one derived DDL statement (without the semicolon).
+type Statement struct {
+	Op     Op     `json:"op"`
+	Object string `json:"object"`
+	SQL    string `json:"sql"`
+}
+
+// Unknown is a difference that is not derived. Side is old, new or both; Line
+// is in the old dump for old, otherwise in the new dump.
+type Unknown struct {
+	Side   string `json:"side"`
+	Line   int    `json:"line"`
+	Object string `json:"object"`
+	Reason string `json:"reason"`
+	SQL    string `json:"sql"`
+}
+
+// Result is the derived statements, in a safe order (drops of dependent
+// objects first, creations of dependent objects last), and the unknowns.
+type Result struct {
+	Statements []Statement `json:"statements"`
+	Unknown    []Unknown   `json:"unknown"`
+}
+
+// Schemas compares two modeled dumps.
+func Schemas(old, new parse.Schema) Result {
+	r := Result{Statements: []Statement{}, Unknown: []Unknown{}}
+	emit := func(op Op, o parse.SchemaObject, sql string) {
+		r.Statements = append(r.Statements, Statement{Op: op, Object: o.Name, SQL: sql})
+	}
+	unknown := func(side string, o parse.SchemaObject, reason string) {
+		sql := o.Create // the new definition, or the statement itself when not modeled
+		if sql == "" {
+			sql = o.Def
+		}
+		r.Unknown = append(r.Unknown, Unknown{Side: side, Line: o.Line, Object: o.Name, Reason: reason, SQL: sql})
+	}
+	gone := func(table string) bool { return old.Tables[table] != nil && new.Tables[table] == nil }
+	fresh := func(table string) bool { return new.Tables[table] != nil && old.Tables[table] == nil }
+
+	// Constraints and indexes that are dropped or changed; a dropped table takes its own.
+	drops := func(oldSet, newSet map[string]parse.SchemaObject, op Op) {
+		for _, k := range slices.Sorted(maps.Keys(oldSet)) {
+			if o := oldSet[k]; o.Def != newSet[k].Def && !gone(o.Table) {
+				emit(op, o, o.Drop)
+			}
+		}
+	}
+	drops(old.Constraints, new.Constraints, DropConstraint)
+	drops(old.Indexes, new.Indexes, DropIndex)
+	for _, k := range slices.Sorted(maps.Keys(old.Tables)) {
+		if gone(k) {
+			emit(DropTable, old.Tables[k].SchemaObject, old.Tables[k].Drop)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
+		if fresh(k) {
+			emit(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
+		if o := old.Tables[k]; o != nil {
+			columns(o, new.Tables[k], emit, unknown)
+		}
+	}
+	adds := func(oldSet, newSet map[string]parse.SchemaObject, op Op) {
+		for _, k := range slices.Sorted(maps.Keys(newSet)) {
+			n := newSet[k]
+			if n.Def != oldSet[k].Def && !(n.Inline && fresh(n.Table)) {
+				emit(op, n, n.Create)
+			}
+		}
+	}
+	adds(old.Constraints, new.Constraints, AddConstraint)
+	adds(old.Indexes, new.Indexes, CreateIndex)
+
+	// Statements that are not modeled are compared as text, with multiplicity.
+	left := map[string]int{}
+	for _, o := range new.Other {
+		left[o.Def]++
+	}
+	for _, o := range old.Other {
+		if left[o.Def] > 0 {
+			left[o.Def]--
+			continue
+		}
+		unknown("old", o, "not modeled by diff; only in the old dump")
+	}
+	for _, o := range new.Other {
+		if left[o.Def] > 0 {
+			left[o.Def]--
+			unknown("new", o, "not modeled by diff; only in the new dump")
+		}
+	}
+	return r
+}
+
+// columns compares the columns of a table present in both dumps.
+func columns(o, n *parse.SchemaTable, emit func(Op, parse.SchemaObject, string), unknown func(string, parse.SchemaObject, string)) {
+	if o.Def != n.Def {
+		unknown("both", n.SchemaObject, "table definition changed beyond columns and named constraints (options, unnamed constraints)")
+	}
+	byName := func(cs []parse.SchemaColumn) map[string]parse.SchemaColumn {
+		m := map[string]parse.SchemaColumn{}
+		for _, c := range cs {
+			m[c.Name] = c
+		}
+		return m
+	}
+	oldCols, newCols := byName(o.Columns), byName(n.Columns)
+	var result, added []string // column order after the derived statements
+	for _, c := range o.Columns {
+		if _, kept := newCols[c.Name]; !kept {
+			emit(DropColumn, c.SchemaObject, c.Drop)
+		} else {
+			result = append(result, c.Name)
+		}
+	}
+	var want []string
+	for _, c := range n.Columns {
+		want = append(want, c.Name)
+		oc, had := oldCols[c.Name]
+		switch {
+		case !had:
+			emit(AddColumn, c.SchemaObject, c.Create)
+			added = append(added, c.Name)
+		case oc.AlterType != c.AlterType:
+			emit(AlterType, c.SchemaObject, c.AlterType)
+		}
+		if had && oc.Def != c.Def {
+			unknown("both", c.SchemaObject, "column definition changed (default, nullability, collation or inline constraint)")
+		}
+	}
+	if !slices.Equal(append(result, added...), want) {
+		unknown("both", n.SchemaObject, "column order differs; ADD COLUMN appends at the end")
+	}
+}

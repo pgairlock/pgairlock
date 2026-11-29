@@ -293,3 +293,46 @@ func TestMCPStdioHandshakeWithRealBinary(t *testing.T) {
 		t.Fatalf("lint_migration: %s", b)
 	}
 }
+
+const diffOld, diffNew = "testdata/diff/old.sql", "testdata/diff/new.sql"
+
+func TestDiffJSONGolden(t *testing.T) {
+	out, stderr, code := runCLI(t, nil, "diff", "--json", diffOld, diffNew)
+	if code != 0 {
+		t.Errorf("diff: exit %d (%s)", code, stderr)
+	}
+	goldenJSON(t, "diff/diff.json", out)
+}
+
+func TestDiffTextPrintsStatementsAndUnknowns(t *testing.T) {
+	out, stderr, code := runCLI(t, nil, "diff", diffOld, diffNew)
+	if code != 0 {
+		t.Fatalf("exit %d (%s)", code, stderr)
+	}
+	for _, want := range []string{
+		"ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2);\n",
+		"DROP TABLE public.audit_log;\n",
+		"-- unknown (new line 2): public.customers.email: column definition changed",
+		"-- unknown (old line 9): not modeled by diff; only in the old dump: CREATE SEQUENCE public.orders_id_seq\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(stderr, "not derived") {
+		t.Errorf("stderr must say that differences were not derived: %q", stderr)
+	}
+}
+
+func TestDiffUnreadableFileIsOneEnvelope(t *testing.T) {
+	out, _, code := runCLI(t, nil, "diff", "--json", diffOld, "testdata/diff/missing.sql")
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+	assertRefusal(t, out, "invalid_input")
+	out, _, code = runCLI(t, nil, "diff", "--json", diffOld)
+	if code != 2 {
+		t.Errorf("one argument: exit %d, want 2", code)
+	}
+	assertRefusal(t, out, "usage")
+}
