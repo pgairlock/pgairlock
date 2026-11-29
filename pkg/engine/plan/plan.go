@@ -247,6 +247,20 @@ func BuildWith(f parse.File, o Options) Plan {
 			schema, _, _ := strings.Cut(ps.Table, ".")
 			delete(st.created, ps.Table)
 			delete(st.created, schema+"."+ps.Rename.To)
+			for name, t := range st.indexes { // an index belongs to the table, not to its old name
+				if t == ps.Table {
+					st.indexes[name] = schema + "." + ps.Rename.To
+				}
+			}
+		}
+		// A dropped table takes its indexes with it; a statement the plan
+		// does not model (SET SCHEMA, …) may move them: their owners are no
+		// longer known, so a later DROP INDEX of that name is unknown.
+		for name, t := range st.indexes {
+			dropped := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, t)
+			if dropped || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
+				delete(st.indexes, name)
+			}
 		}
 		if (s.Operation == CreateIndexConcurrently || s.Operation == DropIndexConcurrentlyOp) && s.InTransaction {
 			verb := "CREATE"
