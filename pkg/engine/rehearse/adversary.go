@@ -129,7 +129,11 @@ func (e executor) Execute(ctx context.Context, p adversary.Planned) (proof.Attac
 	// Like the catalog attacks: fresh clone(s) under the lease, one lease step.
 	res, err := e.r.runAttack(ctx, env, plannedRun{attack: a, subject: subject})
 	if err != nil {
-		return proof.Attack{}, err
+		if ctx.Err() != nil {
+			return proof.Attack{}, err // cancelled: the rehearsal stops
+		}
+		// The catalog evidence is complete; this run is recorded as not executed.
+		return proof.Attack{}, fmt.Errorf("%w: %v", adversary.ErrNotExecuted, err)
 	}
 	res.ID, res.Origin = p.AttackID, p.Origin
 	return res, nil
@@ -152,13 +156,28 @@ func (r *run) runAdversary(ctx context.Context, p *proof.Proof, env attack.Env) 
 	for _, o := range r.b.obs {
 		in.Engine.ObservationIDs = append(in.Engine.ObservationIDs, o.ID)
 	}
-	res, err := adversary.Run(ctx, ao.Model, adversary.Config{AuthorFamily: ao.AuthorFamily, CatalogResults: slices.Clone(p.Attacks)},
+	// Every model call is a lease step: it heartbeats, so a slow model never
+	// lets the lease expire, and a lost lease cancels the call.
+	model := leaseCompleter{inner: ao.Model, r: r}
+	res, err := adversary.Run(ctx, model, adversary.Config{AuthorFamily: ao.AuthorFamily, CatalogResults: slices.Clone(p.Attacks)},
 		adversaryCatalog(r.plan, env), in, executor{r: r, plan: r.plan, env: env})
 	if err != nil {
 		return err
 	}
 	p.Attacks = append(p.Attacks, res.Attacks...)
 	p.Runs = append(p.Runs, res.Runs...)
+	early := false
+	for _, ev := range res.Events {
+		switch ev.Type {
+		case adversary.EventRunNotExecuted:
+			r.notChecked = append(r.notChecked, proof.NotChecked{What: "adversary run " + ev.Subject + " not executed", Why: ev.Detail})
+		case adversary.EventError, adversary.EventBudgetExceeded, adversary.EventPromptRefused, adversary.EventIncomplete:
+			if !early { // informational, once: the adversary is opt-in and never decides the verdict
+				early = true
+				r.notChecked = append(r.notChecked, proof.NotChecked{What: "adversary ended early (" + ev.Type + ")", Why: ev.Detail})
+			}
+		}
+	}
 	for _, ev := range res.Events {
 		subject := ev.Subject
 		if subject == "" {
@@ -200,4 +219,25 @@ func (r *run) captureDDL(ctx context.Context, c *pgx.Conn) {
 		fmt.Fprintf(&b, "CREATE TABLE %s (%s);\n", tbl, strings.Join(cols, ", "))
 	}
 	r.ddl = b.String()
+}
+
+// leaseCompleter runs each model call as a step of the rehearsal's clone lease.
+type leaseCompleter struct {
+	inner adversary.Completer
+	r     *run
+}
+
+func (c leaseCompleter) ModelFamily() string { return c.inner.ModelFamily() }
+
+func (c leaseCompleter) Complete(ctx context.Context, task string, in llm.Input, schemaName string, schemaJSON []byte) (llm.Completion, error) {
+	var out llm.Completion
+	var cerr error
+	err := c.r.lease.Step(ctx, func(ctx context.Context, _ *pgx.Conn) error {
+		out, cerr = c.inner.Complete(ctx, task, in, schemaName, schemaJSON)
+		return nil
+	})
+	if err != nil {
+		return llm.Completion{}, err
+	}
+	return out, cerr
 }

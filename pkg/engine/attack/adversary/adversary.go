@@ -48,6 +48,11 @@ type Executor interface {
 }
 
 // Completer is the model gateway (*llm.Gateway).
+// ErrNotExecuted is returned (wrapped) by an Executor when a run the
+// adversary chose could not execute for an environment reason. Run records it
+// as an EventRunNotExecuted and continues; any other error ends Run.
+var ErrNotExecuted = errors.New("adversary: run not executed")
+
 type Completer interface {
 	ModelFamily() string
 	Complete(ctx context.Context, task string, in llm.Input, schemaName string, schemaJSON []byte) (llm.Completion, error)
@@ -81,6 +86,9 @@ const (
 	EventPromptRefused       = "prompt_refused"
 	EventIncomplete          = "adversary_incomplete"
 	EventError               = "adversary_error"
+	// EventRunNotExecuted: a run the adversary chose could not execute (the
+	// executor returned ErrNotExecuted); the other runs and the proof go on.
+	EventRunNotExecuted = "adversary_run_not_executed"
 )
 
 // Rejection is a template the model chose not to run, with its (inert) reason.
@@ -244,7 +252,13 @@ func Run(ctx context.Context, g Completer, cfg Config, catalog []Template, in ll
 				continue
 			}
 			adv++
-			a, err := exec.Execute(ctx, Planned{AttackID: fmt.Sprintf("ADV-%d", adv), Template: t.ID, Origin: proof.OriginAdversary, Params: params})
+			id := fmt.Sprintf("ADV-%d", adv)
+			a, err := exec.Execute(ctx, Planned{AttackID: id, Template: t.ID, Origin: proof.OriginAdversary, Params: params})
+			if errors.Is(err, ErrNotExecuted) {
+				res.Events = append(res.Events, Event{Type: EventRunNotExecuted, Subject: id, Detail: t.ID + ": " + sanitize.Inert(err.Error(), 200)})
+				considered[t.ID] = true
+				continue
+			}
 			if err != nil {
 				return res, fmt.Errorf("adversary: %s: %w", t.ID, err)
 			}
