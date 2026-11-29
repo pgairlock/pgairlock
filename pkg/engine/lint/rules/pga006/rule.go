@@ -15,6 +15,9 @@ import (
 // ID is the rule id.
 const ID = "PGA006"
 
+// Fix is the safe alternative reported with each finding.
+const Fix = "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
 
@@ -40,7 +43,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 		if len(s.Subjects) == 0 || (s.Lock != plan.LockAccessExclusive && s.Lock != plan.LockShare) || t.inForce() {
 			continue
 		}
-		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force"))
+		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force").WithFix(Fix))
 	}
 	return out
 }

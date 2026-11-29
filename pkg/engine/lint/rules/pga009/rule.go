@@ -11,6 +11,9 @@ import (
 // ID is the rule id.
 const ID = "PGA009"
 
+// Fix is the safe alternative reported with each finding.
+const Fix = "add the new column (or a view under the new name), migrate readers and writers, then drop the old name in a later change"
+
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
 
@@ -32,7 +35,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
 	for _, s := range p.Statements {
 		if s.Operation == plan.RenameOp && !s.NewTable {
-			out = append(out, lint.At(ID, lint.Error, s, "RENAME "+s.Rename.Object+" on "+s.Subjects[0]+" breaks old application queries that use the old name"))
+			out = append(out, lint.At(ID, lint.Error, s, "RENAME "+s.Rename.Object+" on "+s.Subjects[0]+" breaks old application queries that use the old name").WithFix(Fix))
 		}
 	}
 	return out

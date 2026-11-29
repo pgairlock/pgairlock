@@ -12,6 +12,9 @@ import (
 // ID is the rule id.
 const ID = "PGA008"
 
+// Fix is the safe alternative reported with each finding.
+const Fix = "stop reading and writing it in the application, deploy that, then drop it in a later change"
+
 //go:embed doc.md bad.sql good.sql
 var files embed.FS
 
@@ -37,7 +40,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 		}
 		for _, op := range s.Operations {
 			if op == plan.DropColumnOp || op == plan.DropTableOp {
-				out = append(out, lint.At(ID, lint.Error, s, string(op)+" on "+strings.Join(s.Subjects, ", ")+" is one-way: data and old application queries are lost"))
+				out = append(out, lint.At(ID, lint.Error, s, string(op)+" on "+strings.Join(s.Subjects, ", ")+" is one-way: data and old application queries are lost").WithFix(Fix))
 				break
 			}
 		}

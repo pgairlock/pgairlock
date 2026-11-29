@@ -190,7 +190,11 @@ func sarifFindings(p plan.Plan, fs []lint.Finding) []render.Finding {
 		if stmt == "" {
 			stmt = fmt.Sprintf("line %d", f.Line)
 		}
-		out = append(out, render.Finding{RuleID: f.Rule, Level: level, Message: f.Message, File: filepath.ToSlash(f.File), StartLine: f.Line, Statement: stmt})
+		msg := f.Message
+		if f.Fix != "" {
+			msg += ". Fix: " + f.Fix
+		}
+		out = append(out, render.Finding{RuleID: f.Rule, Level: level, Message: msg, File: filepath.ToSlash(f.File), StartLine: f.Line, Statement: stmt})
 	}
 	return out
 }
