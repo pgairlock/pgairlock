@@ -89,3 +89,40 @@ func TestForeignKeysAreOrderedByDependency(t *testing.T) {
 		t.Errorf("drop order:\n%s", got)
 	}
 }
+
+// Review #135 round 2: a foreign key whose supporting key or unique index is
+// replaced is dropped before it and added again after it.
+func TestForeignKeysFollowTheirReferencedKey(t *testing.T) {
+	r := run("CREATE TABLE public.p (id int);\nCREATE TABLE public.c (pid int);\n"+
+		"ALTER TABLE ONLY public.p ADD CONSTRAINT p_old PRIMARY KEY (id);\n"+
+		"ALTER TABLE ONLY public.c ADD CONSTRAINT c_fk FOREIGN KEY (pid) REFERENCES public.p(id);",
+		"CREATE TABLE public.p (id int);\nCREATE TABLE public.c (pid int);\n"+
+			"ALTER TABLE ONLY public.p ADD CONSTRAINT p_new PRIMARY KEY (id);\n"+
+			"ALTER TABLE ONLY public.c ADD CONSTRAINT c_fk FOREIGN KEY (pid) REFERENCES public.p(id);")
+	want := "ALTER TABLE ONLY public.c DROP CONSTRAINT c_fk;\nALTER TABLE ONLY public.p DROP CONSTRAINT p_old;\n" +
+		"ALTER TABLE ONLY public.p ADD CONSTRAINT p_new PRIMARY KEY (id);\n" +
+		"ALTER TABLE ONLY public.c ADD CONSTRAINT c_fk FOREIGN KEY (pid) REFERENCES public.p (id);\n"
+	if got := sqls(r); got != want {
+		t.Errorf("got\n%s", got)
+	}
+}
+
+// Review #135 round 2: a type change without an implicit or assignment cast
+// (checked in pg_cast on PG 17) needs USING, so it is unknown, not derived.
+func TestTypeChangeNeedingUsingIsUnknown(t *testing.T) {
+	r := run("CREATE TABLE public.t (a text, b int, c varchar(10), d timestamp, e int);",
+		"CREATE TABLE public.t (a int, b bigint, c text, d timestamptz, e int[]);")
+	want := "ALTER TABLE public.t ALTER COLUMN b TYPE bigint;\nALTER TABLE public.t ALTER COLUMN c TYPE text;\nALTER TABLE public.t ALTER COLUMN d TYPE timestamptz;\n"
+	if got := sqls(r); got != want {
+		t.Errorf("got\n%s", got)
+	}
+	var objs []string
+	for _, u := range r.Unknown {
+		if strings.Contains(u.Reason, "USING") {
+			objs = append(objs, u.Object)
+		}
+	}
+	if strings.Join(objs, ",") != "public.t.a,public.t.e" {
+		t.Errorf("unknowns %+v", r.Unknown)
+	}
+}

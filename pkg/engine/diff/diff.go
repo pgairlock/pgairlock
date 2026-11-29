@@ -7,6 +7,7 @@ package diff
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 )
@@ -71,11 +72,24 @@ func Schemas(old, new parse.Schema) Result {
 	// dropped table, which would block dropping that table first.
 	isFK := func(o parse.SchemaObject) bool { return o.Ref != "" }
 	notFK := func(o parse.SchemaObject) bool { return o.Ref == "" }
+	// A foreign key depends on a key or unique index of its referenced
+	// table: when one of those is replaced, the foreign key is rebuilt too.
+	rekeyed := map[string]bool{}
+	for _, pair := range [][2]map[string]parse.SchemaObject{{old.Constraints, new.Constraints}, {old.Indexes, new.Indexes}} {
+		for k, o := range pair[0] {
+			if notFK(o) && o.Def != pair[1][k].Def && (strings.Contains(o.Def, "PRIMARY KEY") || strings.Contains(o.Def, "UNIQUE")) {
+				rekeyed[o.Table] = true
+			}
+		}
+	}
+	changed := func(o, other parse.SchemaObject) bool {
+		return o.Def != other.Def || (isFK(o) && rekeyed[o.Ref])
+	}
 	drops := func(oldSet, newSet map[string]parse.SchemaObject, op Op, pick func(parse.SchemaObject) bool) {
 		for _, k := range slices.Sorted(maps.Keys(oldSet)) {
 			o := oldSet[k]
 			between := gone(o.Table) && gone(o.Ref) && o.Ref != o.Table
-			if pick(o) && o.Def != newSet[k].Def && (!gone(o.Table) || between) {
+			if pick(o) && changed(o, newSet[k]) && (!gone(o.Table) || between) {
 				emit(op, o, o.Drop)
 			}
 		}
@@ -102,7 +116,7 @@ func Schemas(old, new parse.Schema) Result {
 	adds := func(oldSet, newSet map[string]parse.SchemaObject, op Op, pick func(parse.SchemaObject) bool) {
 		for _, k := range slices.Sorted(maps.Keys(newSet)) {
 			n := newSet[k]
-			if pick(n) && n.Def != oldSet[k].Def && !(n.Inline && fresh(n.Table)) {
+			if pick(n) && changed(n, oldSet[k]) && !(n.Inline && fresh(n.Table)) {
 				emit(op, n, n.Create)
 			}
 		}
@@ -161,6 +175,8 @@ func columns(o, n *parse.SchemaTable, emit func(Op, parse.SchemaObject, string),
 		case !had:
 			emit(AddColumn, c.SchemaObject, c.Create)
 			added = append(added, c.Name)
+		case oc.AlterType != c.AlterType && !implicitCast(oc.Type, c.Type):
+			unknown("both", c.SchemaObject, "type change from "+oc.Type+" to "+c.Type+" has no implicit or assignment cast; it needs USING")
 		case oc.AlterType != c.AlterType:
 			emit(AlterType, c.SchemaObject, c.AlterType)
 		}
@@ -171,4 +187,26 @@ func columns(o, n *parse.SchemaTable, emit func(Op, parse.SchemaObject, string),
 	if !slices.Equal(append(result, added...), want) {
 		unknown("both", n.SchemaObject, "column order differs; ADD COLUMN appends at the end")
 	}
+}
+
+// castGroups are built-in types between which every pair has an implicit or
+// assignment cast (pg_cast on PG 17), so ALTER COLUMN … TYPE needs no USING.
+var castGroups = [][]string{
+	{"int2", "int4", "int8", "numeric", "float4", "float8"},
+	{"text", "varchar", "bpchar"},
+	{"date", "timestamp", "timestamptz"},
+}
+
+// implicitCast reports whether a column of type from converts to type to
+// without USING: the same type (another typmod) or a pair in one cast group.
+func implicitCast(from, to string) bool {
+	if from == to {
+		return true
+	}
+	for _, g := range castGroups {
+		if slices.Contains(g, from) && slices.Contains(g, to) {
+			return true
+		}
+	}
+	return false
 }

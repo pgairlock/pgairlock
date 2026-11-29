@@ -40,10 +40,12 @@ type SchemaTable struct {
 }
 
 // SchemaColumn is a column. Def is its definition apart from the type;
-// AlterType changes its type to the one in this dump.
+// AlterType changes its type to the one in this dump. Type is the type name
+// without typmod or pg_catalog, with [] for an array (int4, varchar, int4[]).
 type SchemaColumn struct {
 	SchemaObject
 	AlterType string
+	Type      string
 }
 
 // ParseSchema models a schema dump. It never fails: what it cannot model is in Other.
@@ -218,6 +220,14 @@ func (d *deparser) column(o SchemaObject, rv *pg.RangeVar, e *pg.Node) SchemaCol
 	c.AlterType = d.alter(rv, &pg.AlterTableCmd{Subtype: pg.AlterTableType_AT_AlterColumnType, Name: col.GetColname(),
 		Def: &pg.Node{Node: &pg.Node_ColumnDef{ColumnDef: &pg.ColumnDef{TypeName: col.GetTypeName()}}}})
 	tn := col.TypeName
+	var names []string
+	for _, n := range tn.GetNames() {
+		names = append(names, n.GetString_().GetSval())
+	}
+	c.Type = strings.TrimPrefix(strings.Join(names, "."), "pg_catalog.")
+	if len(tn.GetArrayBounds()) > 0 {
+		c.Type += "[]"
+	}
 	col.TypeName = &pg.TypeName{Names: []*pg.Node{pg.MakeStrNode("any")}}
 	c.Def = d.alter(rv, add)
 	col.TypeName = tn
