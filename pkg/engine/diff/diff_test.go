@@ -126,3 +126,28 @@ func TestTypeChangeNeedingUsingIsUnknown(t *testing.T) {
 		t.Errorf("unknowns %+v", r.Unknown)
 	}
 }
+
+// Review #135 round 3: a dropped table's foreign key goes before a replaced
+// key of the table it references, and new tables with inline foreign keys
+// are created after the new tables they reference.
+func TestDroppedChildAndNewInlineReferences(t *testing.T) {
+	r := run("CREATE TABLE public.p (id int);\nCREATE TABLE public.c (pid int);\n"+
+		"ALTER TABLE ONLY public.p ADD CONSTRAINT p_old PRIMARY KEY (id);\n"+
+		"ALTER TABLE ONLY public.c ADD CONSTRAINT c_fk FOREIGN KEY (pid) REFERENCES public.p(id);",
+		"CREATE TABLE public.p (id int);\nALTER TABLE ONLY public.p ADD CONSTRAINT p_new PRIMARY KEY (id);")
+	want := "ALTER TABLE ONLY public.c DROP CONSTRAINT c_fk;\nALTER TABLE ONLY public.p DROP CONSTRAINT p_old;\nDROP TABLE public.c;\n" +
+		"ALTER TABLE ONLY public.p ADD CONSTRAINT p_new PRIMARY KEY (id);\n"
+	if got := sqls(r); got != want {
+		t.Errorf("drop order:\n%s", got)
+	}
+	r = run("", "CREATE TABLE public.a_child (pid int REFERENCES public.m_mid (id));\n"+
+		"CREATE TABLE public.m_mid (id int PRIMARY KEY, zid int, CONSTRAINT m_fk FOREIGN KEY (zid) REFERENCES public.z_parent (id));\n"+
+		"CREATE TABLE public.z_parent (id int PRIMARY KEY);")
+	if got := sqls(r); !strings.HasPrefix(got, "CREATE TABLE public.z_parent") || !strings.Contains(got, "m_mid (id int PRIMARY KEY, zid int, CONSTRAINT m_fk FOREIGN KEY (zid) REFERENCES public.z_parent (id));\nCREATE TABLE public.a_child") {
+		t.Errorf("create order:\n%s", got)
+	}
+	r = run("", "CREATE TABLE public.a (id int PRIMARY KEY, bid int REFERENCES public.b (id));\nCREATE TABLE public.b (id int PRIMARY KEY, aid int REFERENCES public.a (id));")
+	if len(r.Unknown) != 2 || !strings.Contains(r.Unknown[0].Reason, "cycle") {
+		t.Errorf("cycle: %+v", r.Unknown)
+	}
+}

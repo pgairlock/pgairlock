@@ -88,8 +88,9 @@ func Schemas(old, new parse.Schema) Result {
 	drops := func(oldSet, newSet map[string]parse.SchemaObject, op Op, pick func(parse.SchemaObject) bool) {
 		for _, k := range slices.Sorted(maps.Keys(oldSet)) {
 			o := oldSet[k]
-			between := gone(o.Table) && gone(o.Ref) && o.Ref != o.Table
-			if pick(o) && changed(o, newSet[k]) && (!gone(o.Table) || between) {
+			// A dropped table's foreign key to another table goes first too:
+			// that table may be dropped or have its key replaced before.
+			if pick(o) && (gone(o.Table) && isFK(o) && o.Ref != o.Table || !gone(o.Table) && changed(o, newSet[k])) {
 				emit(op, o, o.Drop)
 			}
 		}
@@ -102,10 +103,30 @@ func Schemas(old, new parse.Schema) Result {
 			emit(DropTable, old.Tables[k].SchemaObject, old.Tables[k].Drop)
 		}
 	}
+	// New tables after the new tables their inline foreign keys reference.
+	var pending []string
 	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
 		if fresh(k) {
-			emit(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
+			pending = append(pending, k)
 		}
+	}
+	for len(pending) > 0 {
+		var later []string
+		for _, k := range pending {
+			if slices.ContainsFunc(new.Tables[k].Refs, func(ref string) bool { return ref != k && slices.Contains(pending, ref) }) {
+				later = append(later, k)
+			} else {
+				emit(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
+			}
+		}
+		if len(later) == len(pending) { // a cycle: no order works with inline foreign keys
+			for _, k := range later {
+				unknown("new", new.Tables[k].SchemaObject, "inline foreign keys form a cycle between new tables; move them to ALTER TABLE … ADD CONSTRAINT")
+				emit(CreateTable, new.Tables[k].SchemaObject, new.Tables[k].Create)
+			}
+			break
+		}
+		pending = later
 	}
 	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
 		if o := old.Tables[k]; o != nil {

@@ -37,6 +37,7 @@ type SchemaObject struct {
 type SchemaTable struct {
 	SchemaObject
 	Columns []SchemaColumn
+	Refs    []string // tables referenced by its inline foreign keys (qualified)
 }
 
 // SchemaColumn is a column. Def is its definition apart from the type;
@@ -150,7 +151,7 @@ func (s *Schema) model(o SchemaObject, n *pg.Node) bool {
 		x := n.GetCreateStmt()
 		rv := x.GetRelation()
 		table = &SchemaTable{SchemaObject: o}
-		table.Name, table.Create = q.Table, d.sql(n)
+		table.Name, table.Create, table.Refs = q.Table, d.sql(n), q.Create.Refs
 		table.Drop = d.drop(pg.ObjectType_OBJECT_TABLE, schema, rv.GetRelname())
 		elts, rest := x.GetTableElts(), []*pg.Node{}
 		for _, e := range elts {
