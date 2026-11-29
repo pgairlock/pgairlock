@@ -1,9 +1,10 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:e3cea9bed42838b7cd63ef917131dedffa732f6bd88a1bd9b2eccab9040b0d9e",
+  "proof_digest": "sha256:ffc31a670a4beb51c8df24e8b09267a87924012b6cae4047b3c9992243ca5a22",
   "manifest_sha": "sha256:7d1f0c3a9b8e4f2a6c5d0e1b3a2f4c6d8e0a1b2c3d4e5f60718293a4b5c6d7e8",
   "label": "evidence from this workload on this clone",
   "change": {
+    "class": "expand",
     "id": "CR-1",
     "files": [
       { "name": "V2__idx.sql", "transactional": true, "sha": "sha256:4b9a1f0e7c2d3b5a6e8f9d0c1b2a3e4f5d6c7b8a9e0f1d2c3b4a5e6f7d8c9b0a" }
@@ -14,6 +15,7 @@
         "n": 1,
         "sql": "CREATE INDEX customer_interactions_customer_id_idx ON public.customer_interactions (customer_id)",
         "lock": "SHARE",
+        "one_way": false,
         "operation": "create_index",
         "subjects": ["public.customer_interactions"],
         "requires": ["write_stall_budget", "ATK-005b"]

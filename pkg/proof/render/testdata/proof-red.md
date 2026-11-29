@@ -38,4 +38,4 @@ _evidence from this workload on this clone_
 
 </details>
 
-Proof ` sha256:e3cea9bed428 ` · manifest ` sha256:7d1f0c3a9b8e `
+Proof ` sha256:ffc31a670a4b ` · manifest ` sha256:7d1f0c3a9b8e `

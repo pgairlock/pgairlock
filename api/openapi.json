@@ -118,6 +118,9 @@
       "Change": {
         "additionalProperties": false,
         "properties": {
+          "class": {
+            "type": "string"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/ChangeFile"
@@ -141,6 +144,7 @@
           }
         },
         "required": [
+          "class",
           "id",
           "files",
           "statements"
@@ -1947,6 +1951,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "one_way": {
+            "type": "boolean"
+          },
           "operation": {
             "type": "string"
           },
@@ -1973,6 +1980,7 @@
           }
         },
         "required": [
+          "one_way",
           "file",
           "n",
           "sql",

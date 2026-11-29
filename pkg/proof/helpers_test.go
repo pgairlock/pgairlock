@@ -19,6 +19,7 @@ func greenProof() Proof {
 		ManifestSHA: sha('1'),
 		Label:       Label,
 		Change: Change{
+			Class: ClassExpand,
 			ID:    "CR-1",
 			Files: []ChangeFile{{Name: "V2__idx.sql", Transactional: false, SHA: sha('2')}},
 			Statements: []Statement{{
