@@ -152,6 +152,53 @@ func TestRefusesNonTemplate(t *testing.T) {
 		}
 		_ = held.Close(ctx)
 	}
+
+	// Sessions on postgres and on a user database stay alive while a clone is
+	// made from the lab template and dropped (directly and under a lease).
+	type session struct {
+		db  string
+		pid uint32
+		c   *pgx.Conn
+	}
+	var held []session
+	for _, db := range []string{"postgres", userDB} {
+		cfg := a.Config().Copy()
+		cfg.Database = db
+		c, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close(ctx)
+		held = append(held, session{db, c.PgConn().PID(), c})
+	}
+	name := uniq(t, a, "foreign")
+	if _, err := clone.CreateFromTemplate(ctx, a, golden.TestTemplate, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := clone.Drop(ctx, a, name); err != nil {
+		t.Fatal(err)
+	}
+	leased := uniq(t, a, "foreign_l")
+	if err := clone.WithLease(ctx, lcfg, func(ctx context.Context, l *clone.Lease) error {
+		if _, err := l.CreateClone(ctx, golden.TestTemplate, leased); err != nil {
+			return err
+		}
+		return l.DropClone(ctx, leased)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range held {
+		var alive bool
+		if err := a.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND datname = $2)`, s.pid, s.db).Scan(&alive); err != nil {
+			t.Fatal(err)
+		}
+		if !alive {
+			t.Errorf("%s: the session (pid %d) was terminated by a clone of the lab template", s.db, s.pid)
+		}
+		if err := s.c.Ping(ctx); err != nil {
+			t.Errorf("%s: the session no longer answers after a clone: %v", s.db, err)
+		}
+	}
 }
 
 func TestRefusesNameWithoutPrefix(t *testing.T) {

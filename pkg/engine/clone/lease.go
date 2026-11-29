@@ -457,7 +457,15 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 	if l.lost {
 		return ErrLeaseLost
 	}
+	// A cancelled caller (SIGINT) is not a lost lease: the lease stays usable
+	// so the caller can still drop its clone with a fresh context.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := l.validate(ctx); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		l.lost = true
 		return err
 	}
@@ -465,8 +473,18 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 		l.cfg.Hooks.AfterValidate()
 	}
 	if err := l.heartbeat(ctx); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		l.lost = true
 		return err
+	}
+	// Heartbeats are lease bookkeeping, not the caller's work: they outlive a
+	// cancelled caller, bounded by the TTL (after which the lease is gone anyway).
+	beat := func() error {
+		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.cfg.TTL)
+		defer cancel()
+		return l.heartbeat(hctx)
 	}
 	stepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -491,7 +509,7 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 					return
 				default:
 				}
-				if err := l.heartbeat(ctx); err != nil {
+				if err := beat(); err != nil {
 					close(lostc)
 					cancel() // cancel our own lab statement
 					return
@@ -507,7 +525,7 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 		return ErrLeaseLost
 	default:
 	}
-	if hbErr := l.heartbeat(ctx); hbErr != nil {
+	if hbErr := beat(); hbErr != nil {
 		l.lost = true
 		return ErrLeaseLost
 	}
