@@ -25,20 +25,46 @@ case_ fail "unknown severity" "$(out $H "$(f critical '"a.go"' 1)")" review "$tm
 case_ fail "reviewed another SHA" "$(out 2222222222222222222222222222222222222222 '')" review "$tmp/in" $H
 case_ fail "model says pass, code sees a located blocker" "{\"reviewed_sha\":\"$H\",\"state\":\"pass\",\"findings\":[$(f blocker '"a.go"' 1)]}" review "$tmp/in" $H
 
-# Claude-authored PR: needs a Codex Connector review on the head SHA.
+# Claude-authored PR: the latest Codex Connector review on the head SHA must be APPROVED, or COMMENTED without P0/P1.
 cx='chatgpt-codex-connector[bot]'
-case_ pass "codex review on head" "[{\"user\":{\"login\":\"$cx\"},\"commit_id\":\"$H\"}]" codex "$tmp/in" $H
-case_ fail "codex review on an older SHA only" "[{\"user\":{\"login\":\"$cx\"},\"commit_id\":\"2222\"}]" codex "$tmp/in" $H
-case_ fail "review on head by someone else" "[{\"user\":{\"login\":\"pgairlock-claude-b[bot]\"},\"commit_id\":\"$H\"}]" codex "$tmp/in" $H
+rv() { printf '{"id":%s,"user":{"login":"%s"},"commit_id":"%s","state":"%s","body":"%s"}' "$@"; }
+p1='![P1 Badge](https://img.shields.io/badge/P1-orange?style=flat) stale proof accepted'
+case_ pass "codex approved on head" "[$(rv 1 "$cx" $H APPROVED '')]" codex "$tmp/in" $H
+case_ pass "codex commented without P0/P1" "[$(rv 1 "$cx" $H COMMENTED 'Didnt find any major issues. ![P2 Badge](https://img.shields.io/badge/P2-yellow)')]" codex "$tmp/in" $H
+case_ fail "codex commented with a P1" "[$(rv 1 "$cx" $H COMMENTED "$p1")]" codex "$tmp/in" $H
+case_ fail "codex commented with a P0" "[$(rv 1 "$cx" $H COMMENTED '![P0 Badge](https://img.shields.io/badge/P0-red)')]" codex "$tmp/in" $H
+case_ fail "codex requested changes" "[$(rv 1 "$cx" $H CHANGES_REQUESTED '')]" codex "$tmp/in" $H
+case_ fail "codex review dismissed" "[$(rv 1 "$cx" $H DISMISSED '')]" codex "$tmp/in" $H
+case_ fail "codex review without a state" "[{\"id\":1,\"user\":{\"login\":\"$cx\"},\"commit_id\":\"$H\",\"body\":\"\"}]" codex "$tmp/in" $H
+case_ fail "codex review with an unknown state" "[$(rv 1 "$cx" $H PENDING '')]" codex "$tmp/in" $H
+case_ fail "latest codex review has a P1, older approved" "[$(rv 1 "$cx" $H APPROVED ''),$(rv 2 "$cx" $H COMMENTED "$p1")]" codex "$tmp/in" $H
+case_ fail "codex review on an older SHA only" "[$(rv 1 "$cx" 2222 APPROVED '')]" codex "$tmp/in" $H
+case_ fail "approval on head by someone else" "[$(rv 1 'pgairlock-claude-b[bot]' $H APPROVED '')]" codex "$tmp/in" $H
 case_ fail "no reviews" '[]' codex "$tmp/in" $H
 case_ fail "reviews not JSON" 'oops' codex "$tmp/in" $H
 
-# Evidence (merge_group, or a re-run without a model call): the latest completed ai-review run must be a success.
-cr() { printf '{"name":"%s","status":"completed","conclusion":"%s","completed_at":"%s","app":{"slug":"%s"}}' "$@"; }
-case_ pass "latest ai-review succeeded" "{\"check_runs\":[$(cr ai-review failure 2026-01-01T00:00:00Z github-actions),$(cr ai-review success 2026-01-02T00:00:00Z github-actions)]}" evidence "$tmp/in"
-case_ fail "latest ai-review failed" "{\"check_runs\":[$(cr ai-review success 2026-01-01T00:00:00Z github-actions),$(cr ai-review failure 2026-01-02T00:00:00Z github-actions)]}" evidence "$tmp/in"
-case_ fail "success from another app" "{\"check_runs\":[$(cr ai-review success 2026-01-01T00:00:00Z other-app)]}" evidence "$tmp/in"
-case_ fail "no ai-review run" '{"check_runs":[]}' evidence "$tmp/in"
+# Evidence (merge_group, or a review event without a model call): the LATEST ai-review check run for the SHA,
+# from a run of .github/workflows/ai-review.yml on a pull_request event for that SHA, must have succeeded.
+# cr <id> <suite> <status> <conclusion> [app] [name]; wr <run id> <suite> [workflow name] [path] [event] [sha]
+cr() { printf '{"id":%s,"name":"%s","head_sha":"%s","status":"%s","conclusion":%s,"app":{"slug":"%s"},"check_suite":{"id":%s}}' \
+  "$1" "${6:-ai-review}" $H "$3" "$4" "${5:-github-actions}" "$2"; }
+wr() { printf '{"id":%s,"check_suite_id":%s,"name":"%s","path":"%s","event":"%s","head_sha":"%s"}' \
+  "$1" "$2" "${3:-ai-review}" "${4:-.github/workflows/ai-review.yml}" "${5:-pull_request}" "${6:-$H}"; }
+ev() { printf '{"check_runs":[%s],"workflow_runs":[%s]}' "$1" "$2"; }
+case_ pass "latest ai-review succeeded" "$(ev "$(cr 10 100 completed '"failure"'),$(cr 11 101 completed '"success"')" "$(wr 1 100),$(wr 2 101)")" evidence "$tmp/in" $H
+case_ pass "success from a pull_request_review run" "$(ev "$(cr 11 101 completed '"success"')" "$(wr 2 101 ai-review .github/workflows/ai-review.yml pull_request_review)")" evidence "$tmp/in" $H
+case_ pass "the current run is ignored" "$(ev "$(cr 11 101 completed '"success"'),$(cr 12 102 in_progress null)" "$(wr 2 101),$(wr 3 102)")" evidence "$tmp/in" $H 3
+case_ fail "latest ai-review failed, older succeeded" "$(ev "$(cr 10 100 completed '"success"'),$(cr 11 101 completed '"failure"')" "$(wr 1 100),$(wr 2 101)")" evidence "$tmp/in" $H
+case_ fail "latest ai-review pending, older succeeded" "$(ev "$(cr 10 100 completed '"success"'),$(cr 11 101 in_progress null)" "$(wr 1 100),$(wr 2 101)")" evidence "$tmp/in" $H
+case_ fail "same-name success from another workflow" "$(ev "$(cr 11 101 completed '"success"')" "$(wr 2 101 sneaky .github/workflows/sneaky.yml)")" evidence "$tmp/in" $H
+case_ fail "same workflow name at another path" "$(ev "$(cr 11 101 completed '"success"')" "$(wr 2 101 ai-review .github/workflows/other.yml)")" evidence "$tmp/in" $H
+case_ fail "newer success from another workflow hides a failure" "$(ev "$(cr 10 100 completed '"failure"'),$(cr 11 101 completed '"success"')" "$(wr 1 100),$(wr 2 101 sneaky .github/workflows/sneaky.yml)")" evidence "$tmp/in" $H
+case_ fail "success from a run on another event" "$(ev "$(cr 11 101 completed '"success"')" "$(wr 2 101 ai-review .github/workflows/ai-review.yml merge_group)")" evidence "$tmp/in" $H
+case_ fail "success from a run for another SHA" "$(ev "$(cr 11 101 completed '"success"')" "$(wr 2 101 ai-review .github/workflows/ai-review.yml pull_request 2222)")" evidence "$tmp/in" $H
+case_ fail "check run without a workflow run" "$(ev "$(cr 11 101 completed '"success"')" '')" evidence "$tmp/in" $H
+case_ fail "success from another app" "$(ev "$(cr 11 101 completed '"success"' other-app)" "$(wr 2 101)")" evidence "$tmp/in" $H
+case_ fail "no ai-review run" '{"check_runs":[],"workflow_runs":[]}' evidence "$tmp/in" $H
+case_ fail "evidence not JSON" 'oops' evidence "$tmp/in" $H
 
 # Diff and author family.
 case_ fail "empty diff" $'\n \n' diff "$tmp/in"

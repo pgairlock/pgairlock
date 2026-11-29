@@ -2,8 +2,11 @@
 # AI review gate (spec .ai/specs/2026-11-29-delivery-workflow.md, W7/W9). The verdict is computed here, never by the model.
 #   family   <login>                 print claude|codex|unknown for a PR author login
 #   review   <output.json> <head>    reviewer JSON: fail if invalid, not for <head>, or a blocker has file+line
-#   codex    <reviews.json> <head>   PR reviews array: pass only if the Codex Connector reviewed <head>
-#   evidence <check-runs.json>       pass only if the latest completed ai-review run (github-actions) succeeded
+#   codex    <reviews.json> <head>   PR reviews array (inline comment bodies appended to .body): the latest Codex
+#                                    Connector review of <head> must be APPROVED, or COMMENTED with no P0/P1 badge
+#   evidence <runs.json> <head> [current-run-id]
+#                                    {check_runs, workflow_runs} for <head>: the latest ai-review check run from a
+#                                    pull_request(_review) run of .github/workflows/ai-review.yml must have succeeded
 #   diff     <file>                  fail on an empty diff
 # Exit codes: 0 pass, 1 fail, 2 usage.
 set -uo pipefail
@@ -37,16 +40,32 @@ case "${1:-}" in
   codex)
     [[ $# -eq 3 ]] || exit 2
     json "$2"
-    jq -e --arg bot "$codex_bot" --arg sha "$3" 'type == "array" and any(.[]; .user.login == $bot and .commit_id == $sha)' "$2" >/dev/null \
-      || die "waiting for Codex review on $3"
-    echo "ai-review: Codex reviewed $3" ;;
+    r="$(jq -r --arg bot "$codex_bot" --arg sha "$3" 'if type != "array" then "invalid" else
+      [.[] | select(.user.login? == $bot and .commit_id? == $sha)] | sort_by(.id) | last
+      | if . == null then "none"
+        elif .state == "APPROVED" then "pass"
+        elif .state == "COMMENTED" then (if ((.body // "") | test("badge/P[01]-|\\[P[01] Badge\\]")) then "P0/P1 findings" else "pass" end)
+        else "state \(.state // "missing")" end end' "$2")"
+    case "$r" in
+      pass) echo "ai-review: Codex review of $3 has no P0/P1 finding" ;;
+      none) die "waiting for Codex review on $3" ;;
+      *) die "Codex review of $3 does not pass: $r" ;;
+    esac ;;
   evidence)
-    [[ $# -eq 2 ]] || exit 2
+    [[ $# -eq 3 || $# -eq 4 ]] || exit 2
     json "$2"
-    c="$(jq -r '[.check_runs[]? | select(.name == "ai-review" and .app.slug == "github-actions" and .status == "completed")]
-      | sort_by(.completed_at) | last | .conclusion // "none"' "$2")"
-    [[ "$c" == success ]] || die "no successful ai-review for this head (latest: $c)"
-    echo "ai-review: latest ai-review succeeded" ;;
+    # Trust a check run only through its check suite's workflow run: this workflow file, a PR event, the same head.
+    c="$(jq -r --arg sha "$3" --arg cur "${4:-}" '
+      if (.check_runs | type) != "array" or (.workflow_runs | type) != "array" then "invalid" else
+      (.workflow_runs | map(select(.path == ".github/workflows/ai-review.yml" and .name == "ai-review"
+        and (.event | IN("pull_request", "pull_request_review")) and .head_sha == $sha and (.id | tostring) != $cur)
+        | {key: (.check_suite_id | tostring), value: true}) | from_entries) as $trusted
+      | [.check_runs[] | select(.name == "ai-review" and .app.slug == "github-actions" and .head_sha == $sha
+          and $trusted[(.check_suite.id | tostring)] == true)]
+      | sort_by(.id) | last
+      | if . == null then "none" elif .status != "completed" then .status else .conclusion // "none" end end' "$2")"
+    [[ "$c" == success ]] || die "no successful ai-review for $3 (latest: $c)"
+    echo "ai-review: latest ai-review for $3 succeeded" ;;
   diff)
     [[ $# -eq 2 ]] || exit 2
     if ! grep -q '[^[:space:]]' "$2" 2>/dev/null; then die "empty diff or failed diff fetch"; fi ;;

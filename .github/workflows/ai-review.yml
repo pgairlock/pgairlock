@@ -112,6 +112,7 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read # workflow runs behind check runs (evidence)
       pull-requests: write # labels only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,8 +132,14 @@ jobs:
           MG_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           gate=scripts/ai-review-gate.sh; t="$RUNNER_TEMP"; R="$GITHUB_REPOSITORY"
-          evidence() { gh api "repos/$R/commits/$1/check-runs?check_name=ai-review&filter=all&per_page=100" > "$t/runs.json" \
-            || { echo "ai-review: cannot list check runs for $1"; return 1; }; "$gate" evidence "$t/runs.json"; }
+          evidence() {  # all ai-review check runs for $1 plus the workflow runs they belong to; the current run is excluded
+            if ! { gh api --paginate --slurp "repos/$R/commits/$1/check-runs?check_name=ai-review&filter=all&per_page=100" > "$t/cr.json" \
+              && gh api --paginate --slurp "repos/$R/actions/runs?head_sha=$1&per_page=100" > "$t/wr.json" \
+              && jq -n --slurpfile c "$t/cr.json" --slurpfile w "$t/wr.json" \
+                '{check_runs: [$c[0][].check_runs[]], workflow_runs: [$w[0][].workflow_runs[]]}' > "$t/runs.json"; }; then
+              echo "ai-review: cannot list check runs for $1"; return 1
+            fi
+            "$gate" evidence "$t/runs.json" "$1" "$GITHUB_RUN_ID"; }
           {
             case "$EVENT" in
               merge_group)
@@ -146,7 +153,12 @@ jobs:
                 done < "$t/subjects" ;;
               *)
                 if [[ "$FAMILY" == claude ]]; then
-                  gh api --paginate --slurp "repos/$R/pulls/$PR/reviews" | jq 'add // []' > "$t/reviews.json" || exit 1
+                  # Codex puts P0/P1 badges in inline comments; append each review's comment bodies to its body.
+                  gh api --paginate --slurp "repos/$R/pulls/$PR/reviews" > "$t/rv.json" \
+                    && gh api --paginate --slurp "repos/$R/pulls/$PR/comments" > "$t/rc.json" \
+                    && jq -n --slurpfile r "$t/rv.json" --slurpfile c "$t/rc.json" '[$c[0][][]] as $cs | [$r[0][][]
+                      | .id as $i | .body = ([.body // ""] + [$cs[] | select(.pull_request_review_id == $i) | .body] | join("\n"))]' \
+                      > "$t/reviews.json" || exit 1
                   "$gate" codex "$t/reviews.json" "$HEAD_SHA"
                 elif [[ "$EVENT" == pull_request_review ]]; then
                   evidence "$HEAD_SHA" # a review event does not re-run the model; it re-checks the recorded result
