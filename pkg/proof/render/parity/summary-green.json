@@ -1,0 +1,15 @@
+{
+  "proof": "proof-green.json",
+  "verdict": "green",
+  "invariants": [
+    { "id": "write_stall_budget.public.customer_interactions", "status": "held", "budget_ms": 200 },
+    { "id": "no_invalid_index.public.customer_interactions", "status": "held", "budget_ms": null }
+  ],
+  "attacks": [
+    { "id": "ATK-003", "status": "held" }
+  ],
+  "measured": [
+    { "invariant": "write_stall_budget.public.customer_interactions", "observation": "O-1", "label": "write stall", "value": 18, "lower_bound": false, "budget_ms": 200 }
+  ],
+  "probe_errors": []
+}
