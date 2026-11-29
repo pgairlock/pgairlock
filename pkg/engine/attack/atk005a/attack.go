@@ -150,13 +150,12 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		got := <-done
 		m = &got
 	}
+	windowEnd := time.Now() // the reader released and the DDL returned
 	series := r.Stop()
 	stopped = true
 
-	var ids attack.ProbeIDs
-	for _, s := range series {
-		ids = attack.RecordProbe(env.Add, s, env.Probe.Interval)
-	}
+	budgetMS := env.Budget(res.Invariant)
+	ids := recordWindow(env.Add, series, env.Probe.Interval, budgetMS, holdStart, windowEnd)
 	mat := env.Add(proof.Observation{Type: "convoy_materialized", Subject: table, Value: attack.Num(b2f(migWaited && probeQueued)),
 		ScheduledAt: attack.Ts(holdStart), StartedAt: attack.Ts(holdStart), SHA: attack.SHA([]any{migWaited, probeQueued, hold})})
 	res.Evidence = append(ids.Evidence(), mat)
@@ -165,7 +164,6 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	if !m.Completed {
 		outcome = "failed with " + m.SQLState
 	}
-	budgetMS := env.Budget(res.Invariant)
 	status, why := Decide(Outcome{MigrationWaited: migWaited, ProbeQueued: probeQueued, MaxReadStallMS: ids.Max,
 		ProbeLowerBound: ids.Lower, ProbeErrors: ids.Errors, ProbeGaps: ids.Gaps, BudgetMS: budgetMS,
 		DDLCompleted: m.Completed, SQLState: m.SQLState})
@@ -189,4 +187,20 @@ func split(t string) []string {
 		}
 	}
 	return []string{t}
+}
+
+// recordWindow records the read series of the attack; each must cover the
+// whole attack window [start, end] (reader hold until the DDL returned),
+// with a hole of at most probe.CoverageTolerance. A hole, or an empty series,
+// is a gap, so the attack cannot be held on it.
+func recordWindow(add func(proof.Observation) string, series []probe.Series, interval time.Duration, budgetMS int64, start, end time.Time) attack.ProbeIDs {
+	tol := probe.CoverageTolerance(interval, time.Duration(budgetMS)*time.Millisecond)
+	var ids attack.ProbeIDs
+	if len(series) == 0 {
+		ids.Gaps = 1
+	}
+	for _, s := range series {
+		ids = attack.RecordProbeIn(add, s, interval, tol, start, end)
+	}
+	return ids
 }

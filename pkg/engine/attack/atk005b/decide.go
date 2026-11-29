@@ -81,7 +81,8 @@ func Decide(samples []probe.Sample, w Window, budgetMS int64, interval time.Dura
 		r.Status = proof.AttackInconclusive
 		return r, fmt.Sprintf("no write slot scheduled inside the %.0f ms build window (table too small?)", float64(w.End.Sub(w.Start).Microseconds())/1000)
 	}
-	if hole := coverageHole(r.InWindow, w, interval); hole != "" {
+	tol := probe.CoverageTolerance(interval, time.Duration(budgetMS)*time.Millisecond)
+	if hole := coverageHole(r.InWindow, w, tol); hole != "" {
 		r.Status = proof.AttackInconclusive
 		return r, "incomplete_probe_coverage: " + hole
 	}
@@ -90,9 +91,10 @@ func Decide(samples []probe.Sample, w Window, budgetMS int64, interval time.Dura
 }
 
 // coverageHole reports the first part of the window no in-window sample
-// covers (allowing one interval of slack), or an in-window probe error.
-func coverageHole(in []probe.Sample, w Window, interval time.Duration) string {
-	slack := 2 * interval
+// covers (allowing a hole up to tolerance, probe.CoverageTolerance), or an
+// in-window probe error.
+func coverageHole(in []probe.Sample, w Window, tolerance time.Duration) string {
+	slack := tolerance
 	covered := w.Start
 	for _, s := range in {
 		if s.Err != nil && !s.LowerBound {
