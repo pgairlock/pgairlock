@@ -7,52 +7,323 @@
       {
         "op": "drop_constraint",
         "object": "public.orders.orders_amount_check",
-        "sql": "ALTER TABLE ONLY public.orders DROP CONSTRAINT orders_amount_check"
+        "sql": "ALTER TABLE ONLY public.orders DROP CONSTRAINT orders_amount_check",
+        "plan": {
+          "operation": "drop_constraint",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "drop_index",
         "object": "public.customers_email_idx",
-        "sql": "DROP INDEX public.customers_email_idx"
+        "sql": "DROP INDEX public.customers_email_idx",
+        "plan": {
+          "operation": "drop_index",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "drop_table",
         "object": "public.audit_log",
-        "sql": "DROP TABLE public.audit_log"
+        "sql": "DROP TABLE public.audit_log",
+        "plan": {
+          "operation": "drop_table",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.audit_log"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "ATK-004",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "create_table",
         "object": "public.refunds",
-        "sql": "CREATE TABLE public.refunds (id int NOT NULL, order_id int)"
+        "sql": "CREATE TABLE public.refunds (id int NOT NULL, order_id int)",
+        "plan": {
+          "operation": "create_table",
+          "lock": "",
+          "subjects": [],
+          "requires": [],
+          "unknown": false
+        }
       },
       {
         "op": "drop_column",
         "object": "public.customers.legacy_code",
-        "sql": "ALTER TABLE public.customers DROP legacy_code"
+        "sql": "ALTER TABLE public.customers DROP legacy_code",
+        "plan": {
+          "operation": "drop_column",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "ATK-004",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "add_column",
         "object": "public.customers.created_at",
-        "sql": "ALTER TABLE public.customers ADD COLUMN created_at timestamp with time zone"
+        "sql": "ALTER TABLE public.customers ADD COLUMN created_at timestamp with time zone",
+        "plan": {
+          "operation": "add_column",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "alter_column_type",
         "object": "public.orders.amount",
-        "sql": "ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2)"
+        "sql": "ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2)",
+        "plan": {
+          "operation": "alter_type",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "ATK-004",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "create_index",
         "object": "public.customers_email_idx",
-        "sql": "CREATE UNIQUE INDEX customers_email_idx ON public.customers USING btree (email)"
+        "sql": "CREATE UNIQUE INDEX customers_email_idx ON public.customers USING btree (email)",
+        "plan": {
+          "operation": "create_index",
+          "lock": "SHARE",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-005b",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "create_index",
         "object": "public.orders_customer_idx",
-        "sql": "CREATE INDEX orders_customer_idx ON public.orders USING btree (customer_id)"
+        "sql": "CREATE INDEX orders_customer_idx ON public.orders USING btree (customer_id)",
+        "plan": {
+          "operation": "create_index",
+          "lock": "SHARE",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-005b",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
       },
       {
         "op": "add_constraint",
         "object": "public.orders.orders_customer_fk",
-        "sql": "ALTER TABLE ONLY public.orders ADD CONSTRAINT orders_customer_fk FOREIGN KEY (customer_id) REFERENCES public.customers (id)"
+        "sql": "ALTER TABLE ONLY public.orders ADD CONSTRAINT orders_customer_fk FOREIGN KEY (customer_id) REFERENCES public.customers (id)",
+        "plan": {
+          "operation": "add_fk",
+          "lock": "SHARE ROW EXCLUSIVE",
+          "subjects": [
+            "public.orders",
+            "public.customers"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
+      }
+    ],
+    "findings": [
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 1,
+        "line": 1,
+        "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 2,
+        "line": 2,
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 3,
+        "line": 3,
+        "message": "ACCESS EXCLUSIVE lock on public.audit_log without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA008",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 3,
+        "line": 3,
+        "message": "drop_table on public.audit_log is one-way: data and old application queries are lost",
+        "fix": "stop reading and writing it in the application, deploy that, then drop it in a later change"
+      },
+      {
+        "rule": "PGA010",
+        "severity": "warning",
+        "file": "derived.sql",
+        "statement": 4,
+        "line": 4,
+        "message": "CREATE TABLE public.refunds and DROP TABLE public.audit_log in one migration: if this is a rename, the data is lost; write ALTER TABLE public.audit_log RENAME TO refunds"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 5,
+        "line": 5,
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA008",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 5,
+        "line": 5,
+        "message": "drop_column on public.customers is one-way: data and old application queries are lost",
+        "fix": "stop reading and writing it in the application, deploy that, then drop it in a later change"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 6,
+        "line": 6,
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA010",
+        "severity": "warning",
+        "file": "derived.sql",
+        "statement": 6,
+        "line": 6,
+        "message": "ADD COLUMN created_at and DROP COLUMN legacy_code on public.customers in one migration: if this is a rename, the data is lost; write ALTER TABLE public.customers RENAME COLUMN legacy_code TO created_at"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 7,
+        "line": 7,
+        "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA001",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 8,
+        "line": 8,
+        "message": "CREATE INDEX on public.customers without CONCURRENTLY blocks writes for the whole build",
+        "fix": "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 8,
+        "line": 8,
+        "message": "SHARE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA001",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 9,
+        "line": 9,
+        "message": "CREATE INDEX on public.orders without CONCURRENTLY blocks writes for the whole build",
+        "fix": "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 9,
+        "line": 9,
+        "message": "SHARE lock on public.orders without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '2s' (below your stall budget; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       }
     ],
     "unknown": [
@@ -80,7 +351,7 @@
     ]
   },
   "error": null,
-  "next_action": "Save the statements as a migration file and run pgairlock plan and pgairlock lint on it.",
+  "next_action": "Save the statements as a migration file, fix the findings, then run pgairlock rehearse --file \u003cfile\u003e to measure the locks on a lab clone.",
   "recovery": [],
   "hints": [
     "3 difference(s) are not derived (see unknown); write them by hand or confirm they do not matter."

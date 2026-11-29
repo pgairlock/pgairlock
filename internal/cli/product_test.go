@@ -382,16 +382,37 @@ const diffOld, diffNew = "testdata/diff/old.sql", "testdata/diff/new.sql"
 
 func TestDiffJSONGolden(t *testing.T) {
 	out, stderr, code := runCLI(t, nil, "diff", "--json", diffOld, diffNew)
-	if code != 0 {
-		t.Errorf("diff: exit %d (%s)", code, stderr)
+	if code != 1 { // the derived DDL sets no lock_timeout (PGA006 errors)
+		t.Errorf("diff: exit %d, want 1 (%s)", code, stderr)
 	}
 	goldenJSON(t, "diff/diff.json", out)
 }
 
+// The derived statements go through plan and lint: drops of indexes and
+// constraints are modeled from the old dump, and a drop+add that may be a
+// rename carries PGA010.
+func TestDiffPlansAndLintsTheDerivedStatements(t *testing.T) {
+	out, _, _ := runCLI(t, nil, "diff", diffOld, diffNew)
+	for _, want := range []string{
+		"DROP INDEX public.customers_email_idx;\n--   drop_index  ACCESS EXCLUSIVE  requires read_stall_budget, write_stall_budget, ATK-005a, rows_preserved, data_preserved\n",
+		"--   drop_constraint  ACCESS EXCLUSIVE  requires read_stall_budget",
+		"-- PGA010 warning: ADD COLUMN created_at and DROP COLUMN legacy_code on public.customers",
+		"-- PGA010 warning: CREATE TABLE public.refunds and DROP TABLE public.audit_log",
+		"-- PGA006 error: ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "(unknown)") {
+		t.Errorf("every derived statement must be modeled:\n%s", out)
+	}
+}
+
 func TestDiffTextPrintsStatementsAndUnknowns(t *testing.T) {
 	out, stderr, code := runCLI(t, nil, "diff", diffOld, diffNew)
-	if code != 0 {
-		t.Fatalf("exit %d (%s)", code, stderr)
+	if code != 1 {
+		t.Fatalf("exit %d, want 1 (%s)", code, stderr)
 	}
 	for _, want := range []string{
 		"ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2);\n",

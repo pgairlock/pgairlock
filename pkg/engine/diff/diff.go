@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 )
 
 // Op is the kind of a derived statement.
@@ -252,4 +253,18 @@ func implicitCast(from, to string) bool {
 		}
 	}
 	return false
+}
+
+// PlanOptions tells the plan which indexes and constraints exist before the
+// derived statements run, so that it can model their drops. Dumps are
+// schema-qualified, so no search_path is assumed.
+func PlanOptions(old parse.Schema) plan.Options {
+	o := plan.Options{Indexes: map[string]string{}, Constraints: map[string]string{}}
+	for name, ix := range old.Indexes {
+		o.Indexes[name] = ix.Table
+	}
+	for name, c := range old.Constraints {
+		o.Constraints[name] = c.Ref
+	}
+	return o
 }

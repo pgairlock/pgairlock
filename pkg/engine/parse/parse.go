@@ -88,9 +88,10 @@ type CreateTable struct {
 
 // Index describes CREATE INDEX.
 type Index struct {
-	Name       string
-	Concurrent bool
-	Unique     bool
+	Name        string
+	Concurrent  bool
+	Unique      bool
+	IfNotExists bool // skipped when the name exists: it does not prove the index is new
 }
 
 // AlterOp is one ALTER TABLE subcommand kind.
@@ -105,6 +106,7 @@ const (
 	AddForeignKey      AlterOp = "add_fk"
 	AddOtherConstraint AlterOp = "add_constraint"
 	ValidateConstraint AlterOp = "validate_constraint"
+	DropConstraint     AlterOp = "drop_constraint"
 	OtherAlter         AlterOp = "other"
 )
 
@@ -118,6 +120,7 @@ type AlterCmd struct {
 	NotValid     bool   // add_check / add_fk: NOT VALID
 	RefTable     string // add_fk: referenced table (qualified)
 	Inline       bool   // add_check / add_fk / other: an inline constraint of an added column
+	Cascade      bool   // drop_constraint: CASCADE
 }
 
 func (c AlterCmd) String() string {
@@ -156,6 +159,7 @@ type Drop struct {
 	Object     string // table | index | other
 	Names      []string
 	Concurrent bool
+	Cascade    bool
 }
 
 // Set describes SET / SET LOCAL / RESET. RESET ALL has Name "ALL".
@@ -377,7 +381,7 @@ func facts(s *Statement, n *pg.Node) {
 	case n.GetIndexStmt() != nil:
 		x := n.GetIndexStmt()
 		s.Kind, s.Table = KindIndex, s.qualify(x.GetRelation())
-		s.Index = &Index{Name: x.GetIdxname(), Concurrent: x.GetConcurrent(), Unique: x.GetUnique()}
+		s.Index = &Index{Name: x.GetIdxname(), Concurrent: x.GetConcurrent(), Unique: x.GetUnique(), IfNotExists: x.GetIfNotExists()}
 	case n.GetAlterTableStmt() != nil:
 		x := n.GetAlterTableStmt()
 		s.Kind, s.Table = KindAlterTable, s.qualify(x.GetRelation())
@@ -402,7 +406,7 @@ func facts(s *Statement, n *pg.Node) {
 		s.Kind, s.Table, s.Rename = KindRename, r.Table, r
 	case n.GetDropStmt() != nil:
 		x := n.GetDropStmt()
-		d := &Drop{Concurrent: x.GetConcurrent()}
+		d := &Drop{Concurrent: x.GetConcurrent(), Cascade: x.GetBehavior() == pg.DropBehavior_DROP_CASCADE}
 		switch x.GetRemoveType() {
 		case pg.ObjectType_OBJECT_TABLE:
 			d.Object = "table"
@@ -534,6 +538,8 @@ func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 		out.Op = SetNotNull
 	case pg.AlterTableType_AT_ValidateConstraint:
 		out.Op = ValidateConstraint
+	case pg.AlterTableType_AT_DropConstraint:
+		out.Op, out.Cascade = DropConstraint, c.GetBehavior() == pg.DropBehavior_DROP_CASCADE
 	case pg.AlterTableType_AT_AddConstraint:
 		k := c.GetDef().GetConstraint()
 		out = AlterCmd{Op: AddOtherConstraint, Name: k.GetConname(), NotValid: k.GetSkipValidation()}
