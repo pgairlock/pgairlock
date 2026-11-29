@@ -33,6 +33,7 @@ func catalog() []Template {
 type executor struct {
 	executed  []Planned
 	invariant func(p Planned, registered string) string
+	status    map[string]proof.AttackStatus // by attack id; overrides the template's status
 }
 
 func (e *executor) Execute(_ context.Context, p Planned) (proof.Attack, error) {
@@ -47,6 +48,9 @@ func (e *executor) Execute(_ context.Context, p Planned) (proof.Attack, error) {
 		if t.ID == p.Template {
 			inv = t.Invariants[subject]
 		}
+	}
+	if st, ok := e.status[p.AttackID]; ok {
+		status = st
 	}
 	if e.invariant != nil {
 		inv = e.invariant(p, inv)

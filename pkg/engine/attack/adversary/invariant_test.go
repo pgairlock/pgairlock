@@ -51,28 +51,40 @@ func TestRun_TemplateWithoutInvariantNotOffered(t *testing.T) {
 }
 
 // R08: only the template's invariant decides. An executed run whose result
-// names no invariant, or another one, is refused: not recorded, never green.
-func TestRun_ResultWithoutRegisteredInvariantRefused(t *testing.T) {
-	for name, inv := range map[string]string{"empty": "", "other": "index_valid.public.orders"} {
+// names no invariant, or another one, is not dropped (that could hide a broke
+// result): it is kept, never held, and an otherwise green proof is not green.
+func TestRun_ResultWithoutRegisteredInvariantNeverGreen(t *testing.T) {
+	if verdict(t, nil) != proof.VerdictGreen {
+		t.Fatal("the base proof must be green")
+	}
+	for name, c := range map[string]struct {
+		inv    string
+		status proof.AttackStatus
+	}{
+		"empty, held": {"", proof.AttackHeld}, "other, held": {"index_valid.public.orders", proof.AttackHeld},
+		"empty, broke": {"", proof.AttackBroke}, "other, broke": {"index_valid.public.orders", proof.AttackBroke},
+	} {
 		t.Run(name, func(t *testing.T) {
-			ex := &executor{invariant: func(p Planned, registered string) string {
+			ex := &executor{status: map[string]proof.AttackStatus{"ADV-1": c.status}, invariant: func(p Planned, registered string) string {
 				if p.Origin == proof.OriginAdversary {
-					return inv
+					return c.inv
 				}
 				return registered
 			}}
 			g := &scripted{family: "openai", replies: []string{honest}}
 			res, ex := runWith(t, g, Config{AuthorFamily: "anthropic"}, catalog(), baseInput(), ex)
-			if len(ex.executed) != 3 {
-				t.Fatalf("executed %+v", ex.executed)
-			}
-			for _, a := range res.Attacks {
-				if a.Origin == proof.OriginAdversary {
-					t.Fatalf("a run naming invariant %q instead of read_stall_budget.public.orders was recorded: %+v", inv, a)
-				}
-			}
-			if len(res.Attacks) != 2 || !paramsInvalid(res, "ADV-1", "read_stall_budget.public.orders") {
+			if len(ex.executed) != 3 || len(res.Attacks) != 3 || !paramsInvalid(res, "ADV-1", "read_stall_budget.public.orders") {
 				t.Fatalf("attacks %+v events %+v", res.Attacks, res.Events)
+			}
+			adv := res.Attacks[2]
+			if adv.ID != "ADV-1" || adv.Status == proof.AttackHeld || adv.Invariant == "" || len(adv.Evidence) == 0 {
+				t.Fatalf("the refused run must be kept with its evidence, not held: %+v", adv)
+			}
+			if c.status == proof.AttackBroke && adv.Status != proof.AttackBroke {
+				t.Fatalf("a broke result was downgraded: %+v", adv)
+			}
+			if v := verdict(t, []proof.Attack{adv}); v == proof.VerdictGreen {
+				t.Fatalf("green proof plus a run without its registered invariant is %s", v)
 			}
 		})
 	}
@@ -84,8 +96,26 @@ func TestRun_ResultWithoutRegisteredInvariantRefused(t *testing.T) {
 		return registered
 	}}
 	res, _ := runWith(t, nil, Config{}, catalog(), baseInput(), ex)
-	if len(res.Attacks) != 1 || res.Attacks[0].ID != "ATK-005a" || !paramsInvalid(res, "ATK-001", "old_app_queries_ok") {
+	if len(res.Attacks) != 2 || res.Attacks[1].ID != "ATK-001" || res.Attacks[1].Status != proof.AttackInconclusive ||
+		!paramsInvalid(res, "ATK-001", "old_app_queries_ok") {
 		t.Fatalf("catalog run without its invariant: attacks %+v events %+v", res.Attacks, res.Events)
+	}
+}
+
+// Every subject the template's schema permits needs a registered invariant
+// before the template is offered.
+func TestRun_InvariantForEverySubjectTheSchemaPermits(t *testing.T) {
+	cat := catalog()
+	cat[2].Invariants = map[string]string{"public.users": "write_stall_budget.public.users"} // schema permits public.orders
+	g := &scripted{family: "openai", replies: []string{chooses005b}}
+	res, ex := runWith(t, g, Config{AuthorFamily: "anthropic"}, cat, baseInput(), &executor{})
+	for _, tpl := range g.inputs[0].Catalog {
+		if tpl.ID == "ATK-005b" {
+			t.Fatal("ATK-005b offered without an invariant for public.orders")
+		}
+	}
+	if len(ex.executed) != 2 || !paramsInvalid(res, "ATK-005b", "no registered invariant") {
+		t.Fatalf("executed %+v events %+v", ex.executed, res.Events)
 	}
 }
 

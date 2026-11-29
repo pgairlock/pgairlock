@@ -162,9 +162,9 @@ func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.In
 		if err != nil {
 			return res, fmt.Errorf("adversary: catalog %s: %w", t.ID, err)
 		}
-		if ev, ok := checkInvariant(t, t.ID, t.Defaults, a); !ok {
-			res.Events = append(res.Events, ev)
-			continue
+		a, ev := checkInvariant(t, t.ID, t.Defaults, a)
+		if ev != nil {
+			res.Events = append(res.Events, *ev)
 		}
 		res.Attacks = append(res.Attacks, a)
 		previous = append(previous, llm.PreviousRun{Template: t.ID, Status: string(a.Status), Evidence: a.Evidence})
@@ -280,9 +280,9 @@ func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.In
 			if err != nil {
 				return res, fmt.Errorf("adversary: %s: %w", t.ID, err)
 			}
-			if ev, ok := checkInvariant(t, id, params, a); !ok {
-				res.Events = append(res.Events, ev)
-				continue
+			a, ev := checkInvariant(t, id, params, a)
+			if ev != nil {
+				res.Events = append(res.Events, *ev)
 			}
 			res.Attacks = append(res.Attacks, a)
 			previous = append(previous, llm.PreviousRun{Template: t.ID, Status: string(a.Status), Evidence: a.Evidence})
@@ -300,31 +300,67 @@ func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.In
 	return res, nil
 }
 
-// registered: the template names a non-empty invariant for every subject.
+// registered: the template names a non-empty invariant for every subject
+// its parameter schema permits (each value of the "table" enum; "" when the
+// schema has no table). A table the schema leaves open cannot be checked, so
+// such a template is not registered either.
 func registered(t Template) bool {
-	if len(t.Invariants) == 0 {
+	var sch struct {
+		Properties map[string]struct {
+			Enum []any `json:"enum"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(t.Params, &sch); err != nil {
 		return false
 	}
-	for _, inv := range t.Invariants {
-		if inv == "" {
+	subjects := []string{""}
+	if table, ok := sch.Properties["table"]; ok {
+		if len(table.Enum) == 0 {
+			return false
+		}
+		subjects = subjects[:0]
+		for _, v := range table.Enum {
+			s, ok := v.(string)
+			if !ok {
+				return false
+			}
+			subjects = append(subjects, s)
+		}
+	}
+	for _, s := range subjects {
+		if t.Invariants[s] == "" {
 			return false
 		}
 	}
 	return true
 }
 
-// checkInvariant refuses an executed run whose result does not name the
-// template's registered invariant for the run's subject (the "table"
-// parameter, "" without one): its status was not decided by that invariant.
-func checkInvariant(t Template, id string, params proof.AttackParams, a proof.Attack) (Event, bool) {
+// checkInvariant checks that an executed run names the template's registered
+// invariant for its subject (the "table" parameter, "" without one). A run
+// that does not is not dropped, since dropping it could hide a broke result:
+// it is kept with its evidence, a held status becomes inconclusive (its
+// status was not decided by that invariant), a broke status stays broke, and
+// the event says why.
+func checkInvariant(t Template, id string, params proof.AttackParams, a proof.Attack) (proof.Attack, *Event) {
 	subject, _ := params["table"].(string)
 	want := t.Invariants[subject]
 	if want != "" && a.Invariant == want {
-		return Event{}, true
+		return a, nil
 	}
 	// Both ids come from code (the executor and the registry), not from the model.
-	return Event{Type: EventParamsInvalid, Subject: id, Detail: fmt.Sprintf(
-		"%s result names invariant %q, not the registered %q; not recorded", t.ID, a.Invariant, want)}, false
+	ev := &Event{Type: EventParamsInvalid, Subject: id, Detail: fmt.Sprintf(
+		"%s result names invariant %q, not the registered %q; recorded as not decided by it", t.ID, a.Invariant, want)}
+	if a.Status != proof.AttackBroke {
+		a.Status = proof.AttackInconclusive
+	}
+	if a.Invariant == "" {
+		a.Invariant = want
+	}
+	if a.Invariant == "" {
+		a.Invariant = "unregistered." + t.ID
+	}
+	a.Report = strings.TrimSpace(a.Report + " Not decided by the registered invariant " + want + ".")
+	return a, ev
 }
 
 // modelSchema is adversary-output.v1.json without the identification keywords
