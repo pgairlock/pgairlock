@@ -155,7 +155,8 @@ func (e *Engine) Lint(_ context.Context, c app.Change) ([]app.Finding, error) {
 	var out []app.Finding
 	for _, f := range c.Files {
 		p := plan.Build(parse.ParseFile(f.Name, string(f.Body)))
-		for _, fd := range lint.Run(p, lint.Rules()) {
+		// Ignored findings were accepted in the migration itself; they do not count.
+		for _, fd := range lint.Active(lint.Run(p, lint.Rules())) {
 			msg := fd.Message
 			if len(c.Files) > 1 {
 				msg = f.Name + ": " + msg

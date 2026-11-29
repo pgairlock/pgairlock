@@ -223,7 +223,7 @@ func proveFiles(cmd *cobra.Command, d *Deps, start time.Time, lo *labOptions, ou
 	if hasErrors(findings) && code != envelope.ExitFindings {
 		code = envelope.ExitFindings
 	}
-	data := proveData{Verdict: verdict, ProofDigest: p.ProofDigest, Out: out, Files: files, LintFindings: len(findings), Reasons: orEmpty(reasons)}
+	data := proveData{Verdict: verdict, ProofDigest: p.ProofDigest, Out: out, Files: files, LintFindings: len(lint.Active(findings)), Reasons: orEmpty(reasons)}
 	env := envelope.OK(data)
 	env.Hints = []string{proof.Label}
 	if code == envelope.ExitOK {
@@ -233,7 +233,7 @@ func proveFiles(cmd *cobra.Command, d *Deps, start time.Time, lo *labOptions, ou
 		env.Recovery = reasons
 	}
 	return emit(d, asJSON, start, env, code, func(w io.Writer) {
-		fmt.Fprintf(w, "verdict %s, %d lint finding(s); wrote %s, %s and %s in %s\n", verdict, len(findings), outProof, outMarkdown, outSARIF, out)
+		fmt.Fprintf(w, "verdict %s, %d lint finding(s); wrote %s, %s and %s in %s\n", verdict, len(lint.Active(findings)), outProof, outMarkdown, outSARIF, out)
 	})
 }
 
@@ -246,6 +246,10 @@ func lintMarkdown(fs []lint.Finding) string {
 		return b.String()
 	}
 	for _, f := range fs {
+		if f.Ignored() {
+			fmt.Fprintf(&b, "- %s %s at %s line %d ignored (%s): %s\n", f.Rule, f.Severity, render.Text(f.File), f.Line, render.Text(f.Reason), render.Text(f.Message))
+			continue
+		}
 		fmt.Fprintf(&b, "- %s %s at %s line %d: %s\n", f.Rule, f.Severity, render.Text(f.File), f.Line, render.Text(f.Message))
 	}
 	return b.String()

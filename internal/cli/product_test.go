@@ -466,3 +466,54 @@ func TestLintFindingCarriesSafeAlternative(t *testing.T) {
 		t.Errorf("lint sarif: exit %d, want 1 and the fix in the result message:\n%s", code, sarif)
 	}
 }
+
+// An ignored finding stays in the --json result with status "ignored" and the
+// directive's reason, does not fail the exit code and is kept out of SARIF.
+func TestLintIgnoredFindingIsReportedButDoesNotFail(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "V1__idx.sql")
+	sql := "-- pgairlock:no-transaction\nSET lock_timeout = '1s';\n-- pgairlock:ignore PGA001 reason=\"empty table\"\nCREATE INDEX idx ON users(email);\n"
+	if err := os.WriteFile(file, []byte(sql), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := runCLI(t, nil, "lint", "--json", file)
+	if code != 0 {
+		t.Errorf("lint --json: exit %d, want 0 (only ignored findings):\n%s", code, out)
+	}
+	type findingJSON struct {
+		Rule   string  `json:"rule"`
+		Line   int     `json:"line"`
+		Status *string `json:"status"`
+		Reason string  `json:"reason"`
+	}
+	var env struct {
+		Data struct {
+			Findings []findingJSON `json:"findings"`
+		} `json:"data"`
+	}
+	parseEnvelope(t, out)
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(env.Data.Findings, func(f findingJSON) bool { return f.Rule == "PGA001" })
+	if i < 0 {
+		t.Fatalf("want the ignored PGA001 finding in the result, got %s", out)
+	}
+	if f := env.Data.Findings[i]; f.Status == nil || *f.Status != "ignored" || f.Reason != "empty table" || f.Line != 4 {
+		t.Errorf("finding %s: want status ignored, reason %q on line 4", out, "empty table")
+	}
+	for _, f := range env.Data.Findings {
+		if f.Status == nil || *f.Status != "ignored" {
+			t.Errorf("unexpected active finding %+v in %s", f, out)
+		}
+	}
+
+	text, _, code := runCLI(t, nil, "lint", file)
+	if code != 0 || !strings.Contains(text, "PGA001 error ignored (empty table): ") || !strings.Contains(text, "0 finding(s), 1 ignored") {
+		t.Errorf("lint text: exit %d, want 0 and the ignored line:\n%s", code, text)
+	}
+
+	sarif, _, code := runCLI(t, nil, "lint", "--format", "sarif", file)
+	if code != 0 || strings.Contains(sarif, `"ruleId": "PGA001"`) {
+		t.Errorf("lint sarif: exit %d, want 0 and no result for the ignored PGA001:\n%s", code, sarif)
+	}
+}

@@ -14,7 +14,7 @@ import (
 
 func run(r lint.Rule, sql string) []lint.Finding {
 	var own []lint.Finding
-	for _, f := range lint.Run(plan.BuildWith(parse.ParseFile("V1__t.sql", sql), plan.Options{PublicSearchPath: true}), []lint.Rule{r}) {
+	for _, f := range lint.Active(lint.Run(plan.BuildWith(parse.ParseFile("V1__t.sql", sql), plan.Options{PublicSearchPath: true}), []lint.Rule{r})) {
 		if f.Rule == r.ID() {
 			own = append(own, f)
 		}
@@ -65,21 +65,43 @@ func TestRegistry_EveryRuleHasBadAndGood(t *testing.T) {
 
 func TestIgnoreDirectives(t *testing.T) {
 	all := lint.Rules()
+	findings := func(sql string) []lint.Finding {
+		return lint.Run(plan.BuildWith(parse.ParseFile("V.sql", sql), plan.Options{PublicSearchPath: true}), all)
+	}
+	// codes lists rule:severity, with ":ignored(<reason>)" for a suppressed finding.
 	codes := func(sql string) []string {
 		var out []string
-		for _, f := range lint.Run(plan.BuildWith(parse.ParseFile("V.sql", sql), plan.Options{PublicSearchPath: true}), all) {
-			out = append(out, f.Rule+":"+string(f.Severity))
+		for _, f := range findings(sql) {
+			c := f.Rule + ":" + string(f.Severity)
+			switch f.Status {
+			case lint.StatusIgnored:
+				c += ":ignored(" + f.Reason + ")"
+			case "":
+			default:
+				t.Errorf("%s: unexpected status %q", f.Rule, f.Status)
+			}
+			if f.Status != lint.StatusIgnored && f.Reason != "" {
+				t.Errorf("%s: active finding carries a reason %q", f.Rule, f.Reason)
+			}
+			if f.Rule == lint.IgnoreCode && f.Status != "" {
+				t.Errorf("PGA000 about the directive itself must stay active: %+v", f)
+			}
+			out = append(out, c)
 		}
 		return out
 	}
-	// Suppressed with a reason: PGA001 gone, PGA006 still reported.
+	// Suppressed with a reason: PGA001 kept as ignored with its reason, PGA006 still active.
 	got := codes("-- pgairlock:ignore PGA001 reason=\"table has 200 rows\"\nCREATE INDEX ON customers (name);")
-	if strings.Join(got, ",") != "PGA006:error" {
+	if strings.Join(got, ",") != "PGA001:error:ignored(table has 200 rows),PGA006:error" {
 		t.Errorf("with reason: %v", got)
 	}
-	// Two rules in one directive.
-	if got := codes("-- pgairlock:ignore PGA001,PGA006 reason=\"tiny\"\nCREATE INDEX ON customers (name);"); len(got) != 0 {
+	// Two rules in one directive: both ignored, no active finding.
+	got = codes("-- pgairlock:ignore PGA001,PGA006 reason=\"tiny\"\nCREATE INDEX ON customers (name);")
+	if strings.Join(got, ",") != "PGA001:error:ignored(tiny),PGA006:error:ignored(tiny)" {
 		t.Errorf("two rules: %v", got)
+	}
+	if active := lint.Active(findings("-- pgairlock:ignore PGA001,PGA006 reason=\"tiny\"\nCREATE INDEX ON customers (name);")); len(active) != 0 {
+		t.Errorf("Active must drop ignored findings: %+v", active)
 	}
 	// Missing reason: PGA000 error and nothing suppressed.
 	got = codes("-- pgairlock:ignore PGA001\nCREATE INDEX ON customers (name);")
@@ -95,5 +117,10 @@ func TestIgnoreDirectives(t *testing.T) {
 	got = codes("-- pgairlock:ignore PGA009 reason=\"x\"\nSELECT 1;\nALTER TABLE customers RENAME COLUMN name TO n;")
 	if strings.Join(got, ",") != "PGA000:warning,PGA006:error,PGA009:error" {
 		t.Errorf("scope: %v", got)
+	}
+	// PGA000 cannot be ignored: a directive naming it suppresses nothing and is unused.
+	got = codes("-- pgairlock:ignore PGA000 reason=\"x\"\n-- pgairlock:ignore PGA001\nCREATE INDEX ON customers (name);")
+	if strings.Join(got, ",") != "PGA000:warning,PGA000:error,PGA001:error,PGA006:error" {
+		t.Errorf("ignore PGA000: %v", got)
 	}
 }
