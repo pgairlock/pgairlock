@@ -3,9 +3,12 @@
 #   family   <login>                 print claude|codex|unknown for a PR author login
 #   review   <output.json> <head>    reviewer JSON: fail if it does not match .ai/review-output.schema.json (all
 #                                    required fields, no unknown property), is not for <head>, or a blocker has file+line
-#   codex    <reviews.json> <head>   PR reviews array (inline comment bodies appended to .body): no Codex Connector
-#                                    review of <head> may carry a P0/P1 badge, and the latest one must have content, no
-#                                    error text, and state APPROVED or COMMENTED
+#   codex    <reviews.json> <head> [issue-comments.json]
+#                                    PR reviews array (inline comment bodies appended to .body): no Codex Connector
+#                                    review of <head> may carry a P0/P1 badge. Then either the latest one has content, no
+#                                    error text and state APPROVED or COMMENTED, or (when Codex finds nothing it posts no
+#                                    review) the connector's latest issue comment with a codex-review-state:v1 line says
+#                                    code_review completed for <head> with has_unresolved_findings false
 #   evidence <runs.json> <head> [current-run-id]
 #                                    {check_runs, workflow_runs} for <head>: the latest ai-review check run from a
 #                                    pull_request(_review) run of .github/workflows/ai-review.yml must have succeeded
@@ -46,18 +49,33 @@ case "${1:-}" in
     (( n == 0 )) || die "$n blocker(s) with a location"
     echo "ai-review: no blocker with a location on $3" ;;
   codex)
-    [[ $# -eq 3 ]] || exit 2
+    [[ $# -eq 3 || $# -eq 4 ]] || exit 2
     json "$2"
-    r="$(jq -r --arg bot "$codex_bot" --arg sha "$3" 'if type != "array" then "invalid" else
+    comments="${4:-}"
+    if [[ -n "$comments" ]]; then json "$comments"; else comments="$(mktemp)"; echo '[]' > "$comments"; fi
+    r="$(jq -r --arg bot "$codex_bot" --arg sha "$3" --slurpfile ic "$comments" '
+      def review_outcome: if length == 0 then "none" else last
+        | if (.body | test("\\S") | not) then "no review content"
+          elif (.body | test("could ?n.?o?t complete|unable to (complete|review)|something went wrong|encountered an error|usage limit|rate limit"; "i"))
+            then "review did not complete"
+          elif (.state | IN("APPROVED", "COMMENTED")) then "pass"
+          else "state \(.state // "missing")" end end;
+      def state_outcome: [.[] | select(.user.login? == $bot and ((.body // "") | contains("<!-- codex-review-state:v1 ")))]
+        | sort_by(.updated_at, .id) | last
+        | if . == null then "none" else
+            (.body | capture("<!-- codex-review-state:v1 (?<j>.*?) -->"; "s").j | (fromjson? // "malformed")) as $st
+            | if ($st | type) != "object" or ($st.code_review | type) != "object" then "state comment malformed"
+              elif $st.code_review.commit_sha != $sha then "none"
+              elif $st.code_review.status != "completed" then "state comment status \($st.code_review.status // "missing")"
+              elif $st.code_review.has_unresolved_findings != false then "state comment has unresolved findings"
+              else "pass" end end;
+      if type != "array" or ($ic[0] | type) != "array" then "invalid" else
       [.[] | select(.user.login? == $bot and .commit_id? == $sha) | .body = (.body // "")] | sort_by(.id)
-      | if length == 0 then "none"
-        elif any(.[]; .body | test("badge/P[01]-|\\[P[01] Badge\\]")) then "P0/P1 findings"
-        else last
-          | if (.body | test("\\S") | not) then "no review content"
-            elif (.body | test("could ?n.?o?t complete|unable to (complete|review)|something went wrong|encountered an error|usage limit|rate limit"; "i"))
-              then "review did not complete"
-            elif (.state | IN("APPROVED", "COMMENTED")) then "pass"
-            else "state \(.state // "missing")" end end end' "$2")"
+      | if any(.[]; .body | test("badge/P[01]-|\\[P[01] Badge\\]")) then "P0/P1 findings"
+        else review_outcome as $rv | ($ic[0] | state_outcome) as $so
+          | if $rv == "pass" or $so == "pass" then "pass"
+            elif $rv == "none" and $so == "none" then "none"
+            elif $so != "none" then $so else $rv end end end' "$2")"
     case "$r" in
       pass) echo "ai-review: Codex review of $3 has no P0/P1 finding" ;;
       none) die "waiting for Codex review on $3" ;;
