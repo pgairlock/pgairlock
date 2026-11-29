@@ -1,0 +1,477 @@
+{
+  "schema": "pgairlock.proof/v1",
+  "proof_digest": "sha256:1ae590b3e273e56b4f2867c0b41e7474c29f7e46a7c63b47056b5754445a760b",
+  "manifest_sha": "sha256:80fb2d19dbe5e0c7c106c3d077fd932ce574e24f3eccbfeb2ff57a4de5f31d5d",
+  "label": "evidence from this workload on this clone",
+  "change": {
+    "id": "CR-8",
+    "files": [
+      {
+        "name": "V8__sales_lines_fixed_short_timeout.sql",
+        "transactional": false,
+        "sha": "sha256:7bfd2167b5d9dcbebc8e74d3a997cbdf7aa9395959388dd20647b20a75a40f07"
+      }
+    ],
+    "statements": [
+      {
+        "file": "V8__sales_lines_fixed_short_timeout.sql",
+        "n": 2,
+        "sql": "ALTER TABLE sales_order_lines\n  ADD COLUMN base_quantity numeric(18,6) NOT NULL DEFAULT 0,\n  ADD COLUMN base_unit text,\n  ADD COLUMN unit_conversion jsonb",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "add_column_and_add_column_and_add_column",
+        "subjects": [
+          "public.sales_order_lines"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "file": "V8__sales_lines_fixed_short_timeout.sql",
+        "n": 4,
+        "sql": "CREATE INDEX CONCURRENTLY sales_order_lines_base_qty_idx ON sales_order_lines (organization_id, tenant_id, base_unit, base_quantity)",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "operation": "create_index_concurrently",
+        "subjects": [
+          "public.sales_order_lines"
+        ],
+        "requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      }
+    ]
+  },
+  "trials": [
+    {
+      "kind": "performance",
+      "clone": "pgairlock_clone_cr8_perf_2",
+      "migration_completed": true,
+      "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380",
+      "offered_qps": 200,
+      "completed_qps": 196.57247269058905,
+      "observation_ids": [
+        "O-4",
+        "O-5",
+        "O-6",
+        "O-7",
+        "O-8",
+        "O-9",
+        "O-10",
+        "O-11",
+        "O-12",
+        "O-13"
+      ]
+    },
+    {
+      "kind": "correctness",
+      "clone": "pgairlock_clone_cr8_corr_3",
+      "migration_completed": true,
+      "fixture_seed": 0,
+      "observation_ids": [
+        "O-14",
+        "O-15",
+        "O-16",
+        "O-17",
+        "O-18",
+        "O-19",
+        "O-20",
+        "O-21",
+        "O-22"
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-1",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr8_path_1",
+      "value": 1711.245,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:55:48.449327Z",
+      "started_at": "2026-11-29T19:55:48.449327Z",
+      "sha": "sha256:dc863d6b97f5f370ea2ece80cab8508e7e18bc3c24ff03c77fcfcae0b1ad3fc6"
+    },
+    {
+      "id": "O-2",
+      "type": "search_path_schemas",
+      "subject": "{public}",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:55:48.590914Z",
+      "started_at": "2026-11-29T19:55:48.590914Z",
+      "sha": "sha256:1aa4e4078a74ec918eef4d54d4c9ca21c886c95e120017cee1a6bd30e1596247"
+    },
+    {
+      "id": "O-3",
+      "type": "plan_unknown_statement",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": null,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:55:49.682941Z",
+      "started_at": "2026-11-29T19:55:49.682943Z",
+      "sha": "sha256:b5131bac71f10d12b1642ef6ef08eb9fa95b151357dadf1f57a1f65bafb27484",
+      "error": "statement 3 is not modeled by the plan (other)"
+    },
+    {
+      "id": "O-4",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr8_perf_2",
+      "value": 1224.102,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:55:50.915828Z",
+      "started_at": "2026-11-29T19:55:50.915828Z",
+      "sha": "sha256:2cacc20e0121d3557f8f68c257e219ab048e14b6cf6b5bcd74691f7d81db871b"
+    },
+    {
+      "id": "O-5",
+      "type": "migration_statements_planned",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:22.89194Z",
+      "started_at": "2026-11-29T19:56:22.89194Z",
+      "sha": "sha256:d3620466f31a4b6b1cc806fc080bc774d655fb9d2cd63e86c40436f6a675671c"
+    },
+    {
+      "id": "O-6",
+      "type": "migration_statements_executed",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:22.89194Z",
+      "started_at": "2026-11-29T19:56:22.89194Z",
+      "sha": "sha256:fc39ec69cede8e69a295f5d479b4f23883c6775eb7297b91528c788642579922"
+    },
+    {
+      "id": "O-7",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:22.89194Z",
+      "started_at": "2026-11-29T19:56:22.89194Z",
+      "sha": "sha256:5ee74a1547c28904183d99b3df255145d8dd6eef6b9fa0c1577216748782a52b"
+    },
+    {
+      "id": "O-8",
+      "type": "migration_ms",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": 31386.165,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:22.89194Z",
+      "started_at": "2026-11-29T19:56:22.89194Z",
+      "sha": "sha256:7bfd2167b5d9dcbebc8e74d3a997cbdf7aa9395959388dd20647b20a75a40f07"
+    },
+    {
+      "id": "O-9",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.sales_order_lines",
+      "value": 28,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:02.198397625Z",
+      "started_at": "2026-11-29T19:56:02.210083Z",
+      "sha": "sha256:843c88efd05a1773d3740d5266fc9b1b58f5048ccaecb9855f2ee2beb40c6a9e"
+    },
+    {
+      "id": "O-10",
+      "type": "probe_stall_ms",
+      "probe": "write",
+      "subject": "public.sales_order_lines",
+      "value": 72.322,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:55:51.524588Z",
+      "started_at": "2026-11-29T19:55:51.525641Z",
+      "sha": "sha256:4c098a7daa38a7eb5cdb2136c54fadf106cdc2bacc035745ed412424ce169e84"
+    },
+    {
+      "id": "O-11",
+      "type": "workload_kind",
+      "subject": "probes",
+      "value": 2,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:23.419432Z",
+      "started_at": "2026-11-29T19:56:23.419432Z",
+      "sha": "sha256:901914ff3bb986364d76e98bb244629ad8588630ea937ca94c3287f21527f7b7"
+    },
+    {
+      "id": "O-12",
+      "type": "probe_offered_qps",
+      "subject": "probes",
+      "value": 200,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:23.419432Z",
+      "started_at": "2026-11-29T19:56:23.419432Z",
+      "sha": "sha256:901914ff3bb986364d76e98bb244629ad8588630ea937ca94c3287f21527f7b7"
+    },
+    {
+      "id": "O-13",
+      "type": "probe_completed_qps",
+      "subject": "probes",
+      "value": 196.57247269058905,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:23.419432Z",
+      "started_at": "2026-11-29T19:56:23.419432Z",
+      "sha": "sha256:901914ff3bb986364d76e98bb244629ad8588630ea937ca94c3287f21527f7b7"
+    },
+    {
+      "id": "O-14",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr8_corr_3",
+      "value": 11850.099,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:56:35.636664Z",
+      "started_at": "2026-11-29T19:56:35.636664Z",
+      "sha": "sha256:fdef4431cad407f59d26f74b4bf00ffe48a78144ea96dc35aa697b971f6c599c"
+    },
+    {
+      "id": "O-15",
+      "type": "migration_statements_planned",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.185089Z",
+      "started_at": "2026-11-29T19:58:15.185089Z",
+      "sha": "sha256:d3620466f31a4b6b1cc806fc080bc774d655fb9d2cd63e86c40436f6a675671c"
+    },
+    {
+      "id": "O-16",
+      "type": "migration_statements_executed",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.185089Z",
+      "started_at": "2026-11-29T19:58:15.185089Z",
+      "sha": "sha256:fc39ec69cede8e69a295f5d479b4f23883c6775eb7297b91528c788642579922"
+    },
+    {
+      "id": "O-17",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.185089Z",
+      "started_at": "2026-11-29T19:58:15.185089Z",
+      "sha": "sha256:5ee74a1547c28904183d99b3df255145d8dd6eef6b9fa0c1577216748782a52b"
+    },
+    {
+      "id": "O-18",
+      "type": "migration_ms",
+      "subject": "V8__sales_lines_fixed_short_timeout.sql",
+      "value": 97860.184,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.185089Z",
+      "started_at": "2026-11-29T19:58:15.185089Z",
+      "sha": "sha256:7bfd2167b5d9dcbebc8e74d3a997cbdf7aa9395959388dd20647b20a75a40f07"
+    },
+    {
+      "id": "O-19",
+      "type": "row_count_before",
+      "subject": "public.sales_order_lines",
+      "value": 2000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.214997Z",
+      "started_at": "2026-11-29T19:58:15.214997Z",
+      "sha": "sha256:637598187c9b9704788ccd43811de300633c9e7e66e7ac155468b3c4721b5ff6"
+    },
+    {
+      "id": "O-20",
+      "type": "row_count_after",
+      "subject": "public.sales_order_lines",
+      "value": 2000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.214997Z",
+      "started_at": "2026-11-29T19:58:15.214997Z",
+      "sha": "sha256:637598187c9b9704788ccd43811de300633c9e7e66e7ac155468b3c4721b5ff6"
+    },
+    {
+      "id": "O-21",
+      "type": "table_checksum_before",
+      "subject": "public.sales_order_lines",
+      "value": 2000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.214997Z",
+      "started_at": "2026-11-29T19:58:15.214997Z",
+      "sha": "sha256:94d45290f11f57b6da328ea00ae93e589b7d51ab2e37a2ee6fbbd99c7aa9e258"
+    },
+    {
+      "id": "O-22",
+      "type": "table_checksum_after",
+      "subject": "public.sales_order_lines",
+      "value": 2000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:58:15.214997Z",
+      "started_at": "2026-11-29T19:58:15.214997Z",
+      "sha": "sha256:94d45290f11f57b6da328ea00ae93e589b7d51ab2e37a2ee6fbbd99c7aa9e258"
+    },
+    {
+      "id": "O-23",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr8_atk003_4",
+      "value": 12754.191,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T19:59:15.70717Z",
+      "started_at": "2026-11-29T19:59:15.70717Z",
+      "sha": "sha256:5d46d2ab06f22c13ff8035df297ce4c3bb4dfdef16abe792e076a01317237920"
+    },
+    {
+      "id": "O-24",
+      "type": "invalid_indexes_after_cancel",
+      "subject": "public.sales_order_lines",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T20:00:33.100347Z",
+      "started_at": "2026-11-29T20:00:33.100347Z",
+      "sha": "sha256:77b2596d467848b75ecb0c44677cd8edc8bb8ec29a3015c83813c51e0287b9eb"
+    },
+    {
+      "id": "O-25",
+      "type": "invalid_indexes_after_repair",
+      "subject": "public.sales_order_lines",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T20:00:36.634183Z",
+      "started_at": "2026-11-29T20:00:36.634183Z",
+      "sha": "sha256:3ceb8dde52637c94cb96a22f82627b0fca75a61d46055339826c363875e83109"
+    },
+    {
+      "id": "O-26",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr8_atk005a_5",
+      "value": 9964.938,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T20:00:47.268776Z",
+      "started_at": "2026-11-29T20:00:47.268776Z",
+      "sha": "sha256:c227ac6266b2957957bde93a3474622b422c001840ea7ff3449e4152ece03a3a"
+    },
+    {
+      "id": "O-27",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.sales_order_lines",
+      "value": 96.94,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T20:00:47.420832Z",
+      "started_at": "2026-11-29T20:00:47.420987Z",
+      "sha": "sha256:2e41109b047a6a8c1cd9fc6ec00c1991359ac41ea4d0bb492062e63b01707410"
+    },
+    {
+      "id": "O-28",
+      "type": "convoy_materialized",
+      "subject": "public.sales_order_lines",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-29T20:00:47.412174Z",
+      "started_at": "2026-11-29T20:00:47.412174Z",
+      "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "read_stall_budget.public.sales_order_lines",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-9"
+      ]
+    },
+    {
+      "id": "write_stall_budget.public.sales_order_lines",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-10"
+      ]
+    },
+    {
+      "id": "rows_preserved.public.sales_order_lines",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-19",
+        "O-20"
+      ]
+    },
+    {
+      "id": "data_preserved.public.sales_order_lines",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-21",
+        "O-22"
+      ]
+    },
+    {
+      "id": "no_invalid_index.public.sales_order_lines",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-24",
+        "O-25"
+      ]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "ATK-003",
+      "origin": "catalog",
+      "params": {
+        "cancel_in_phase": "building index",
+        "table": "public.sales_order_lines"
+      },
+      "status": "held",
+      "invariant": "no_invalid_index.public.sales_order_lines",
+      "evidence": [
+        "O-24",
+        "O-25"
+      ],
+      "report": "Tried to interrupt CREATE INDEX CONCURRENTLY on public.sales_order_lines during its build, cancelled in phase \"building index: scanning table\" (57014) leaving [public.sales_order_lines_base_qty_idx] invalid, expected DROP INDEX CONCURRENTLY + retry to leave every index valid, got 0 invalid indexes."
+    },
+    {
+      "id": "ATK-005a",
+      "origin": "catalog",
+      "params": {
+        "hold_ms": 5000,
+        "table": "public.sales_order_lines"
+      },
+      "status": "held",
+      "invariant": "read_stall_budget.public.sales_order_lines",
+      "evidence": [
+        "O-27",
+        "O-28"
+      ],
+      "report": "Tried a 5000 ms reader on public.sales_order_lines, expected reads to stall at most 200 ms and the DDL to commit or give up with 55P03, got read stall 97 ms within the 200 ms budget (read stall 97 ms, DDL failed with 55P03)."
+    }
+  ],
+  "verdict": "amber",
+  "warnings": [],
+  "not_checked": [
+    {
+      "what": "statement 3 (line 8)",
+      "why": "statement 3 is not modeled by the plan (other)"
+    },
+    {
+      "what": "application workload replay (not run in v0.1)",
+      "why": "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"
+    },
+    {
+      "what": "declared column_dropped transformations",
+      "why": "column_dropped declarations are not supported yet; every dropped column breaks data_preserved"
+    },
+    {
+      "what": "lock attribution",
+      "why": "the pg_stat_activity sampler is not part of this engine version"
+    }
+  ],
+  "ai_notes": [],
+  "runs": []
+}
