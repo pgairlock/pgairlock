@@ -571,7 +571,7 @@ type run struct {
 	warnings      []proof.Warning
 	unverified    map[string]string // table → unverified_column_change observation
 	notChecked    []proof.NotChecked
-	counts        map[string][]string // table → row_count before/after ids (+ declared delta)
+	counts        map[string][]string  // table → row_count before/after ids (+ declared delta)
 	sums          map[string][2]string // table → checksum before/after ids
 	countOK       map[string]bool
 	countMeasured map[string]bool
