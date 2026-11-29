@@ -14,6 +14,9 @@ expect() { # name expected actual
 }
 out_value() { grep "^$2=" "$1" | tail -n 1 | cut -d= -f2-; }
 
+# These also run in the existing build/unit CI job through go test ./....
+(cd "$here/../.." && go test ./action/test -count=1) || bad "action YAML, workflow guard and PR sequence"
+
 chmod +x "$here/fake-pgairlock" "$here/bin/gh"
 
 # --- run.sh: records exit code and verdict, never fails on the verdict -------------------
