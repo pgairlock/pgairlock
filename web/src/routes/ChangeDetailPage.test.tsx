@@ -1,0 +1,51 @@
+import { render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiProvider } from "@/api/context";
+import { createFixtureApi, fixtureViewers } from "@/api/fixtures";
+import { ProofView } from "./ChangeDetailPage";
+
+async function renderChange(id: string, viewer: keyof typeof fixtureViewers = "dba") {
+  const api = createFixtureApi(viewer);
+  const detail = await api.getChange(id);
+  render(
+    <ApiProvider api={api}>
+      <QueryClientProvider client={new QueryClient()}>
+        <ProofView detail={detail} viewer={fixtureViewers[viewer]} />
+      </QueryClientProvider>
+    </ApiProvider>,
+  );
+}
+
+describe("change request detail renders the schema example proofs", () => {
+  it.each([
+    ["CR-1", "Verdict: Red: do not approve"],
+    ["CR-2", "Verdict: Amber: incomplete evidence"],
+    ["CR-3", "Verdict: Green: evidence holds"],
+  ])("%s shows its verdict, label, plan and sections", async (id, verdictName) => {
+    await renderChange(id);
+    expect(screen.getAllByLabelText(verdictName).length).toBeGreaterThan(0);
+    expect(screen.getByText("Label: evidence from this workload on this clone")).toBeInTheDocument();
+    for (const name of ["Plan", "Invariants", "Attacks", "Warnings", "Not checked", "Observations", "Model notes", "Decision"]) {
+      expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("table", { name: "Plan: statements with operation and lock" })).toBeInTheDocument();
+  });
+
+  it("red proof lists the broken invariant with its evidence first", async () => {
+    await renderChange("CR-1");
+    expect(screen.getByText("Broken: write_stall_budget.public.customer_interactions")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "SHARE" })).toBeInTheDocument();
+  });
+
+  it("amber proof shows the lower bound as ≥ 150 ms and the probe error", async () => {
+    await renderChange("CR-2");
+    const table = screen.getByRole("table", { name: "Observations" });
+    expect(within(table).getByRole("row", { name: /^O-1/ })).toHaveTextContent("≥ 150 ms");
+    expect(within(table).getByRole("row", { name: /^O-3/ })).toHaveTextContent("Error: write probe connection reset by peer");
+  });
+
+  it("developer viewing an agent-authored green change cannot approve (negative)", async () => {
+    await renderChange("CR-3", "developer");
+    expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-disabled", "true");
+  });
+});
