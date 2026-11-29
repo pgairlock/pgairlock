@@ -624,3 +624,102 @@ func TestChange_AgentAttribution(t *testing.T) {
 	r.data(t, &shown)
 	assertAuthor(shown)
 }
+
+func TestProject_Rename(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	path := fmt.Sprintf("/projects/%d", w.pa.ID)
+	patch := func(c *client, version int, name string) reply {
+		return c.do("PATCH", path, map[string]any{"expected_version": version, "name": name})
+	}
+	for _, tc := range []struct {
+		c      *client
+		status int
+	}{{w.login("dev@b.test"), 404}, {w.token(w.agentA), 403}} {
+		if r := patch(tc.c, 1, "renamed"); r.Status != tc.status {
+			t.Fatalf("authorization: %d %s", r.Status, r.Raw)
+		}
+	}
+	if r := patch(dev, 1, "renamed"); r.Status != 200 {
+		t.Fatalf("rename: %d %s", r.Status, r.Raw)
+	}
+	var got struct {
+		Name    string
+		Version int64
+	}
+	dev.do("GET", path, nil).data(t, &got)
+	if got.Name != "renamed" || got.Version != 2 {
+		t.Fatalf("renamed: %+v", got)
+	}
+	if r := patch(dev, 1, "stale"); r.Status != 409 {
+		t.Fatalf("stale: %d %s", r.Status, r.Raw)
+	}
+	for _, name := range []string{"", "   ", w.pa2.Name} {
+		r := patch(dev, 2, name)
+		var body struct {
+			Error struct{ Fields map[string]string }
+		}
+		json.Unmarshal([]byte(r.Raw), &body)
+		if r.Status != 422 || body.Error.Fields["name"] == "" {
+			t.Fatalf("invalid name: %d %s", r.Status, r.Raw)
+		}
+	}
+	es, err := w.st.Audit(context.Background(), store.AuditFilter{ProjectID: w.pa.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range es {
+		if e.Action == "project.update" && e.Result == "allowed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("update audit rows: %d", n)
+	}
+}
+
+func TestProject_Delete(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	path := fmt.Sprintf("/projects/%d", w.pa.ID)
+	ch := dev.createChange(w.pa.ID)
+	if r := dev.do("DELETE", path, nil); r.Status != 409 {
+		t.Fatalf("active change: %d %s", r.Status, r.Raw)
+	}
+	if r := dev.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", ch.ID, ch.Version), nil); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	if r := dev.do("DELETE", path, nil); r.Status != 200 {
+		t.Fatalf("delete: %d %s", r.Status, r.Raw)
+	}
+	for _, p := range []string{path, path + "/connections", fmt.Sprintf("/connections/%d", w.envA.ID)} {
+		method := "GET"
+		if strings.HasPrefix(p, "/connections/") {
+			method = "DELETE"
+		}
+		if r := dev.do(method, p, nil); r.Status != 404 {
+			t.Fatalf("deleted resource: %d %s", r.Status, r.Raw)
+		}
+	}
+	var projects []ProjectView
+	dev.do("GET", "/projects", nil).data(t, &projects)
+	for _, p := range projects {
+		if p.ID == w.pa.ID {
+			t.Fatal("deleted project listed")
+		}
+	}
+	es, err := w.st.Audit(context.Background(), store.AuditFilter{ProjectID: w.pa.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range es {
+		if e.Action == "project.delete" && e.Result == "allowed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("delete audit rows: %d", n)
+	}
+}

@@ -245,6 +245,8 @@ func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 	scope := forbidden("scope_denied")
 	noApprove := agentExpect{403, "agent_tokens_cannot_approve", rehearsed}
 	expect := map[string]agentExpect{
+		"PATCH /projects/{id}":                      scope,
+		"DELETE /projects/{id}":                     scope,
 		"GET /projects/{id}":                        {200, "", ownIDs},
 		"GET /projects/{id}/budgets":                {200, "", ownIDs},
 		"PUT /projects/{id}/budgets/{invariant}":    scope,
