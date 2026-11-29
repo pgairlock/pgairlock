@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pgairlock AI review output (v1 subset of the delivery-workflow spec contract)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reviewed_sha", "state", "findings"],
+  "properties": {
+    "reviewed_sha": { "type": "string", "description": "The head commit SHA given in the prompt." },
+    "state": { "enum": ["pass", "fail", "escalated"], "description": "Advisory only; the gate recomputes the state from the findings." },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "rule", "severity", "file", "line_start", "problem", "scenario", "fix"],
+        "properties": {
+          "id": { "type": "string", "description": "Short stable identifier, e.g. F1." },
+          "rule": { "type": "string", "description": "The review checklist item number or name." },
+          "severity": { "enum": ["blocker", "major", "minor", "nit"] },
+          "file": { "type": ["string", "null"], "description": "Path in the diff, or null." },
+          "line_start": { "type": ["integer", "null"], "minimum": 1, "description": "Line in the new file, or null." },
+          "problem": { "type": "string" },
+          "scenario": { "type": "string", "description": "A concrete input or sequence that fails." },
+          "fix": { "type": "string" }
+        }
+      }
+    }
+  }
+}
