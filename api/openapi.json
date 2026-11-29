@@ -1486,9 +1486,8 @@
             "type": "string"
           },
           "value": {
-            "format": "double",
             "type": [
-              "number",
+              "string",
               "null"
             ]
           }
@@ -1668,8 +1667,7 @@
             "type": "string"
           },
           "cost_usd": {
-            "format": "double",
-            "type": "number"
+            "type": "string"
           },
           "kind": {
             "type": "string"
@@ -1706,6 +1704,9 @@
       "Statement": {
         "additionalProperties": false,
         "properties": {
+          "file": {
+            "type": "string"
+          },
           "lock": {
             "type": "string"
           },
@@ -1739,6 +1740,7 @@
           }
         },
         "required": [
+          "file",
           "n",
           "sql",
           "lock",
@@ -1787,8 +1789,7 @@
             "type": "string"
           },
           "completed_qps": {
-            "format": "double",
-            "type": "number"
+            "type": "string"
           },
           "fixture_seed": {
             "format": "int64",
@@ -1813,8 +1814,7 @@
             ]
           },
           "offered_qps": {
-            "format": "double",
-            "type": "number"
+            "type": "string"
           },
           "workload_sha": {
             "type": "string"

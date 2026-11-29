@@ -113,15 +113,31 @@ func (f *FakeEngine) Rehearse(_ context.Context, c Change, m proof.Manifest) (pr
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return proof.Proof{}, err
 	}
+	// Bind identities to the change (id, file names and shas, manifest) and keep
+	// the example's plan: its statements and the transactional flag of the file
+	// they run in, which the example's verdict depends on. The fake describes the
+	// example's rehearsal, not an analysis of the change's SQL.
 	p.Change.ID = fmt.Sprintf("CR-%d", c.ID)
+	exampleTx := len(p.Change.Files) > 0 && p.Change.Files[0].Transactional
 	p.Change.Files = nil
+	forward := ""
 	for _, file := range c.Files {
-		p.Change.Files = append(p.Change.Files, proof.ChangeFile{Name: file.Name, Transactional: file.Transactional, SHA: proof.FileSHA(file.Body)})
+		cf := proof.ChangeFile{Name: file.Name, Transactional: file.Transactional, SHA: proof.FileSHA(file.Body)}
+		if file.Kind == "V" {
+			forward, cf.Transactional = file.Name, exampleTx
+		}
+		p.Change.Files = append(p.Change.Files, cf)
+	}
+	for i := range p.Change.Statements {
+		p.Change.Statements[i].File = forward
 	}
 	if p.ManifestSHA, err = m.ManifestSHA(); err != nil {
 		return proof.Proof{}, err
 	}
 	p.Verdict = proof.ComputeVerdict(p)
+	if p.Verdict != v {
+		return proof.Proof{}, fmt.Errorf("fake engine: example proof-%s.json evaluates to %s after binding", v, p.Verdict)
+	}
 	if p.ProofDigest, err = proof.Digest(p); err != nil {
 		return proof.Proof{}, err
 	}
