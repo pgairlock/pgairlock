@@ -449,6 +449,14 @@ func classify(ps parse.Statement, st *state) Statement {
 		}
 		s.Subjects = append(s.Subjects, t)
 	}
+	// Cross-check against the parse tree: a table the statement locks that is
+	// neither a subject nor created earlier in the file would be locked
+	// without a probe series or a budget. Fail closed (unknown, never green).
+	for _, t := range lockedByParse(ps) {
+		if !st.created[t] && !slices.Contains(s.Subjects, t) {
+			s.Unknown = true
+		}
+	}
 	// NewTable: every subject was created earlier in this file.
 	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
 	if len(s.Subjects) == 0 {
@@ -457,6 +465,29 @@ func classify(ps parse.Statement, st *state) Statement {
 		s.Requires = append(s.Requires, RowsPreserved, DataPreserved)
 	}
 	return s
+}
+
+// lockedByParse lists the tables the parse tree names as locked by an index
+// build, an ALTER TABLE (and each referenced table of its foreign keys) or a
+// CREATE TABLE's foreign keys, independently of the subjects classify builds.
+func lockedByParse(ps parse.Statement) []string {
+	switch ps.Kind {
+	case parse.KindIndex:
+		return []string{ps.Table}
+	case parse.KindAlterTable:
+		out := []string{ps.Table}
+		for _, c := range ps.Alter {
+			if c.RefTable != "" {
+				out = append(out, c.RefTable)
+			}
+		}
+		return out
+	case parse.KindCreateTable:
+		if ps.Create != nil {
+			return ps.Create.Refs
+		}
+	}
+	return nil
 }
 
 // modeledTxn reports whether a transaction statement is one the plan models,

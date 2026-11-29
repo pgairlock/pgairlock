@@ -30,6 +30,12 @@ func TestVerdictDetachPartitionConcurrentlyLock(t *testing.T) {
 			p.Change.Statements[0].Operation = "detach_partition_concurrently"
 			p.Change.Statements[0].Lock = tc.lock
 			p.Change.Files[0].Transactional = tc.tx
+			// ACCESS EXCLUSIVE blocks reads too: the partition's read stall
+			// is measured and budgeted, or the proof is amber (unobserved).
+			p.Observations = append(p.Observations, Observation{ID: "O-3", Type: "probe_stall_ms", Probe: ProbeRead, Subject: "public.t", Value: num(40),
+				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00.002Z", SHA: sha('4')})
+			p.Trials[0].ObservationIDs = append(p.Trials[0].ObservationIDs, "O-3")
+			p.Invariants = append(p.Invariants, Invariant{ID: "read_stall_budget.public.t", Required: true, BudgetMS: i64(200), Status: StatusHeld, Evidence: []string{"O-3"}})
 			wantVerdict(t, p, tc.want)
 		})
 	}
