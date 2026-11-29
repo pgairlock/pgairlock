@@ -49,13 +49,31 @@ jobs:
             echo "::error::missing release notes $notes (write and review them before tagging)"
             exit 1
           fi
-          cp "$notes" RELEASE_NOTES.md
+          # Outside the checkout: GoReleaser refuses a dirty working tree.
+          cp "$notes" "$RUNNER_TEMP/release-notes.md"
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+      # SBOMs (.goreleaser.yaml sboms) need syft on PATH.
+      - name: Install syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          syft-version: v1.57.1
+      - name: syft version
+        env:
+          SYFT_CMD: ${{ steps.syft.outputs.cmd }}
+        run: |
+          set -euo pipefail
+          dirname "$SYFT_CMD" >> "$GITHUB_PATH"
+          "$SYFT_CMD" version
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.3
-          args: release --clean --release-notes RELEASE_NOTES.md
+          # --parallelism 2: building six targets at once can run out of memory (large SDK packages).
+          args: release --clean --parallelism 2 --release-notes ${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
