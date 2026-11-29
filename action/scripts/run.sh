@@ -7,8 +7,14 @@ set -uo pipefail
 
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 bin="${PGAIRLOCK_BIN:?PGAIRLOCK_BIN is required}"
-dir="${OUT_DIR:?OUT_DIR is required}"
-mkdir -p "$dir"
+base="${OUT_DIR:?OUT_DIR is required}"
+# A fresh directory per invocation: only artifacts this run produced are ever published,
+# never a proof left by an earlier run in the same job.
+if ! mkdir -p "$base" || ! dir="$(mktemp -d "$base/run.XXXXXXXX")"; then
+  echo "::error::cannot create a fresh output directory under $base" >&2
+  { echo "exit-code=5"; echo "verdict="; echo "out-dir="; echo "markdown="; echo "sarif="; } >> "$out"
+  exit 0
+fi
 
 files=()
 if [[ -n "${INPUT_FILES:-}" ]]; then
@@ -49,7 +55,11 @@ code=$?
 # evidence fails closed as an environment error (5): no verdict, no Markdown, no SARIF, so no
 # comment and no success are published. Other codes (2, 4, 5) pass through unchanged.
 proof_verdict() { # prints the verdict of a structurally valid proof, or nothing
-  jq -r '
+  # Exactly one JSON document: trailing garbage or a second document is not a proof.
+  local n v
+  n="$(jq -s length "$1" 2>/dev/null)" || return 0
+  [[ "$n" == 1 ]] || return 0
+  v="$(jq -r '
     def sha: type == "string" and test("^sha256:[0-9a-f]{64}$");
     select(type == "object"
       and .schema == "pgairlock.proof/v1"
@@ -57,7 +67,8 @@ proof_verdict() { # prints the verdict of a structurally valid proof, or nothing
       and (.label | type == "string") and (.change | type == "object")
       and all(.trials, .observations, .invariants, .attacks, .warnings, .not_checked, .ai_notes, .runs; type == "array")
       and (.verdict == "red" or .verdict == "amber" or .verdict == "green"))
-    | .verdict' "$1" 2>/dev/null
+    | .verdict' "$1" 2>/dev/null)" || return 0
+  printf '%s' "$v"
 }
 
 verdict=""

@@ -33,16 +33,18 @@ for v in ${verdicts[@]+"${verdicts[@]}"}; do
   want_code=0; [[ $v == red ]] && want_code=1; [[ $v == amber ]] && want_code=3
   expect "run.sh $v: exit-code" "$want_code" "$(out_value "$o" exit-code)"
   expect "run.sh $v: verdict" "$v" "$(out_value "$o" verdict)"
-  expect "run.sh $v: markdown path" "$tmp/res-$v/proof.md" "$(out_value "$o" markdown)"
-  expect "run.sh $v: sarif path" "$tmp/res-$v/pgairlock.sarif" "$(out_value "$o" sarif)"
-  expect "run.sh $v: pattern expanded" "mig/V2__idx.sql" "$(cat "$tmp/res-$v/files.txt")"
+  d="$(out_value "$o" out-dir)"
+  expect "run.sh $v: fresh out-dir under OUT_DIR" "$tmp/res-$v/" "${d%/*}/"
+  expect "run.sh $v: markdown path" "$d/proof.md" "$(out_value "$o" markdown)"
+  expect "run.sh $v: sarif path" "$d/pgairlock.sarif" "$(out_value "$o" sarif)"
+  expect "run.sh $v: pattern expanded" "mig/V2__idx.sql" "$(cat "$d/files.txt")"
 done
 
 # files input is split on whitespace and never glob-expanded
 o="$tmp/out-files"; : > "$o"
 (cd "$tmp" && GITHUB_OUTPUT="$o" PGAIRLOCK_BIN="$here/fake-pgairlock" OUT_DIR="$tmp/res-files" \
   INPUT_FILES=$'mig/V2__idx.sql\nmig/*.sql' INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null)
-expect "run.sh files: literal names passed" $'mig/V2__idx.sql\nmig/*.sql' "$(cat "$tmp/res-files/files.txt")"
+expect "run.sh files: literal names passed" $'mig/V2__idx.sql\nmig/*.sql' "$(cat "$(out_value "$o" out-dir)/files.txt")"
 
 # a file name that looks like an option is refused (usage error)
 o="$tmp/out-opt"; : > "$o"
@@ -68,6 +70,8 @@ bad_evidence=(
   "exit 0 with a red proof:FAKE_VERDICT=red FAKE_EXIT=0"
   "exit 1 with a green proof:FAKE_VERDICT=green FAKE_EXIT=1"
   "garbage proof on exit 1:FAKE_PROOF=garbage FAKE_EXIT=1"
+  "proof followed by garbage:FAKE_VERDICT=green FAKE_PROOF=trailing FAKE_EXIT=0"
+  "two proof documents:FAKE_VERDICT=green FAKE_PROOF=twodocs FAKE_EXIT=0"
 )
 i=0
 for c in "${bad_evidence[@]}"; do
@@ -84,6 +88,28 @@ for c in "${bad_evidence[@]}"; do
   (EXIT_CODE="$(out_value "$o" exit-code)" INPUT_FAIL_ON=never bash "$scripts/decide.sh" > /dev/null 2>&1)
   expect "run.sh $name: job fails even with fail-on never" 1 $?
 done
+
+# Every invocation writes to a fresh directory: a second run in the same job that writes no
+# proof must not publish the first run's proof, Markdown or SARIF as its own.
+o1="$tmp/out-seq1"; o2="$tmp/out-seq2"; : > "$o1"; : > "$o2"
+(cd "$tmp" && GITHUB_OUTPUT="$o1" PGAIRLOCK_BIN="$here/fake-pgairlock" FAKE_VERDICT=green OUT_DIR="$tmp/res-seq" \
+  INPUT_FILES="mig/V2__idx.sql" INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null 2>&1)
+expect "run.sh first of two runs: green" green "$(out_value "$o1" verdict)"
+(cd "$tmp" && GITHUB_OUTPUT="$o2" PGAIRLOCK_BIN="$here/fake-pgairlock" FAKE_VERDICT=none FAKE_EXIT=0 OUT_DIR="$tmp/res-seq" \
+  INPUT_FILES="mig/V2__idx.sql" INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null 2>&1)
+d1="$(out_value "$o1" out-dir)"; d2="$(out_value "$o2" out-dir)"
+if [[ -n "$d2" && "$d1" != "$d2" ]]; then ok "run.sh second run: its own out-dir"; else bad "run.sh second run: its own out-dir ('$d1' vs '$d2')"; fi
+expect "run.sh second run without proof: environment exit-code" 5 "$(out_value "$o2" exit-code)"
+expect "run.sh second run without proof: no verdict" "" "$(out_value "$o2" verdict)"
+expect "run.sh second run without proof: no markdown" "" "$(out_value "$o2" markdown)"
+expect "run.sh second run without proof: no sarif" "" "$(out_value "$o2" sarif)"
+if [[ ! -e "$d2/proof.json" && ! -e "$d2/proof.md" && ! -e "$d2/pgairlock.sarif" ]]; then
+  ok "run.sh second run: no stale artifacts in its out-dir"
+else
+  bad "run.sh second run: stale artifacts in $d2"
+fi
+(EXIT_CODE="$(out_value "$o2" exit-code)" INPUT_FAIL_ON=never bash "$scripts/decide.sh" > /dev/null 2>&1)
+expect "run.sh second run without proof: job fails even with fail-on never" 1 $?
 
 # --- decide.sh: fail-on matrix --------------------------------------------------------------
 decide() { EXIT_CODE="$1" INPUT_FAIL_ON="$2" bash "$scripts/decide.sh" > /dev/null 2>&1; echo $?; }

@@ -50,7 +50,7 @@ outputs:
     description: Proof verdict (red, amber, green) or empty when no proof was produced.
     value: ${{ steps.run.outputs.verdict }}
   out-dir:
-    description: Directory with proof.json, proof.md and pgairlock.sarif.
+    description: Fresh directory of this invocation (under runner.temp/pgairlock) with proof.json, proof.md and pgairlock.sarif.
     value: ${{ steps.run.outputs.out-dir }}
 
 runs:
