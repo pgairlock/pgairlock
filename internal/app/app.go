@@ -31,7 +31,8 @@ type App struct {
 	SessionIdle time.Duration
 	// RunLimits caps the rehearsals of each agent:propose token (default
 	// policy.DefaultRunLimits).
-	RunLimits policy.RunLimits
+	RunLimits          policy.RunLimits
+	runHeartbeatTicker func() (<-chan time.Time, func())
 }
 
 func New(st *store.Store, eng Engine) *App {
@@ -531,7 +532,14 @@ func (a *App) Rehearse(ctx context.Context, p auth.Principal, id, expectedVersio
 		if err != nil {
 			return c, err
 		}
-		defer func() { _ = a.st.FinishRun(context.WithoutCancel(ctx), run, a.Now()) }()
+		defer func() {
+			finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), store.RunHeartbeatInterval)
+			defer cancel()
+			_ = a.st.FinishRun(finishCtx, run, a.Now())
+		}()
+		var stop func()
+		ctx, stop = a.heartbeatRun(ctx, run)
+		defer stop()
 	}
 	ec, err := a.engineChange(ctx, c)
 	if err != nil {
