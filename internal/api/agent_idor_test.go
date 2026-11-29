@@ -3,14 +3,17 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
 // openAPIOp is one operation of the generated OpenAPI document.
@@ -18,6 +21,8 @@ type openAPIOp struct {
 	method, path string
 	op           map[string]any
 }
+
+func (o openAPIOp) key() string { return o.method + " " + o.path }
 
 // openAPIDoc returns the server's OpenAPI document (the one api/openapi.json
 // is generated from; TestOpenAPI_NoDrift keeps them equal) as plain JSON.
@@ -34,13 +39,29 @@ func openAPIDoc(t *testing.T) map[string]any {
 	return doc
 }
 
-func openAPIOps(doc map[string]any) []openAPIOp {
+// Path item keys of OpenAPI 3.1: the eight methods, and metadata.
+var (
+	testedMethods    = map[string]bool{"get": true, "post": true, "put": true, "patch": true, "delete": true}
+	untestedMethods  = map[string]bool{"head": true, "options": true, "trace": true}
+	pathItemMetadata = map[string]bool{"summary": true, "description": true, "servers": true, "parameters": true, "$ref": true}
+)
+
+// openAPIOps enumerates every operation. A method this test does not exercise
+// (head, options, trace) or an unknown path item key fails the test, so the
+// route list can never silently miss an operation.
+func openAPIOps(t *testing.T, doc map[string]any) []openAPIOp {
+	t.Helper()
 	var out []openAPIOp
 	for path, item := range doc["paths"].(map[string]any) {
-		for method, op := range item.(map[string]any) {
-			switch method {
-			case "get", "post", "put", "patch", "delete":
-				out = append(out, openAPIOp{strings.ToUpper(method), path, op.(map[string]any)})
+		for key, op := range item.(map[string]any) {
+			switch {
+			case testedMethods[key]:
+				out = append(out, openAPIOp{strings.ToUpper(key), path, op.(map[string]any)})
+			case untestedMethods[key]:
+				t.Errorf("%s %s: method not supported by this test; add expectations for it", strings.ToUpper(key), path)
+			case pathItemMetadata[key] || strings.HasPrefix(key, "x-"):
+			default:
+				t.Errorf("%s: unknown path item key %q", path, key)
 			}
 		}
 	}
@@ -120,9 +141,12 @@ func (o openAPIOp) request(t *testing.T, doc map[string]any, r ids) (string, any
 			var v string
 			switch {
 			case name == "invariant":
-				v = budgetKey
+				v = r.doomedBudget
+				if v == "" {
+					v = budgetKey
+				}
 			case name != "id":
-				t.Fatalf("%s %s: no id source for path parameter {%s}", o.method, o.path, name)
+				t.Fatalf("%s: no id source for path parameter {%s}", o.key(), name)
 			case strings.HasPrefix(o.path, "/projects/"):
 				v = strconv.FormatInt(r.project, 10)
 			case strings.HasPrefix(o.path, "/changes/"):
@@ -132,7 +156,7 @@ func (o openAPIOp) request(t *testing.T, doc map[string]any, r ids) (string, any
 			case strings.HasPrefix(o.path, "/tokens/"):
 				v = strconv.FormatInt(r.token, 10)
 			default:
-				t.Fatalf("%s %s: no id source for {id}", o.method, o.path)
+				t.Fatalf("%s: no id source for {id}", o.key())
 			}
 			path = strings.Replace(path, "{"+name+"}", url.PathEscape(v), 1)
 		case "query":
@@ -152,16 +176,29 @@ func (o openAPIOp) request(t *testing.T, doc map[string]any, r ids) (string, any
 	return path, body
 }
 
-var decisionRoute = regexp.MustCompile(`/(approve|approve-with-exception|reject)$`)
+// agentExpect is what an agent:propose token of project PA gets on its own
+// project: a 2xx (the positive control) or a 403 with its documented code.
+// setup returns the ids to call with (fresh fixtures for mutations) and,
+// optionally, a body that replaces the sampled one.
+type agentExpect struct {
+	status int
+	code   string
+	setup  func(t *testing.T) (ids, any)
+}
 
-// #39, Z-AC1/Z-AC3/Z-AC5: an agent token (agent:propose, project PA of team A)
-// never reaches another project's resource, in its own team (PA2) or another
-// team (PB): every resource route answers 404 not_found with no data. On its
-// own project, approve and reject answer 403 agent_tokens_cannot_approve.
-// The cases come from the OpenAPI document, so a new route is covered (or
-// fails) without editing this test.
+// #39, Z-AC1/Z-AC2/Z-AC3/Z-AC5/Z-AC5b/Z-AC11: every operation of the OpenAPI
+// document, called with an agent:propose token of project PA (team A):
+//   - with ids of another project of its team (PA2) and of another team (PB):
+//     404 not_found, no data, none of that project's identifiers;
+//   - on its own project: the expected code from the table below, a 2xx for
+//     each allowed action (so a handler that always answers 404 fails), and a
+//     403 with its code for each forbidden one, recorded as a denied audit row.
+//
+// An operation without a table entry, an unknown path parameter, or a method
+// the test does not exercise fails the test, so new routes cannot go untested.
 func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 	w := newWorld(t)
+	ctx := context.Background()
 	devA, devB := w.login("dev@a.test"), w.login("dev@b.test")
 	agent := w.token(w.agentA)
 	own := w.teamIDs(t, devA, w.pa.ID, w.devA)
@@ -169,67 +206,160 @@ func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 		"same team, other project": w.teamIDs(t, devA, w.pa2.ID, w.devA),
 		"other team":               w.teamIDs(t, devB, w.pb.ID, w.devB),
 	}
-	// Data that must never appear in an agent's response for another project.
 	secrets := []string{w.pa2.Name, w.pb.Name, `"project_id":` + strconv.FormatInt(w.pa2.ID, 10), `"project_id":` + strconv.FormatInt(w.pb.ID, 10)}
 
-	doc := openAPIDoc(t)
-	ops := openAPIOps(doc)
-	if len(ops) < 20 {
-		t.Fatalf("only %d operations in the OpenAPI document", len(ops))
+	ownIDs := func(*testing.T) (ids, any) { return own, nil }
+	// Fixture steps fail the subtest that needs them (the harness helpers fail
+	// the parent test, which would hide which operation broke).
+	call := func(t *testing.T, c *client, want int, method, path string, body any) changeOut {
+		t.Helper()
+		resp := c.do(method, path, body)
+		if resp.Status != want {
+			t.Fatalf("fixture: %s %s = %d %s", method, path, resp.Status, resp.Raw)
+		}
+		var out changeOut
+		if err := json.Unmarshal(resp.Env.Data, &out); err != nil {
+			t.Fatalf("fixture: %s %s: %v", method, path, err)
+		}
+		return out
 	}
+	create := func(t *testing.T, c *client) changeOut {
+		return call(t, c, 201, "POST", fmt.Sprintf("/projects/%d/changes", w.pa.ID), map[string]any{"title": "fixture", "files": []any{vFile}})
+	}
+	step := func(t *testing.T, c *client, action string, ch changeOut) changeOut {
+		return call(t, c, 200, "POST", fmt.Sprintf("/changes/%d/%s", ch.ID, action), map[string]any{"expected_version": ch.Version})
+	}
+	// agentDraft: a fresh draft the agent authored (author_owner = its owner), version 1.
+	agentDraft := func(t *testing.T) (ids, any) {
+		r := own
+		r.change = create(t, agent).ID
+		return r, nil
+	}
+	rehearsed := func(t *testing.T) (ids, any) {
+		r := own
+		w.engine.Queue(proof.VerdictGreen)
+		r.change = step(t, devA, "rehearse", step(t, devA, "lint", create(t, devA))).ID
+		return r, nil
+	}
+	forbidden := func(code string) agentExpect { return agentExpect{403, code, ownIDs} }
+	scope := forbidden("scope_denied")
+	noApprove := agentExpect{403, "agent_tokens_cannot_approve", rehearsed}
+	expect := map[string]agentExpect{
+		"GET /projects/{id}":                        {200, "", ownIDs},
+		"GET /projects/{id}/budgets":                {200, "", ownIDs},
+		"PUT /projects/{id}/budgets/{invariant}":    scope,
+		"DELETE /projects/{id}/budgets/{invariant}": scope,
+		"GET /projects/{id}/changes":                {200, "", ownIDs},
+		"POST /projects/{id}/changes":               {201, "", ownIDs},
+		"GET /projects/{id}/connections":            scope,
+		"POST /projects/{id}/connections":           scope,
+		"POST /projects/{id}/tokens":                scope,
+		"GET /projects/{id}/audit":                  scope,
+		"GET /changes/{id}":                         {200, "", ownIDs},
+		"GET /changes/{id}/files":                   {200, "", ownIDs},
+		"GET /changes/{id}/proof":                   {200, "", rehearsed},
+		"PATCH /changes/{id}":                       {200, "", agentDraft},
+		"PUT /changes/{id}/files":                   {200, "", agentDraft},
+		"POST /changes/{id}/lint":                   {200, "", agentDraft},
+		"POST /changes/{id}/rehearse": {200, "", func(t *testing.T) (ids, any) {
+			r, _ := agentDraft(t)
+			linted := step(t, agent, "lint", changeOut{ID: r.change, Version: 1})
+			w.engine.Queue(proof.VerdictGreen)
+			return r, map[string]any{"expected_version": linted.Version}
+		}},
+		"DELETE /changes/{id}":                      scope,
+		"POST /changes/{id}/approve":                noApprove,
+		"POST /changes/{id}/approve-with-exception": noApprove,
+		"POST /changes/{id}/reject":                 noApprove,
+		"PATCH /connections/{id}":                   scope,
+		"DELETE /connections/{id}":                  scope,
+		"DELETE /tokens/{id}":                       scope,
+		// Routes without a resource id.
+		"GET /me":                  {200, "", ownIDs},
+		"GET /projects":            {200, "", ownIDs},
+		"POST /projects":           scope,
+		"POST /sessions":           {401, "unauthenticated", ownIDs}, // a login with unknown credentials, whatever the bearer
+		"DELETE /sessions/current": {422, "invalid_input", ownIDs},   // logout needs a cookie session; a bearer token is "not a session"
+	}
+
+	// deniedRows counts the agent token's denied audit rows with code.
+	deniedRows := func(t *testing.T, code string) int {
+		t.Helper()
+		es, err := w.st.Audit(ctx, store.AuditFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range es {
+			if e.Result == "denied" && e.ErrorCode == code && e.ActorToken != nil && *e.ActorToken == w.agentAID {
+				n++
+			}
+		}
+		return n
+	}
+
+	doc := openAPIDoc(t)
+	ops := openAPIOps(t, doc)
+	seen := map[string]bool{}
 	resourceRoutes := 0
 	for _, o := range ops {
-		if !strings.Contains(o.path, "{") {
+		seen[o.key()] = true
+		e, ok := expect[o.key()]
+		if !ok {
+			t.Errorf("%s: no expectation for an agent token; add one", o.key())
 			continue
 		}
-		resourceRoutes++
-		t.Run(o.method+" "+o.path, func(t *testing.T) {
-			for name, r := range foreign {
-				path, body := o.request(t, doc, r)
-				resp := agent.do(o.method, path, body)
-				if resp.Status != 404 || resp.code() != "not_found" {
-					t.Errorf("%s: %s %s = %d %s, want 404 not_found", name, o.method, path, resp.Status, resp.Raw)
-				}
-				if string(resp.Env.Data) != "" && string(resp.Env.Data) != "null" {
-					t.Errorf("%s: %s %s returned data: %s", name, o.method, path, resp.Env.Data)
-				}
-				for _, s := range secrets {
-					if strings.Contains(resp.Raw, s) {
-						t.Errorf("%s: %s %s leaks %q: %s", name, o.method, path, s, resp.Raw)
+		t.Run(o.key(), func(t *testing.T) {
+			if strings.Contains(o.path, "{") {
+				resourceRoutes++
+				for name, r := range foreign {
+					path, body := o.request(t, doc, r)
+					resp := agent.do(o.method, path, body)
+					if resp.Status != 404 || resp.code() != "not_found" {
+						t.Errorf("%s: %s %s = %d %s, want 404 not_found", name, o.method, path, resp.Status, resp.Raw)
+					}
+					if d := string(resp.Env.Data); d != "" && d != "null" {
+						t.Errorf("%s: %s %s returned data: %s", name, o.method, path, d)
+					}
+					for _, s := range secrets {
+						if strings.Contains(resp.Raw, s) {
+							t.Errorf("%s: %s %s leaks %q", name, o.method, path, s)
+						}
 					}
 				}
 			}
-			if decisionRoute.MatchString(o.path) {
-				path, body := o.request(t, doc, own)
-				if resp := agent.do(o.method, path, body); resp.Status != 403 || resp.code() != "agent_tokens_cannot_approve" {
-					t.Errorf("own project: %s %s = %d %s, want 403 agent_tokens_cannot_approve", o.method, path, resp.Status, resp.Raw)
-				}
-			}
-		})
-	}
-	if resourceRoutes < 20 {
-		t.Fatalf("only %d resource routes covered", resourceRoutes)
-	}
 
-	// Routes without a resource id: never another project's data, and only
-	// reads of the token's own scope succeed.
-	allowed := map[string]bool{"GET /me": true, "GET /projects": true}
-	for _, o := range ops {
-		if strings.Contains(o.path, "{") {
-			continue
-		}
-		t.Run(o.method+" "+o.path, func(t *testing.T) {
-			path, body := o.request(t, doc, own)
+			r, override := e.setup(t)
+			path, body := o.request(t, doc, r)
+			if override != nil {
+				body = override
+			}
+			before := 0
+			if e.status == 403 {
+				before = deniedRows(t, e.code)
+			}
 			resp := agent.do(o.method, path, body)
-			ok := resp.Status >= 200 && resp.Status < 300
-			if ok && !allowed[o.method+" "+o.path] {
-				t.Errorf("%s %s = %d %s; an agent token must not succeed here", o.method, path, resp.Status, resp.Raw)
+			if resp.Status != e.status || resp.code() != e.code {
+				t.Fatalf("own project: %s %s = %d %q %s, want %d %q", o.method, path, resp.Status, resp.code(), resp.Raw, e.status, e.code)
+			}
+			if e.status == 403 {
+				if after := deniedRows(t, e.code); after != before+1 {
+					t.Errorf("own project: %s %s: %d new denied audit rows with %s for the agent token, want 1", o.method, path, after-before, e.code)
+				}
 			}
 			for _, s := range secrets {
 				if strings.Contains(resp.Raw, s) {
-					t.Errorf("%s %s leaks %q: %s", o.method, path, s, resp.Raw)
+					t.Errorf("own project: %s %s leaks %q", o.method, path, s)
 				}
 			}
 		})
+	}
+	for k := range expect {
+		if !seen[k] {
+			t.Errorf("expectation for %s, which is not in the OpenAPI document", k)
+		}
+	}
+	if resourceRoutes < 20 {
+		t.Fatalf("only %d resource routes covered", resourceRoutes)
 	}
 }
