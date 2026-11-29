@@ -269,3 +269,14 @@ func (s *Store) DeleteBudget(ctx context.Context, a Actor, projectID int64, inva
 		})
 	})
 }
+
+// ErrDuplicateProject is a project name already used in the team.
+var ErrDuplicateProject = errors.New("store: a project with this name already exists in the team")
+
+func duplicateProject(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "projects_team_id_name_key" {
+		return ErrDuplicateProject
+	}
+	return err
+}

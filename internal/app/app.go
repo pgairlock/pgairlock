@@ -38,7 +38,10 @@ func New(st *store.Store, eng Engine) *App {
 }
 
 // InputError is a request the caller must fix (422 invalid_input).
-type InputError struct{ Msg string }
+type InputError struct {
+	Msg    string
+	Fields map[string]string
+}
 
 func (e *InputError) Error() string { return e.Msg }
 
@@ -215,7 +218,7 @@ func (a *App) ListProjects(ctx context.Context, p auth.Principal) ([]store.Proje
 
 func (a *App) CreateProject(ctx context.Context, p auth.Principal, teamID int64, name string) (store.Project, error) {
 	if strings.TrimSpace(name) == "" {
-		return store.Project{}, invalid("project name is required")
+		return store.Project{}, &InputError{Msg: "project name is required", Fields: map[string]string{"name": "project name is required"}}
 	}
 	if p.IsAgent() {
 		return store.Project{}, a.authorize(ctx, p, auth.RouteProjectWrite, auth.Resource{Exists: true, TeamID: teamID, ProjectID: p.TokenProject})
@@ -224,7 +227,11 @@ func (a *App) CreateProject(ctx context.Context, p auth.Principal, teamID int64,
 	if err := a.authorize(ctx, p, auth.RouteProjectWrite, auth.Resource{Exists: p.Kind == auth.PrincipalSession, TeamID: teamID}); err != nil {
 		return store.Project{}, err
 	}
-	return a.st.CreateProject(ctx, a.actor(ctx, p), teamID, name)
+	project, err := a.st.CreateProject(ctx, a.actor(ctx, p), teamID, name)
+	if errors.Is(err, store.ErrDuplicateProject) {
+		return project, &InputError{Msg: "project name already exists in this team", Fields: map[string]string{"name": "project name already exists in this team"}}
+	}
+	return project, err
 }
 
 func (a *App) GetProject(ctx context.Context, p auth.Principal, id int64) (store.Project, error) {
@@ -273,8 +280,9 @@ func (a *App) SetBudget(ctx context.Context, p auth.Principal, projectID int64, 
 	if err := a.authorizeProject(ctx, p, auth.RouteBudgetSet, projectID); err != nil {
 		return err
 	}
-	if !strings.Contains(invariant, "_budget") || ms < 0 {
-		return invalid("budget must name a *_budget invariant and be >= 0 ms")
+	parts := strings.Split(invariant, ".")
+	if len(parts) != 3 || (parts[0] != "read_stall_budget" && parts[0] != "write_stall_budget") || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" || ms < 1 {
+		return invalid("budget must name read_stall_budget.schema.table or write_stall_budget.schema.table and be >= 1 ms")
 	}
 	return a.st.SetBudget(ctx, a.actor(ctx, p), projectID, invariant, ms)
 }
