@@ -195,16 +195,18 @@ type Run struct {
 
 // ChangeRequest mirrors schema/change-request.v1.json.
 type ChangeRequest struct {
-	Schema      string              `json:"schema"`
-	ID          string              `json:"id"`
-	Project     string              `json:"project"`
-	Title       string              `json:"title,omitempty"`
-	Intent      string              `json:"intent,omitempty"` // metadata only, not a manifest input
-	Author      Author              `json:"author"`
-	Status      string              `json:"status"`
-	Files       []ChangeRequestFile `json:"files"`
-	ManifestSHA string              `json:"manifest_sha,omitempty"`
-	ProofDigest string              `json:"proof_digest,omitempty"`
+	Schema  string              `json:"schema"`
+	ID      string              `json:"id"`
+	Project string              `json:"project"`
+	Title   string              `json:"title,omitempty"`
+	Intent  string              `json:"intent,omitempty"` // metadata only, not a manifest input
+	Author  Author              `json:"author"`
+	Status  string              `json:"status"`
+	Files   []ChangeRequestFile `json:"files"`
+	// ExpectedTransformations are declared data transformations (part of the manifest).
+	ExpectedTransformations []Transformation `json:"expected_transformations,omitempty"`
+	ManifestSHA             string           `json:"manifest_sha,omitempty"`
+	ProofDigest             string           `json:"proof_digest,omitempty"`
 }
 
 type Author struct {

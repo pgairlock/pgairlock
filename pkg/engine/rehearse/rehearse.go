@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +79,9 @@ type Options struct {
 	// (from Manifest, possibly with budgets overlaid by the state store). Its
 	// files and golden schema must match; its sha is the proof's manifest_sha.
 	Manifest *proof.Manifest
+	// Transformations are the change request's declared expected data
+	// transformations (part of the manifest).
+	Transformations []proof.Transformation
 	// Adversary, when set, lets a model add attack runs after the catalog attacks (off by default).
 	Adversary *AdversaryOptions
 }
@@ -145,6 +149,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err := o.checkRoles(); err != nil {
 		return Result{}, err
 	}
+	if err := proof.ValidateTransformations(o.Transformations); err != nil {
+		return Result{}, fmt.Errorf("rehearse: %w", err)
+	}
 	r := &run{o: o, b: &book{}}
 	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
 	r.prefix = prefix
@@ -207,7 +214,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		}
 		p.Trials = []proof.Trial{perf, corr}
 		if o.Manifest != nil {
-			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA); err != nil {
+			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA, o.Transformations); err != nil {
 				return err
 			}
 		}
@@ -237,7 +244,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	p.Observations = r.b.obs
 	p.NotChecked = append(p.NotChecked,
 		proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"},
-		proof.NotChecked{What: "declared data transformations", Why: "row_count_delta, column_changed and column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
+		proof.NotChecked{What: "declared data transformations", Why: "row_count_delta and column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
 	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
@@ -245,6 +252,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		p.Runs = []proof.Run{}
 	}
 	p.NotChecked = append(p.NotChecked, r.notChecked...)
+	p.NotChecked = append(p.NotChecked, declaredNotChecked(o.Transformations, pl.Subjects())...)
 
 	m := buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planned)
 	if o.Manifest != nil {
@@ -429,11 +437,38 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 	if o.Adversary != nil {
 		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: "adversary", Version: o.Adversary.Label})
 	}
+	if len(o.Transformations) > 0 {
+		m.ExpectedTransformations = proof.SortTransformations(o.Transformations)
+	}
 	return m
 }
 
+// declaredNotChecked lists what the declarations leave unchecked: each
+// column_changed column, and every declaration on a table the plan does not touch.
+func declaredNotChecked(ts []proof.Transformation, subjects []string) []proof.NotChecked {
+	var out []proof.NotChecked
+	for _, t := range proof.SortTransformations(ts) {
+		switch {
+		case !slices.Contains(subjects, t.Table):
+			out = append(out, proof.NotChecked{What: "declared " + t.Kind + " on " + t.Table, Why: "the plan does not touch this table; the declaration was not applied"})
+		case t.Kind == proof.ColumnChanged:
+			out = append(out, proof.NotChecked{What: "column " + t.Table + "." + t.Column, Why: "declared column_changed: excluded from data_preserved; every other column must match"})
+		}
+	}
+	return out
+}
+
+// changedColumns drops the compared columns of table declared column_changed.
+func changedColumns(ts []proof.Transformation, table string, maps []colMap) []colMap {
+	return slices.DeleteFunc(maps, func(c colMap) bool {
+		return slices.ContainsFunc(ts, func(t proof.Transformation) bool {
+			return t.Kind == proof.ColumnChanged && t.Table == table && (t.Column == c.Before || (c.After != "" && t.Column == c.After))
+		})
+	})
+}
+
 // checkBinding refuses a bound manifest whose files or golden schema differ from what is rehearsed.
-func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string) error {
+func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string, decl []proof.Transformation) error {
 	want := []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}
 	if undo != nil {
 		want = append(want, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
@@ -443,6 +478,9 @@ func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string
 	}
 	if m.GoldenSchemaSHA != golden {
 		return fmt.Errorf("rehearse: golden schema changed since the manifest was computed (%s, now %s)", m.GoldenSchemaSHA, golden)
+	}
+	if len(m.ExpectedTransformations)+len(decl) > 0 && !reflect.DeepEqual(proof.SortTransformations(m.ExpectedTransformations), proof.SortTransformations(decl)) {
+		return errors.New("rehearse: manifest declared transformations do not match the rehearsed declarations")
 	}
 	return nil
 }
@@ -925,7 +963,7 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 		var errB, errA error = b.err, aerr
 		var maps []colMap
 		if errB == nil && errA == nil {
-			maps = mapColumns(r.plan, tbl, b.cols, afterCols)
+			maps = changedColumns(r.o.Transformations, tbl, mapColumns(r.plan, tbl, b.cols, afterCols))
 			beforeExprs, afterExprs, afterOrder := identityExprs(maps, b.pk)
 			nB, shaB, errB = checksumExprs(ctx, snap, b.snapTable, beforeExprs, quoted(b.pk))
 			nA, shaA, errA = checksumExprs(ctx, mc, ident(tbl), afterExprs, afterOrder)

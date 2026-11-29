@@ -45,9 +45,30 @@
       "additionalProperties": { "type": "integer", "minimum": 0 }
     },
     "server_version_num": { "type": "integer", "minimum": 1 },
-    "engine_version": { "type": "string", "minLength": 1 }
+    "engine_version": { "type": "string", "minLength": 1 },
+    "expected_transformations": {
+      "description": "Declared expected data transformations (optional; omitted when none). Part of the manifest: changing them changes manifest_sha.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/transformation" }
+    }
   },
   "$defs": {
+    "transformation": {
+      "description": "A declared expected data transformation. row_count_delta {table, delta}: rows_preserved expects after = before + delta. column_changed {table, column}: the column is excluded from data_preserved (for example a backfill); all other columns must match. column_dropped {table, column}: declared drop (not supported yet by the engine; listed in not_checked). Table is schema-qualified, as in invariant ids. Nothing else is excused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "table"],
+      "properties": {
+        "kind": { "enum": ["row_count_delta", "column_changed", "column_dropped"] },
+        "table": { "type": "string", "minLength": 1 },
+        "column": { "type": "string", "minLength": 1 },
+        "delta": { "type": "integer" }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "row_count_delta" } }, "required": ["delta"], "not": { "required": ["column"] } },
+        { "properties": { "kind": { "enum": ["column_changed", "column_dropped"] } }, "required": ["column"], "not": { "required": ["delta"] } }
+      ]
+    },
     "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "components": {
       "type": "array",
