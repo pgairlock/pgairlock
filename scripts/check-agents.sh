@@ -14,4 +14,9 @@ while IFS= read -r p; do
   [[ -z "$base" ]] && continue
   if compgen -G "$root/$base*" >/dev/null; then echo "ok   path $p"; else echo "missing router path: $p"; fail=1; fi
 done < <(sed -n '/^## Task router/,$p' "$f" | grep -o '`[^`]*`' | tr -d '`' | grep '/')
+# Security notes: every cited test must exist; the check itself must reject an unknown test name.
+"$root/scripts/check-security-notes.sh" >/dev/null || { "$root/scripts/check-security-notes.sh" | grep -v '^ok'; fail=1; }
+tmp="$(mktemp)"; printf 'cites `TestNoSuchTestForTheNotesCheck`\n' > "$tmp"
+if "$root/scripts/check-security-notes.sh" "$tmp" >/dev/null; then echo "FAIL check-security-notes.sh accepted an unknown test"; fail=1; else echo "ok   security notes cite existing tests"; fi
+rm -f "$tmp"
 exit $fail
