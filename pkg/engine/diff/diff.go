@@ -6,6 +6,7 @@ package diff
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -103,6 +104,26 @@ func Schemas(old, new parse.Schema) Result {
 			emit(DropTable, old.Tables[k].SchemaObject, old.Tables[k].Drop)
 		}
 	}
+	// Column changes. A type change of a table that a statement diff does
+	// not model refers to (a view, a function, …) would fail or break it;
+	// an added column with an inline foreign key waits for the other added
+	// columns and keys.
+	referenced := func(table string) bool {
+		_, rel, _ := strings.Cut(table, ".")
+		re := regexp.MustCompile(`(^|[^\w.])(` + regexp.QuoteMeta(table) + `|` + regexp.QuoteMeta(rel) + `)($|[^\w])`)
+		return slices.ContainsFunc(append(slices.Clone(old.Other), new.Other...), func(o parse.SchemaObject) bool { return re.MatchString(o.Def) })
+	}
+	var deferred []Statement
+	colEmit := func(op Op, o parse.SchemaObject, sql string) {
+		switch {
+		case op == AlterType && referenced(o.Table):
+			unknown("both", o, "type change on "+o.Table+", which a statement not modeled by diff refers to (a view, function, trigger, …); rebuild that by hand")
+		case op == AddColumn && strings.Contains(sql, " REFERENCES "):
+			deferred = append(deferred, Statement{Op: op, Object: o.Name, SQL: sql})
+		default:
+			emit(op, o, sql)
+		}
+	}
 	// New tables after the new tables their inline foreign keys reference.
 	var pending []string
 	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
@@ -130,7 +151,7 @@ func Schemas(old, new parse.Schema) Result {
 	}
 	for _, k := range slices.Sorted(maps.Keys(new.Tables)) {
 		if o := old.Tables[k]; o != nil {
-			columns(o, new.Tables[k], emit, unknown)
+			columns(o, new.Tables[k], colEmit, unknown)
 		}
 	}
 	// Keys and unique indexes exist before the foreign keys that reference them.
@@ -144,6 +165,7 @@ func Schemas(old, new parse.Schema) Result {
 	}
 	adds(old.Constraints, new.Constraints, AddConstraint, notFK)
 	adds(old.Indexes, new.Indexes, CreateIndex, notFK)
+	r.Statements = append(r.Statements, deferred...)
 	adds(old.Constraints, new.Constraints, AddConstraint, isFK)
 
 	// Statements that are not modeled are compared as text, with multiplicity.

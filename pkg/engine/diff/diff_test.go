@@ -151,3 +151,20 @@ func TestDroppedChildAndNewInlineReferences(t *testing.T) {
 		t.Errorf("cycle: %+v", r.Unknown)
 	}
 }
+
+// Review #135 round 4: a type change of a table that a statement diff does
+// not model (a view, a function, …) refers to is unknown, and an added
+// column with an inline foreign key waits for the other added columns and keys.
+func TestTypeChangeUnderViewAndAddedColumnReferences(t *testing.T) {
+	r := run("CREATE TABLE public.t (a int);\nCREATE TABLE public.t2 (a int);\nCREATE VIEW public.v AS SELECT a FROM public.t;",
+		"CREATE TABLE public.t (a bigint);\nCREATE TABLE public.t2 (a bigint);\nCREATE VIEW public.v AS SELECT a FROM public.t;")
+	if got := sqls(r); got != "ALTER TABLE public.t2 ALTER COLUMN a TYPE bigint;\n" || len(r.Unknown) != 1 || !strings.Contains(r.Unknown[0].Reason, "not modeled") {
+		t.Errorf("got\n%s%+v", got, r.Unknown)
+	}
+	r = run("CREATE TABLE public.a_child (id int);\nCREATE TABLE public.z_parent (id int);",
+		"CREATE TABLE public.a_child (id int, pid int REFERENCES public.z_parent (code));\nCREATE TABLE public.z_parent (id int, code int UNIQUE);")
+	want := "ALTER TABLE public.z_parent ADD COLUMN code int UNIQUE;\nALTER TABLE public.a_child ADD COLUMN pid int REFERENCES public.z_parent (code);\n"
+	if got := sqls(r); got != want {
+		t.Errorf("got\n%s", got)
+	}
+}
