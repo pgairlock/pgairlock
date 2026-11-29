@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Fake pgairlock for action tests. `prove --json --out DIR ...` copies fixture outputs for
+# FAKE_VERDICT (red|amber|green|none) into DIR and exits like the real CLI. FAKE_EXIT overrides the code.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+[[ "${1:-}" == prove ]] || { echo "fake: unsupported command $*" >&2; exit 2; }
+shift
+out=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) out="$2"; shift 2 ;;
+    --pg-version) shift 2 ;;
+    --json) shift ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+printf '%s\n' "$@" > "$out/files.txt"
+v="${FAKE_VERDICT:-green}"
+if [[ "$v" != none ]]; then
+  cp "$root/schema/examples/proof-$v.json" "$out/proof.json"
+  cp "$root/pkg/proof/render/testdata/proof-$v.md" "$out/proof.md"
+  cp "$root/pkg/proof/render/testdata/proof-$v.sarif.json" "$out/pgairlock.sarif"
+fi
+# FAKE_PROOF breaks proof.json: garbage, empty, invalid (JSON, not a proof), trailing (valid proof
+# followed by garbage) or twodocs (two proof documents).
+case "${FAKE_PROOF:-}" in
+  garbage) printf 'not json {' > "$out/proof.json" ;;
+  empty) : > "$out/proof.json" ;;
+  invalid) echo '{"verdict":"green"}' > "$out/proof.json" ;;
+  trailing) printf 'garbage\n' >> "$out/proof.json" ;;
+  twodocs) cat "$out/proof.json" "$out/proof.json" > "$out/proof.2" && mv "$out/proof.2" "$out/proof.json" ;;
+esac
+echo '{"ok":true}'
+case "${FAKE_EXIT:-}" in
+  "") case "$v" in green) exit 0 ;; red) exit 1 ;; amber) exit 3 ;; *) exit 5 ;; esac ;;
+  *) exit "$FAKE_EXIT" ;;
+esac
