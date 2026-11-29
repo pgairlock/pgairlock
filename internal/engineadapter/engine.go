@@ -140,6 +140,10 @@ func files(c app.Change) (rehearse.File, *rehearse.File, error) {
 	return fwd[0], nil, nil
 }
 
+// EngineVersion reports the rehearsal engine's version (app.VersionedEngine),
+// so serve stales the changes an engine upgrade invalidated (P-AC26).
+func (e *Engine) EngineVersion() string { return rehearse.EngineVersion }
+
 // Lint runs every registered rule on each file of the change.
 func (e *Engine) Lint(_ context.Context, c app.Change) ([]app.Finding, error) {
 	var out []app.Finding
