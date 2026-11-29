@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/pgairlock/pgairlock/internal/store"
@@ -9,14 +8,16 @@ import (
 
 func TestValidFiles_TransactionHeader(t *testing.T) {
 	for _, tc := range []struct {
-		name, sql             string
-		transactional, reject bool
+		name, sql           string
+		transactional, want bool
 	}{
 		{"header", "-- pgairlock:no-transaction\nSELECT 1;", false, false},
-		{"plain", "SELECT 1;", true, false},
-		{"header_conflict", "-- pgairlock:no-transaction\nSELECT 1;", true, true},
+		{"bom_header", "\ufeff-- pgairlock:no-transaction\nSELECT 1;", true, false},
+		{"bom_plain", "\ufeffSELECT 1;", false, true},
+		{"plain", "SELECT 1;", true, true},
+		{"header_conflict", "-- pgairlock:no-transaction\nSELECT 1;", true, false},
 		{"plain_conflict", "SELECT 1;", false, true},
-		{"later_line", "\n-- pgairlock:no-transaction\nSELECT 1;", true, false},
+		{"later_line", "\n-- pgairlock:no-transaction\nSELECT 1;", true, true},
 		{"later_line_conflict", "\n-- pgairlock:no-transaction\nSELECT 1;", false, true},
 		{"crlf", "-- pgairlock:no-transaction\r\nSELECT 1;", false, false},
 		{"whitespace", "  -- pgairlock:no-transaction  \nSELECT 1;", false, false},
@@ -27,14 +28,11 @@ func TestValidFiles_TransactionHeader(t *testing.T) {
 				if kind == "U" {
 					files = append(files, store.File{Kind: "V", Name: "V1__test.sql", Body: []byte("SELECT 1;"), Transactional: true})
 				}
-				err := validFiles(files)
-				if tc.reject {
-					var pe *InputError
-					if !errors.As(err, &pe) {
-						t.Fatalf("got %v; want 422 invalid_input", err)
-					}
-				} else if err != nil {
+				if err := validFiles(files); err != nil {
 					t.Fatal(err)
+				}
+				if files[0].Transactional != tc.want {
+					t.Fatalf("transactional = %v; want %v", files[0].Transactional, tc.want)
 				}
 			})
 		}

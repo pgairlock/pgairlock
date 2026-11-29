@@ -293,13 +293,7 @@ func validFiles(files []store.File) error {
 		if f.Name == "" || len(f.Body) == 0 {
 			return invalid("file name and sql are required")
 		}
-		// Match ParseFile's first-line semantics without parsing the SQL.
-		first, _, _ := strings.Cut(string(f.Body), "\n")
-		transactional := strings.TrimSpace(first) != parse.NoTransactionHeader
-		if f.Transactional != transactional {
-			return invalid("transactional must match the file header: false only when the first line is -- pgairlock:no-transaction")
-		}
-		files[i].Transactional = transactional
+		files[i].Transactional = !parse.NoTransaction(string(f.Body))
 		kinds[f.Kind] = true
 	}
 	if !kinds["V"] {

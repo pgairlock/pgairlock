@@ -1401,7 +1401,7 @@
             "type": "string"
           },
           "transactional": {
-            "description": "Server derives the mode from the first line (trimmed): false for -- pgairlock:no-transaction, true otherwise. This required assertion must match; create and replacement reject contradictions with 422 invalid_input.",
+            "description": "Client value is ignored; derived from the file header. The server stores and returns false when the trimmed first line is -- pgairlock:no-transaction, true otherwise. A leading UTF-8 BOM is ignored.",
             "type": "boolean"
           }
         },
@@ -1435,7 +1435,7 @@
             "type": "string"
           },
           "transactional": {
-            "description": "Server derives the mode from the first line (trimmed): false for -- pgairlock:no-transaction, true otherwise. This required assertion must match; create and replacement reject contradictions with 422 invalid_input.",
+            "description": "Client value is ignored; derived from the file header. The server stores and returns false when the trimmed first line is -- pgairlock:no-transaction, true otherwise. A leading UTF-8 BOM is ignored.",
             "type": "boolean"
           }
         },

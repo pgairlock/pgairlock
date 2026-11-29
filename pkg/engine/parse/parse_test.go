@@ -132,3 +132,15 @@ func TestComments(t *testing.T) {
 		t.Fatalf("comments = %+v", f.Comments)
 	}
 }
+
+func TestParseFile_LeadingBOM(t *testing.T) {
+	for _, header := range []string{"", NoTransactionHeader + "\n"} {
+		f := ParseFile("V.sql", "\ufeff"+header+"SELECT 1;")
+		if f.NoTransaction != (header != "") {
+			t.Errorf("NoTransaction = %v for header %q", f.NoTransaction, header)
+		}
+		if len(f.Statements) != 1 || f.Statements[0].Err != "" || f.Statements[0].SQL != "SELECT 1" {
+			t.Fatalf("statements = %+v", f.Statements)
+		}
+	}
+}

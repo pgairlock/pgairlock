@@ -446,6 +446,8 @@ func TestChange_TransactionHeader(t *testing.T) {
 	}{
 		{"header", "-- pgairlock:no-transaction\nSELECT 1;", false},
 		{"plain", "SELECT 1;", true},
+		{"bom_header", "\ufeff-- pgairlock:no-transaction\nSELECT 1;", false},
+		{"bom_plain", "\ufeffSELECT 1;", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := map[string]any{"kind": "V", "name": "V1__test.sql", "sql": tc.sql, "transactional": tc.transactional}
@@ -459,31 +461,32 @@ func TestChange_TransactionHeader(t *testing.T) {
 			var ch changeOut
 			r.data(t, &ch)
 			path := fmt.Sprintf("/changes/%d/files", ch.ID)
-			assertStored := func() {
+			assertStored := func(path string) {
 				t.Helper()
 				var files []FileView
-				dev.do("GET", path, nil).data(t, &files)
+				response := dev.do("GET", path, nil)
+				if response.Status != 200 {
+					t.Fatalf("read files: %d %s", response.Status, response.Raw)
+				}
+				response.data(t, &files)
 				if len(files) != 1 || files[0].Transactional != tc.transactional || files[0].SQL != tc.sql {
 					t.Fatalf("stored files: %+v", files)
 				}
 			}
-			assertStored()
+			assertStored(path)
 			file["transactional"] = !tc.transactional
-			for _, r := range []reply{
-				create(),
-				dev.do("PUT", path, map[string]any{"expected_version": ch.Version, "files": []any{file}}),
-			} {
-				if r.Status != 422 || r.code() != "invalid_input" {
-					t.Fatalf("contradiction: %d %s", r.Status, r.Raw)
-				}
+			r = create()
+			if r.Status != 201 {
+				t.Fatalf("mismatching create: %d %s", r.Status, r.Raw)
 			}
-			assertStored()
-			file["transactional"] = tc.transactional
+			var mismatched changeOut
+			r.data(t, &mismatched)
+			assertStored(fmt.Sprintf("/changes/%d/files", mismatched.ID))
 			r = dev.do("PUT", path, map[string]any{"expected_version": ch.Version, "files": []any{file}})
 			if r.Status != 200 {
-				t.Fatalf("replace: %d %s", r.Status, r.Raw)
+				t.Fatalf("mismatching replace: %d %s", r.Status, r.Raw)
 			}
-			assertStored()
+			assertStored(path)
 		})
 	}
 }

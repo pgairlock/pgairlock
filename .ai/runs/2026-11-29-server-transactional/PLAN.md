@@ -28,3 +28,17 @@ Issue: #12 (T12.1)   Spec: .ai/specs/2026-11-28-rehearsal.md   Branch: fix/12-se
 ## Friction log
 - Database-backed API tests cannot run without the integration DSN.
 - Used a temporary build cache; full unit suite required an approved sandbox retry for loopback HTTP listeners.
+
+## Maintainer revision: ignore client flag (PR #118)
+- Goal / scope: preserve existing clients; derive and store V/U transaction mode on create and replacement using a shared parse helper.
+- Out of scope: schema requiredness, generated web types, dependencies, approval policy.
+- Success criteria: header → false, plain SQL → true, mismatches accepted and derived values returned/stored; leading UTF-8 BOM stripped for parsing and header detection.
+- Sources of truth: maintainer request supersedes the rejection decision above; rehearsal spec migration execution.
+- Proof: RED unit regressions on old code, GREEN focused tests, build/vet/full unit suite; API integration regression for create/replacement.
+- [x] RED tests
+- [x] GREEN implementation and documentation
+- [x] Validation; one new commit prepared, no push
+- RED: old code failed 10 V/U cases (mismatches and BOM) and ParseFile BOM SQL parsing.
+- GREEN: focused app/parser/OpenAPI tests passed; go build ./..., go vet ./..., go test ./... passed. Full suite needed an approved retry for local HTTP listeners.
+- API integration regression compiled but skipped: PGAIRLOCK_TEST_DSN unset.
+- Private-reference, hook, AGENTS.md and whitespace gates passed.
