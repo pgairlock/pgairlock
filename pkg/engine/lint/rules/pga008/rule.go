@@ -19,6 +19,8 @@ type rule struct{}
 
 func init() { lint.Register(rule{}) }
 
+func (rule) Version() string { return "1" }
+
 func (rule) ID() string        { return ID }
 func (rule) Aliases() []string { return []string{"ban-drop-column", "ban-drop-table"} }
 
