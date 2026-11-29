@@ -1,0 +1,14 @@
+{
+  "proof": "proof-red.json",
+  "verdict": "red",
+  "invariants": [
+    { "id": "write_stall_budget.public.customer_interactions", "status": "broken", "budget_ms": 200 }
+  ],
+  "attacks": [
+    { "id": "ATK-005b", "status": "broke" }
+  ],
+  "measured": [
+    { "invariant": "write_stall_budget.public.customer_interactions", "observation": "O-7", "label": "write stall", "value": 1580, "lower_bound": false, "budget_ms": 200 }
+  ],
+  "probe_errors": []
+}

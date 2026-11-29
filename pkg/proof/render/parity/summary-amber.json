@@ -1,0 +1,16 @@
+{
+  "proof": "proof-amber.json",
+  "verdict": "amber",
+  "invariants": [
+    { "id": "read_stall_budget.public.orders", "status": "unobserved", "budget_ms": 200 },
+    { "id": "write_stall_budget.public.orders", "status": "held", "budget_ms": 200 }
+  ],
+  "attacks": [
+    { "id": "ATK-005a", "status": "inconclusive" }
+  ],
+  "measured": [
+    { "invariant": "read_stall_budget.public.orders", "observation": "O-1", "label": "read stall", "value": 150, "lower_bound": true, "budget_ms": 200 },
+    { "invariant": "write_stall_budget.public.orders", "observation": "O-2", "label": "write stall", "value": 12, "lower_bound": false, "budget_ms": 200 }
+  ],
+  "probe_errors": ["O-3"]
+}
