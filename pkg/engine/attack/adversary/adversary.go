@@ -138,6 +138,9 @@ func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.In
 		if !registered(t) {
 			res.Events = append(res.Events, Event{Type: EventParamsInvalid, Subject: sanitize.Inert(t.ID, 40),
 				Detail: "template has no registered invariant; not offered and not executed"})
+			if t.Required { // never silently absent: an inconclusive entry per required subject
+				res.Attacks = append(res.Attacks, unregisteredRequired(t, cfg.CatalogResults)...)
+			}
 			continue
 		}
 		catalog = append(catalog, t)
@@ -300,32 +303,42 @@ func Run(ctx context.Context, g Completer, cfg Config, all []Template, in llm.In
 	return res, nil
 }
 
-// registered: the template names a non-empty invariant for every subject
-// its parameter schema permits (each value of the "table" enum; "" when the
-// schema has no table). A table the schema leaves open cannot be checked, so
-// such a template is not registered either.
-func registered(t Template) bool {
+// schemaSubjects are the subjects a template's parameter schema permits:
+// each value of the "table" enum, or "" when the schema has no table. ok is
+// false when the schema leaves the table open or does not parse.
+func schemaSubjects(t Template) (subjects []string, ok bool) {
 	var sch struct {
 		Properties map[string]struct {
 			Enum []any `json:"enum"`
 		} `json:"properties"`
 	}
 	if err := json.Unmarshal(t.Params, &sch); err != nil {
-		return false
+		return nil, false
 	}
-	subjects := []string{""}
-	if table, ok := sch.Properties["table"]; ok {
-		if len(table.Enum) == 0 {
-			return false
+	table, has := sch.Properties["table"]
+	if !has {
+		return []string{""}, true
+	}
+	if len(table.Enum) == 0 {
+		return nil, false
+	}
+	for _, v := range table.Enum {
+		s, isStr := v.(string)
+		if !isStr {
+			return nil, false
 		}
-		subjects = subjects[:0]
-		for _, v := range table.Enum {
-			s, ok := v.(string)
-			if !ok {
-				return false
-			}
-			subjects = append(subjects, s)
-		}
+		subjects = append(subjects, s)
+	}
+	return subjects, true
+}
+
+// registered: the template names a non-empty invariant for every subject its
+// parameter schema permits. A table the schema leaves open cannot be checked,
+// so such a template is not registered either.
+func registered(t Template) bool {
+	subjects, ok := schemaSubjects(t)
+	if !ok {
+		return false
 	}
 	for _, s := range subjects {
 		if t.Invariants[s] == "" {
@@ -333,6 +346,49 @@ func registered(t Template) bool {
 		}
 	}
 	return true
+}
+
+// unregisteredRequired are the entries of a required template that cannot run
+// for want of a registered invariant: one inconclusive catalog attack per
+// subject the engine has not already recorded, so the proof is never green.
+func unregisteredRequired(t Template, done []proof.Attack) []proof.Attack {
+	subjects, ok := schemaSubjects(t)
+	if !ok {
+		subjects = []string{""}
+		if s, isStr := t.Defaults["table"].(string); isStr {
+			subjects = []string{s}
+		}
+	}
+	var out []proof.Attack
+	for _, s := range subjects {
+		recorded := false
+		for _, a := range done {
+			table, _ := a.Params["table"].(string)
+			recorded = recorded || (a.ID == t.ID && table == s)
+		}
+		if recorded {
+			continue
+		}
+		params := clone(t.Defaults)
+		if s != "" {
+			params["table"] = s
+		}
+		inv := t.Invariants[s]
+		if inv == "" {
+			inv = "unregistered." + t.ID
+		}
+		out = append(out, proof.Attack{ID: t.ID, Origin: proof.OriginCatalog, Params: params, Status: proof.AttackInconclusive,
+			Invariant: inv, Evidence: []string{}, Report: "Required " + t.ID + " was not run: the template has no registered invariant" +
+				subjectSuffix(s) + ", so no status can be decided."})
+	}
+	return out
+}
+
+func subjectSuffix(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " for " + s
 }
 
 // checkInvariant checks that an executed run names the template's registered

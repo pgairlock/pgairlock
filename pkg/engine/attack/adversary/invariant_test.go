@@ -136,3 +136,54 @@ func TestRun_ForeignTableRefused(t *testing.T) {
 		t.Fatal("public.users must be refused by the template schema, not the SQL filter")
 	}
 }
+
+// A required template whose invariant is not registered is not executed, but
+// it never disappears: each required subject gets an inconclusive catalog
+// entry, so an otherwise green proof is not green.
+func TestRun_RequiredTemplateWithoutInvariantNeverGreen(t *testing.T) {
+	if verdict(t, nil) != proof.VerdictGreen {
+		t.Fatal("the base proof must be green")
+	}
+	for name, cfg := range map[string]Config{
+		"Run executes the catalog": {},
+		"engine catalog results":   {CatalogResults: []proof.Attack{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cat := catalog()
+			cat[0].Invariants = nil // ATK-005a, required
+			res, ex := runWith(t, nil, cfg, cat, baseInput(), &executor{})
+			for _, p := range ex.executed {
+				if p.Template == "ATK-005a" {
+					t.Fatalf("ATK-005a without a registered invariant was executed: %+v", p)
+				}
+			}
+			var got []proof.Attack
+			for _, a := range res.Attacks {
+				if a.ID == "ATK-005a" {
+					got = append(got, a)
+				}
+			}
+			if len(got) != 1 || got[0].Status != proof.AttackInconclusive || got[0].Origin != proof.OriginCatalog ||
+				got[0].Params["table"] != "public.orders" || got[0].Invariant == "" || got[0].Report == "" {
+				t.Fatalf("ATK-005a entries %+v", got)
+			}
+			if !paramsInvalid(res, "ATK-005a", "no registered invariant") {
+				t.Fatalf("events %+v", res.Events)
+			}
+			if v := verdict(t, got); v == proof.VerdictGreen {
+				t.Fatalf("green proof plus the required ATK-005a without its invariant is %s", v)
+			}
+		})
+	}
+	// A required run the engine already recorded is not duplicated.
+	cat := catalog()
+	cat[0].Invariants = nil
+	done := proof.Attack{ID: "ATK-005a", Origin: proof.OriginCatalog, Params: proof.AttackParams{"table": "public.orders"}, Status: proof.AttackBroke,
+		Invariant: "read_stall_budget.public.orders", Evidence: []string{"O-1"}, Report: "broke"}
+	res, _ := runWith(t, nil, Config{CatalogResults: []proof.Attack{done}}, cat, baseInput(), &executor{})
+	for _, a := range res.Attacks {
+		if a.ID == "ATK-005a" {
+			t.Fatalf("the engine's ATK-005a result was duplicated: %+v", res.Attacks)
+		}
+	}
+}
