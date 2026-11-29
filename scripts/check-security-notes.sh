@@ -10,8 +10,13 @@ fi
 fail=0
 cited=0
 for f in "$@"; do
-  [[ -f "$f" ]] || { echo "FAIL missing notes file: $f"; fail=1; continue; }
+  [[ -f "$f" && -r "$f" ]] || { echo "FAIL missing or unreadable notes file: $f"; fail=1; continue; }
+  # Extract first and check the status (grep: 1 = no match, >1 = read error), so a failure
+  # cannot vanish inside a process substitution.
+  toks="$(grep -o '`[^`]*`' -- "$f")"; rc=$?
+  if (( rc > 1 )); then echo "FAIL cannot read notes file: $f"; fail=1; continue; fi
   while IFS= read -r tok; do
+    [[ -z "$tok" ]] && continue
     if [[ "$tok" =~ ^Test[A-Za-z0-9_]+$ ]]; then
       cited=$((cited + 1))
       if grep -rqE --include='*_test.go' --exclude-dir=.git --exclude-dir=node_modules "^func ${tok}\(" "$root"; then
@@ -22,7 +27,7 @@ for f in "$@"; do
     elif [[ "$tok" =~ ^(\.github|\.claude|action|cmd|internal|pkg|schema|scripts|web|lab)/[A-Za-z0-9._/-]+$ ]]; then
       if [[ -e "$root/$tok" ]]; then echo "ok   path $tok"; else echo "FAIL $f cites missing path $tok"; fail=1; fi
     fi
-  done < <(grep -o '`[^`]*`' "$f" | tr -d '`' | sort -u)
+  done < <(printf '%s\n' "$toks" | tr -d '`' | sort -u)
 done
 # A notes file that cites no test at all means the extraction broke, not that all is well.
 if (( cited == 0 )); then echo "FAIL no test names cited in $*"; fail=1; fi

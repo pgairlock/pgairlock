@@ -18,5 +18,12 @@ done < <(sed -n '/^## Task router/,$p' "$f" | grep -o '`[^`]*`' | tr -d '`' | gr
 "$root/scripts/check-security-notes.sh" >/dev/null || { "$root/scripts/check-security-notes.sh" | grep -v '^ok'; fail=1; }
 tmp="$(mktemp)"; printf 'cites `TestNoSuchTestForTheNotesCheck`\n' > "$tmp"
 if "$root/scripts/check-security-notes.sh" "$tmp" >/dev/null; then echo "FAIL check-security-notes.sh accepted an unknown test"; fail=1; else echo "ok   security notes cite existing tests"; fi
-rm -f "$tmp"
+# A missing or unreadable notes file fails even when another file cites a valid test.
+good="$(mktemp)"; printf 'cites `TestSessionCookie`\n' > "$good"
+if "$root/scripts/check-security-notes.sh" "$good" "$tmp.missing" >/dev/null 2>&1; then echo "FAIL check-security-notes.sh accepted a missing file"; fail=1; else echo "ok   security notes check refuses a missing file"; fi
+chmod 000 "$tmp"
+if [[ -r "$tmp" ]]; then echo "skip unreadable-file case (running as root)"
+elif "$root/scripts/check-security-notes.sh" "$good" "$tmp" >/dev/null 2>&1; then echo "FAIL check-security-notes.sh accepted an unreadable file"; fail=1
+else echo "ok   security notes check refuses an unreadable file"; fi
+rm -f "$tmp" "$good"
 exit $fail
