@@ -36,3 +36,13 @@ func TestRehearseChangeForeignChangeIsNotFound(t *testing.T) {
 		t.Errorf("want not_found, got %+v", e)
 	}
 }
+
+func TestRehearseChangeRunLimitCarriesNextAction(t *testing.T) {
+	cs := connect(t, &fakeBackend{err: &Error{Code: "run_concurrency_limit", Message: "run limit",
+		NextAction: "Wait for the running rehearsal to finish, then call rehearse_change again."}}, testPrincipal)
+	e, _ := callTool(t, cs, "rehearse_change", map[string]any{"change_id": "CR-7"})
+	wantCode(t, e, "run_concurrency_limit")
+	if !strings.Contains(e.NextAction, "rehearse_change again") {
+		t.Errorf("next_action=%q", e.NextAction)
+	}
+}

@@ -123,7 +123,7 @@ func fail(err error) envelope.Envelope {
 	var be *Error
 	if errors.As(err, &be) {
 		env := envelope.Fail(be.Code, be.Message)
-		env.Recovery = be.Recovery
+		env.Recovery, env.NextAction = be.Recovery, be.NextAction
 		return env
 	}
 	env := envelope.Fail(envelope.CodeEnvironment, "The server could not complete the request.")

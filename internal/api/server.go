@@ -352,6 +352,10 @@ func newAPIError(ctx context.Context, status int, code, msg string) *apiError {
 		e.Recovery = []string{"rehearse the change again and review the new proof"}
 	case policy.CodeReasonRequired:
 		e.Recovery = []string{"give a reason (at least 20 characters for an exception)"}
+	case policy.CodeRunConcurrencyLimit:
+		e.NextAction = "wait for this token's running rehearsal to finish, then rehearse again"
+	case policy.CodeRunHourlyLimit:
+		e.NextAction = "wait until the token's oldest rehearsal of the last hour is an hour old, then rehearse again"
 	}
 	return &apiError{status: status, env: e}
 }

@@ -19,6 +19,8 @@ const (
 	CodeIdempotencyKeyReused      = "idempotency_key_reused"
 	CodeAuthorOrDBARequired       = "author_or_dba_required"
 	CodeConnectionInUse           = "connection_in_use"
+	CodeRunConcurrencyLimit       = "run_concurrency_limit"
+	CodeRunHourlyLimit            = "run_hourly_limit"
 )
 
 var httpStatus = map[string]int{
@@ -39,6 +41,8 @@ var httpStatus = map[string]int{
 	CodeIdempotencyKeyReused:      422,
 	CodeAuthorOrDBARequired:       403,
 	CodeConnectionInUse:           409,
+	CodeRunConcurrencyLimit:       429,
+	CodeRunHourlyLimit:            429,
 }
 
 // Codes lists every policy error code.

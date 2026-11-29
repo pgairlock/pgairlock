@@ -82,6 +82,16 @@ func (b *localBackend) load(id string) (localChange, error) {
 	return c, json.Unmarshal(raw, &c)
 }
 
+// loadIn loads change id as seen from project: a change of another project
+// is not found, the same as a missing id.
+func (b *localBackend) loadIn(project, id string) (localChange, error) {
+	c, err := b.load(id)
+	if err == nil && c.Project != project {
+		return localChange{}, notFound(id)
+	}
+	return c, err
+}
+
 func (b *localBackend) save(c localChange) error {
 	return writeJSONFile(filepath.Join(b.changesDir(), c.ID, "change.json"), c)
 }
@@ -143,10 +153,10 @@ func (b *localBackend) ProposeChange(_ context.Context, p mcp.Principal, in mcp.
 	return mcp.ChangeSummary{ID: c.ID, Title: c.Title, Status: c.Status}, nil
 }
 
-func (b *localBackend) RehearseChange(ctx context.Context, _ mcp.Principal, id string) (mcp.RehearsalResult, error) {
+func (b *localBackend) RehearseChange(ctx context.Context, p mcp.Principal, id string) (mcp.RehearsalResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	c, err := b.load(id)
+	c, err := b.loadIn(p.Project, id)
 	if err != nil {
 		return mcp.RehearsalResult{}, err
 	}
@@ -185,8 +195,8 @@ func (b *localBackend) RehearseChange(ctx context.Context, _ mcp.Principal, id s
 	return mcp.RehearsalResult{ChangeID: id, Status: c.Status, Verdict: string(res.Proof.Verdict), ProofDigest: res.Proof.ProofDigest}, nil
 }
 
-func (b *localBackend) GetProof(_ context.Context, _ mcp.Principal, id string) (proof.Proof, error) {
-	if _, err := b.load(id); err != nil {
+func (b *localBackend) GetProof(_ context.Context, pr mcp.Principal, id string) (proof.Proof, error) {
+	if _, err := b.loadIn(pr.Project, id); err != nil {
 		return proof.Proof{}, err
 	}
 	p, err := readProof(filepath.Join(b.changesDir(), id, "proof.json"))
@@ -196,7 +206,7 @@ func (b *localBackend) GetProof(_ context.Context, _ mcp.Principal, id string) (
 	return p, err
 }
 
-func (b *localBackend) ListChanges(_ context.Context, _ mcp.Principal, status string) ([]mcp.ChangeSummary, error) {
+func (b *localBackend) ListChanges(_ context.Context, p mcp.Principal, status string) ([]mcp.ChangeSummary, error) {
 	entries, err := os.ReadDir(b.changesDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return []mcp.ChangeSummary{}, nil
@@ -206,7 +216,7 @@ func (b *localBackend) ListChanges(_ context.Context, _ mcp.Principal, status st
 	}
 	out := []mcp.ChangeSummary{}
 	for _, e := range entries {
-		c, err := b.load(e.Name())
+		c, err := b.loadIn(p.Project, e.Name())
 		if err != nil || (status != "" && c.Status != status) {
 			continue
 		}

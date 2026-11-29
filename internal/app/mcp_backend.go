@@ -79,6 +79,8 @@ func mcpErr(err error) error {
 	case errors.As(err, &pe) && pe.Code == policy.CodeUnauthenticated:
 		return &mcp.Error{Code: envelope.CodeUnauthorized, Message: "the agent token is no longer valid",
 			Recovery: []string{"Ask the project's owner for a new agent:propose token and reconnect."}}
+	case errors.As(err, &pe) && (pe.Code == policy.CodeRunConcurrencyLimit || pe.Code == policy.CodeRunHourlyLimit):
+		return &mcp.Error{Code: pe.Code, Message: runLimitMessage[pe.Code], NextAction: runLimitNext[pe.Code]}
 	case errors.As(err, &pe):
 		return &mcp.Error{Code: pe.Code, Message: strings.ReplaceAll(pe.Code, "_", " "),
 			Recovery: []string{"list_changes shows the current status; propose_change starts a new change request."}}
@@ -89,6 +91,16 @@ func mcpErr(err error) error {
 			Recovery: []string{"Ask the operator to configure the lab (PGAIRLOCK_LAB_DSN) and retry."}}
 	}
 	return err
+}
+
+var runLimitMessage = map[string]string{
+	policy.CodeRunConcurrencyLimit: "this agent token already has a rehearsal running",
+	policy.CodeRunHourlyLimit:      "this agent token reached its rehearsals per hour",
+}
+
+var runLimitNext = map[string]string{
+	policy.CodeRunConcurrencyLimit: "Wait for the running rehearsal to finish, then call rehearse_change again.",
+	policy.CodeRunHourlyLimit:      "Wait up to an hour, then call rehearse_change again; meanwhile lint_migration still works.",
 }
 
 func changeID(s string) (int64, error) {
