@@ -40,13 +40,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Release notes for this tag (git-cliff)
-        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
-        with:
-          config: cliff.toml
-          args: --latest --strip header
-        env:
-          OUTPUT: RELEASE_NOTES.md
+      - name: Release notes for this tag (reviewed file in the repo)
+        # Written and reviewed before tagging: .github/release-notes/<tag>.md. A tag without it fails.
+        run: |
+          set -euo pipefail
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [[ ! -s "$notes" ]]; then
+            echo "::error::missing release notes $notes (write and review them before tagging)"
+            exit 1
+          fi
+          cp "$notes" RELEASE_NOTES.md
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
