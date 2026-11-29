@@ -61,9 +61,11 @@ func (atk) Params(_ attack.Env, table string) proof.AttackParams {
 	return proof.AttackParams{"table": table}
 }
 
+func (atk) Invariant(table string) string { return "write_stall_budget." + table }
+
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: a.Params(env, table), Invariant: "write_stall_budget." + table}
+		Params: a.Params(env, table), Invariant: a.Invariant(table)}
 	fail := func(why string) proof.Attack {
 		res.Report = fmt.Sprintf("Tried to write to %s during the index build, expected to observe the build, got: %s", table, why)
 		return res

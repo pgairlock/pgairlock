@@ -1,11 +1,13 @@
 package rehearse
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
+	"github.com/pgairlock/pgairlock/pkg/engine/attack/adversary"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -91,5 +93,52 @@ func TestManifest_AdversaryIsAnInput(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("adversary component missing: %+v", on.Attacks)
+	}
+}
+
+// R08: every offered template carries the registry's invariant for each
+// subject, the id the attack's run records.
+func TestAdversaryCatalog_RegisteredInvariants(t *testing.T) {
+	pl := plan.Build(parse.ParseFile("V3__idx.sql", "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN note text;\nCREATE INDEX ci_note ON customer_interactions (note);\n"))
+	cat := adversaryCatalog(pl, attack.Env{Plan: pl})
+	want := map[string]string{
+		"ATK-005a": "read_stall_budget.public.customer_interactions",
+		"ATK-005b": "write_stall_budget.public.customer_interactions",
+	}
+	for _, tpl := range cat {
+		a, _ := attack.Get(tpl.ID)
+		subjects := a.Subjects(pl)
+		if len(tpl.Invariants) != len(subjects) {
+			t.Errorf("%s: invariants %v for subjects %v", tpl.ID, tpl.Invariants, subjects)
+		}
+		for _, s := range subjects {
+			if tpl.Invariants[s] == "" || tpl.Invariants[s] != a.Invariant(s) {
+				t.Errorf("%s: invariant for %q is %q, registry says %q", tpl.ID, s, tpl.Invariants[s], a.Invariant(s))
+			}
+		}
+		if w, ok := want[tpl.ID]; ok && tpl.Invariants["public.customer_interactions"] != w {
+			t.Errorf("%s: invariants %v, want %s", tpl.ID, tpl.Invariants, w)
+		}
+	}
+	for id := range want {
+		found := false
+		for _, tpl := range cat {
+			found = found || tpl.ID == id
+		}
+		if !found {
+			t.Errorf("%s not offered: %+v", id, cat)
+		}
+	}
+}
+
+// T27.1: the executor refuses a table outside the attack's plan subjects
+// before touching the lab (no run, no clone).
+func TestAdversaryExecutor_ForeignTableRefused(t *testing.T) {
+	pl := plan.Build(parse.ParseFile("V3__col.sql", "ALTER TABLE customer_interactions ADD COLUMN note text;\n"))
+	ex := executor{plan: pl, env: attack.Env{Plan: pl}} // no run: any execution would panic
+	_, err := ex.Execute(context.Background(), adversary.Planned{AttackID: "ADV-1", Template: "ATK-005a", Origin: proof.OriginAdversary,
+		Params: proof.AttackParams{"table": "public.users", "hold_ms": json.Number("2000")}})
+	if err == nil || !strings.Contains(err.Error(), "does not apply to public.users") {
+		t.Fatalf("err = %v", err)
 	}
 }

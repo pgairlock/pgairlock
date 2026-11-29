@@ -89,9 +89,11 @@ func sqlstate(err error) string {
 // repairs. Held: the cancel was confirmed (57014), an invalid index was
 // detected, and after DROP INDEX CONCURRENTLY + retry no invalid index is left.
 // Broke: the repair failed or an invalid index remains. Otherwise inconclusive.
+func (atk) Invariant(table string) string { return "no_invalid_index." + table }
+
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: a.Params(env, table), Invariant: "no_invalid_index." + table}
+		Params: a.Params(env, table), Invariant: a.Invariant(table)}
 	report := func(format string, args ...any) proof.Attack {
 		res.Report = "Tried to interrupt CREATE INDEX CONCURRENTLY on " + table + " during its build, " + fmt.Sprintf(format, args...)
 		return res
