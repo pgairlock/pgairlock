@@ -6,9 +6,23 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 	"github.com/pgairlock/pgairlock/schema"
 )
+
+// Policy refusals exit 4 (approval and authz specs); not_found stays a usage error.
+func TestExitCodePolicyRefusals(t *testing.T) {
+	for _, c := range policy.Codes() {
+		want := ExitPolicy
+		if c == policy.CodeNotFound {
+			want = ExitUsage
+		}
+		if got := ExitCodeForError(c); got != want {
+			t.Errorf("ExitCodeForError(%q) = %d, want %d", c, got, want)
+		}
+	}
+}
 
 func keys(t *testing.T, b []byte) []string {
 	t.Helper()
