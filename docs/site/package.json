@@ -1,0 +1,16 @@
+{
+  "name": "pgairlock-docs",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "gen": "cd ../.. && go run ./cmd/docsgen -out docs/site/src/content/docs/reference",
+    "dev": "pnpm gen && astro dev",
+    "build": "pnpm gen && astro build && node scripts/llms.mjs",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.13"
+  }
+}

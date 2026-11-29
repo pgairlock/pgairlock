@@ -1,0 +1,48 @@
+/* Design tokens. Source of truth: docs/design-system.md. Keep both in sync. */
+:root {
+  --background: #ffffff;
+  --foreground: #0f172a;
+  --muted: #f8fafc;
+  --muted-foreground: #475569;
+  --border: #e2e8f0;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --ring: #2563eb;
+
+  --tone-red-fg: #b91c1c;
+  --tone-red-bg: #fef2f2;
+  --tone-red-border: #fecaca;
+  --tone-amber-fg: #92400e;
+  --tone-amber-bg: #fffbeb;
+  --tone-amber-border: #fde68a;
+  --tone-green-fg: #166534;
+  --tone-green-bg: #f0fdf4;
+  --tone-green-border: #bbf7d0;
+  --tone-neutral-fg: #334155;
+  --tone-neutral-bg: #f1f5f9;
+  --tone-neutral-border: #cbd5e1;
+}
+
+.dark {
+  --background: #0b1220;
+  --foreground: #e2e8f0;
+  --muted: #111a2e;
+  --muted-foreground: #94a3b8;
+  --border: #1e293b;
+  --primary: #93c5fd;
+  --primary-foreground: #0b1220;
+  --ring: #60a5fa;
+
+  --tone-red-fg: #fca5a5;
+  --tone-red-bg: #2a1215;
+  --tone-red-border: #7f1d1d;
+  --tone-amber-fg: #fcd34d;
+  --tone-amber-bg: #2a1f0b;
+  --tone-amber-border: #78350f;
+  --tone-green-fg: #86efac;
+  --tone-green-bg: #0f2a1a;
+  --tone-green-border: #14532d;
+  --tone-neutral-fg: #cbd5e1;
+  --tone-neutral-bg: #1e293b;
+  --tone-neutral-border: #334155;
+}

@@ -1,0 +1,1190 @@
+package rehearse
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/pgairlock/pgairlock/pkg/engine/attack"
+	_ "github.com/pgairlock/pgairlock/pkg/engine/attack/catalog" // register catalog attacks
+	"github.com/pgairlock/pgairlock/pkg/engine/clone"
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/engine/plan"
+	"github.com/pgairlock/pgairlock/pkg/engine/probe"
+	"github.com/pgairlock/pgairlock/pkg/proof"
+)
+
+// EngineVersion is recorded in the manifest.
+const EngineVersion = "0.1.0-dev"
+
+// DefaultBudgetMS is the default read and write stall budget per table (spike: 200 ms).
+const DefaultBudgetMS = 200
+
+// ErrLeftovers: databases with this change's clone prefix exist before the
+// run. Nothing records them as ours, so the run stops instead of dropping them.
+var ErrLeftovers = errors.New("rehearse: leftover clone databases")
+
+// File is a migration file.
+type File struct {
+	Name string
+	SQL  string
+}
+
+// Credential is a lab role and its password.
+type Credential struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// Roles are the least-privilege lab roles: Rehearse owns the clone and runs
+// migrations, attacks and the correctness trial; Probe runs the probes.
+type Roles struct {
+	Rehearse Credential
+	Probe    Credential
+}
+
+// Options configures one rehearsal.
+type Options struct {
+	Roles       *Roles    // required: user SQL never runs as the admin
+	Admin       *pgx.Conn // maintenance database of the lab server (postgres); holds the clone lease
+	Template    string    // lab template (datistemplate, no connections)
+	ChangeID    string    // CR-<n>
+	Forward     File
+	Undo        *File
+	BudgetMS    int64 // read and write stall budget per table
+	FixtureSeed int64 // seed the template was generated with (recorded)
+	Warmup      time.Duration
+	Settle      time.Duration
+	HoldMS      int // ATK-005a reader hold
+	Probe       probe.Options
+	OldQueries  []attack.Query
+	// Budgets overrides BudgetMS per invariant id.
+	Budgets map[string]int64
+	// Lease tunes the clone lease (TTL, takeover wait; tests). Server, holder
+	// and connections are set by the engine.
+	Lease func(*clone.Config)
+	// StatementLog, when set, receives the SQL text of every statement the
+	// engine sends to clones through its own connections (tests use it to
+	// assert that no identifier breaks out of its quotes).
+	StatementLog func(sql string)
+	// Manifest, when set, is the manifest this rehearsal must run under
+	// (from Manifest, possibly with budgets overlaid by the state store). Its
+	// files and golden schema must match; its sha is the proof's manifest_sha.
+	Manifest *proof.Manifest
+	// Adversary, when set, lets a model add attack runs after the catalog attacks (off by default).
+	Adversary *AdversaryOptions
+}
+
+// ErrNoRoles is returned when the least-privilege lab roles are not configured.
+var ErrNoRoles = errors.New("rehearse: lab roles not configured: migrations never run as the admin (run lab init)")
+
+func (o *Options) checkRoles() error {
+	if o.Roles == nil || o.Roles.Rehearse.User == "" || o.Roles.Probe.User == "" {
+		return ErrNoRoles
+	}
+	if o.Admin != nil && (o.Roles.Rehearse.User == o.Admin.Config().User || o.Roles.Probe.User == o.Admin.Config().User) {
+		return errors.New("rehearse: the lab roles must differ from the admin role")
+	}
+	return nil
+}
+
+func (o *Options) defaults() {
+	if o.BudgetMS <= 0 {
+		o.BudgetMS = DefaultBudgetMS
+	}
+	if o.Warmup <= 0 {
+		o.Warmup = 500 * time.Millisecond
+	}
+	if o.Settle <= 0 {
+		o.Settle = 500 * time.Millisecond
+	}
+	if o.Probe.Interval <= 0 {
+		o.Probe.Interval = probe.DefaultInterval
+	}
+	if o.ChangeID == "" {
+		o.ChangeID = "CR-1"
+	}
+}
+
+// Result is the rehearsal outcome.
+type Result struct {
+	Proof    proof.Proof
+	Manifest proof.Manifest
+	Plan     plan.Plan
+}
+
+// book numbers observations O-1, O-2, … in the order they are recorded.
+type book struct{ obs []proof.Observation }
+
+func (b *book) add(o proof.Observation) string {
+	o.ID = fmt.Sprintf("O-%d", len(b.obs)+1)
+	b.obs = append(b.obs, o)
+	return o.ID
+}
+
+func (b *book) since(n int) []string {
+	var ids []string
+	for _, o := range b.obs[n:] {
+		ids = append(ids, o.ID)
+	}
+	return ids
+}
+
+// Run rehearses the forward file: a performance trial, a correctness trial
+// and every required catalog attack, each on its own fresh clone, one clone at
+// a time. The verdict is computed by proof.ComputeVerdict.
+func Run(ctx context.Context, o Options) (Result, error) {
+	o.defaults()
+	if err := o.checkRoles(); err != nil {
+		return Result{}, err
+	}
+	r := &run{o: o, b: &book{}}
+	prefix := clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"
+	r.prefix = prefix
+	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
+		return Result{}, err
+	}
+	var (
+		pl      plan.Plan
+		undo    *plan.Plan
+		p       proof.Proof
+		env     attack.Env
+		planned planned
+	)
+	// Every clone operation, trial and attack runs as a step of one lease:
+	// validated under the fencing token, heartbeating while it runs.
+	err := clone.WithLease(ctx, r.leaseConfig(), func(ctx context.Context, l *clone.Lease) error {
+		r.lease = l
+		if err := r.checkLeftovers(ctx); err != nil {
+			return err
+		}
+		// Unqualified names mean public.<name> only if the migration session's
+		// current_schemas(false) is exactly {public}; otherwise they stay unknown.
+		popts, err := r.searchPath(ctx)
+		if err != nil {
+			return err
+		}
+		pl = plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+		r.plan = pl
+		if o.Undo != nil {
+			u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
+			undo = &u
+		}
+
+		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label,
+			Change: proof.Change{ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
+		for _, s := range pl.Statements {
+			if len(s.Subjects) > 0 {
+				p.Change.Statements = append(p.Change.Statements, s.Proof())
+			}
+			if s.Unknown {
+				why := "statement " + fmt.Sprint(s.N) + " is not modeled by the plan (" + string(s.Kind) + ")"
+				if s.Err != "" {
+					why = fmt.Sprintf("statement %d does not parse: %s", s.N, s.Err)
+				}
+				r.b.add(proof.Observation{Type: "plan_unknown_statement", Subject: pl.File.Name, ScheduledAt: attack.Ts(time.Now()),
+					StartedAt: attack.Ts(time.Now()), SHA: attack.SHA(s.SQL), Error: why})
+				p.NotChecked = append(p.NotChecked, proof.NotChecked{What: fmt.Sprintf("statement %d (line %d)", s.N, s.Line), Why: why})
+			}
+		}
+
+		env = r.env(undo, true)
+		planned = planAttacks(pl, env)
+		perf, err := r.performance(ctx)
+		if err != nil {
+			return err
+		}
+		corr, err := r.correctness(ctx)
+		if err != nil {
+			return err
+		}
+		p.Trials = []proof.Trial{perf, corr}
+		if o.Manifest != nil {
+			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA); err != nil {
+				return err
+			}
+		}
+		for _, pa := range planned.runs {
+			res, err := r.runAttack(ctx, env, pa)
+			if err != nil {
+				return err
+			}
+			p.Attacks = append(p.Attacks, res)
+		}
+		// The adversary's runs are lease steps too (runAttack makes their clones).
+		if o.Adversary != nil {
+			if err := r.runAdversary(ctx, &p, env); err != nil {
+				return fmt.Errorf("rehearse: adversary: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	for _, id := range planned.missing {
+		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: id, Why: "required by the plan but not implemented in this engine version; the proof cannot be green"})
+	}
+
+	p.Invariants = r.invariants(p.Attacks)
+	p.Observations = r.b.obs
+	p.NotChecked = append(p.NotChecked,
+		proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"},
+		proof.NotChecked{What: "declared data transformations", Why: "row_count_delta, column_changed and column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
+		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
+	)
+	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
+	if p.Runs == nil {
+		p.Runs = []proof.Run{}
+	}
+	p.NotChecked = append(p.NotChecked, r.notChecked...)
+
+	m := buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planned)
+	if o.Manifest != nil {
+		m = *o.Manifest
+	}
+	sha, err := m.ManifestSHA()
+	if err != nil {
+		return Result{}, err
+	}
+	p.ManifestSHA = sha
+	p.Verdict = proof.ComputeVerdict(p)
+	if p.ProofDigest, err = proof.Digest(p); err != nil {
+		return Result{}, err
+	}
+	return Result{Proof: p, Manifest: m, Plan: pl}, nil
+}
+
+// workloadStats is the measured synthetic workload of a performance trial.
+// In v0.1 the workload is the read and write probe series (the stall budgets
+// are defined over them); application workload replay is not run.
+type workloadStats struct {
+	OfferedQPS, CompletedQPS float64
+}
+
+// probeWorkload measures the probe workload: offered QPS is the schedule (one
+// probe per series per interval), completed QPS the successful samples over
+// the span the series cover (earliest scheduled to latest finished).
+func probeWorkload(series []probe.Series, interval time.Duration) workloadStats {
+	var w workloadStats
+	if len(series) == 0 || interval <= 0 {
+		return w
+	}
+	w.OfferedQPS = float64(len(series)) * float64(time.Second) / float64(interval)
+	var first, last time.Time
+	ok := 0
+	for _, s := range series {
+		for _, smp := range s.Samples {
+			if first.IsZero() || smp.ScheduledAt.Before(first) {
+				first = smp.ScheduledAt
+			}
+			if end := smp.StartedAt.Add(smp.Duration); end.After(last) {
+				last = end
+			}
+			if smp.Err == nil && !smp.LowerBound {
+				ok++
+			}
+		}
+	}
+	if span := last.Sub(first); span > 0 {
+		w.CompletedQPS = float64(ok) / span.Seconds()
+	}
+	return w
+}
+
+func (w workloadStats) offered() *proof.Number {
+	n := proof.NumberFromFloat(w.OfferedQPS)
+	return &n
+}
+
+func (w workloadStats) completed() *proof.Number {
+	n := proof.NumberFromFloat(w.CompletedQPS)
+	return &n
+}
+
+// env builds the attack environment. withRun wires the clone and migration hooks.
+func (r *run) env(undo *plan.Plan, withRun bool) attack.Env {
+	env := attack.Env{Plan: r.plan, BudgetMS: r.o.BudgetMS, Budgets: r.budgets(), Probe: r.o.Probe, Observer: r.o.Admin,
+		Add: r.b.add, OldQueries: r.o.OldQueries, Undo: undo}
+	if r.o.HoldMS > 0 {
+		env.Params = proof.AttackParams{"hold_ms": float64(r.o.HoldMS)}
+	}
+	if withRun {
+		env.Migrate = func(ctx context.Context, c *pgx.Conn) attack.Migration { return migrate(ctx, c, r.plan) }
+		env.NewClone = func(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, error) {
+			cfg, drop, _, err := r.newClone(ctx, purpose)
+			return cfg, drop, err
+		}
+		env.ProbeConfig = r.probeConfig
+		env.Twin = r.twin
+		env.CompareData = r.compareData
+		if undo != nil {
+			env.MigrateUndo = func(ctx context.Context, c *pgx.Conn) attack.Migration { return migrate(ctx, c, *undo) }
+		}
+		env.Warn = func(what string, ev []string) {
+			r.warnings = append(r.warnings, proof.Warning{What: what, Evidence: ev})
+		}
+		env.NotChecked = func(what, why string) { r.notChecked = append(r.notChecked, proof.NotChecked{What: what, Why: why}) }
+	}
+	return env
+}
+
+// budgets merges the manifest's budgets (when bound) with explicit overrides.
+func (r *run) budgets() map[string]int64 {
+	out := map[string]int64{}
+	if r.o.Manifest != nil {
+		for k, v := range r.o.Manifest.Budgets {
+			out[k] = v
+		}
+	}
+	for k, v := range r.o.Budgets {
+		out[k] = v
+	}
+	return out
+}
+
+func (r *run) budget(id string) int64 {
+	if v, ok := r.budgets()[id]; ok {
+		return v
+	}
+	return r.o.BudgetMS
+}
+
+type plannedRun struct {
+	attack  attack.Attack
+	subject string
+}
+
+type planned struct {
+	runs    []plannedRun
+	refs    []proof.ComponentRef
+	params  map[string]proof.AttackParams
+	missing []string
+}
+
+// planAttacks lists the required catalog attacks with the parameters they will use.
+func planAttacks(pl plan.Plan, env attack.Env) planned {
+	out := planned{params: map[string]proof.AttackParams{}, refs: []proof.ComponentRef{}}
+	for _, id := range requiredAttacks(pl) {
+		a, ok := attack.Get(id)
+		if !ok {
+			out.missing = append(out.missing, id)
+			continue
+		}
+		for _, subject := range a.Subjects(pl) {
+			out.runs = append(out.runs, plannedRun{attack: a, subject: subject})
+			key := id
+			if subject != "" {
+				key += "." + subject
+			}
+			out.params[key] = a.Params(env, subject)
+		}
+		out.refs = append(out.refs, proof.ComponentRef{ID: id, Version: "1"})
+	}
+	return out
+}
+
+// budgetInvariants lists the stall-budget invariant ids the plan requires.
+func budgetInvariants(pl plan.Plan) []string {
+	var out []string
+	for _, s := range pl.Statements {
+		for _, req := range s.Requires {
+			if req != plan.ReadStall && req != plan.WriteStall {
+				continue
+			}
+			for _, t := range s.Subjects {
+				if id := req + "." + t; !slices.Contains(out, id) {
+					out = append(out, id)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serverVersion int, pa planned) proof.Manifest {
+	r := &run{o: o}
+	m := proof.Manifest{Schema: proof.SchemaManifestV1, GoldenSchemaSHA: golden, FixtureSeed: o.FixtureSeed,
+		WorkloadSHA: probesOnlyWorkload, Attacks: pa.refs, AttackParams: pa.params, Budgets: map[string]int64{},
+		ServerVersionNum: serverVersion, EngineVersion: EngineVersion, Rules: []proof.ComponentRef{},
+		Files: []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}
+	if undo != nil {
+		m.Files = append(m.Files, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
+	}
+	for _, id := range budgetInvariants(pl) {
+		m.Budgets[id] = r.budget(id)
+	}
+	// The adversary decides which extra attacks run, so its configuration is an input:
+	// turning it on or switching models changes the manifest (and makes older proofs stale).
+	if o.Adversary != nil {
+		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: "adversary", Version: o.Adversary.Label})
+	}
+	return m
+}
+
+// checkBinding refuses a bound manifest whose files or golden schema differ from what is rehearsed.
+func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string) error {
+	want := []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}
+	if undo != nil {
+		want = append(want, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
+	}
+	if !slices.Equal(m.Files, want) {
+		return fmt.Errorf("rehearse: manifest files %v do not match the rehearsed files %v", m.Files, want)
+	}
+	if m.GoldenSchemaSHA != golden {
+		return fmt.Errorf("rehearse: golden schema changed since the manifest was computed (%s, now %s)", m.GoldenSchemaSHA, golden)
+	}
+	return nil
+}
+
+// Manifest computes the manifest a rehearsal of o will run under, without
+// rehearsing: files, golden schema hash (from a short-lived clone), fixture
+// seed, workload, attacks with their parameters, budgets per invariant,
+// server and engine version.
+func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
+	o.defaults()
+	if err := o.checkRoles(); err != nil {
+		return proof.Manifest{}, err
+	}
+	o.Manifest = nil
+	r := &run{o: o, b: &book{}, prefix: clone.Prefix + strings.ToLower(strings.ReplaceAll(o.ChangeID, "-", "")) + "_"}
+	if err := o.Admin.QueryRow(ctx, "SELECT current_setting($1)::int", "server_version_num").Scan(&r.serverVersion); err != nil {
+		return proof.Manifest{}, err
+	}
+	var (
+		pl   plan.Plan
+		undo *plan.Plan
+	)
+	err := clone.WithLease(ctx, r.leaseConfig(), func(ctx context.Context, l *clone.Lease) error {
+		r.lease = l
+		if err := r.checkLeftovers(ctx); err != nil {
+			return err
+		}
+		// The same plan as Run: unqualified names resolve only on a confirmed {public} search path.
+		popts, err := r.searchPath(ctx)
+		if err != nil {
+			return err
+		}
+		pl = plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+		r.plan = pl
+		if o.Undo != nil {
+			u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
+			undo = &u
+		}
+		cfg, drop, _, err := r.newClone(ctx, "manifest")
+		if err != nil {
+			return fmt.Errorf("rehearse: manifest clone: %w", err)
+		}
+		err = r.step(ctx, func(ctx context.Context) error {
+			c, err := pgx.ConnectConfig(ctx, cfg)
+			if err != nil {
+				return err
+			}
+			defer c.Close(ctx)
+			r.goldenSHA = schemaSHA(ctx, c)
+			return nil
+		})
+		return errors.Join(err, drop())
+	})
+	if err != nil {
+		return proof.Manifest{}, err
+	}
+	return buildManifest(o, pl, undo, r.goldenSHA, r.serverVersion, planAttacks(pl, r.env(undo, false))), nil
+}
+
+// probesOnlyWorkload identifies the v0.1 workload (the probe series) in the manifest and trial.
+var probesOnlyWorkload = attack.SHA("pgairlock.workload/probes-only")
+
+// WorkloadKindProbes is the subject of the workload_kind observation of a
+// probes-only performance trial.
+const WorkloadKindProbes = "probes"
+
+type run struct {
+	o             Options
+	plan          plan.Plan
+	b             *book
+	prefix        string
+	n             int
+	serverVersion int
+	goldenSHA     string
+	perfProbes    map[string]attack.ProbeIDs // kind:table
+	warnings      []proof.Warning
+	unverified    map[string]string // table → unverified_column_change observation
+	notChecked    []proof.NotChecked
+	counts        map[string][2]string // table → row_count before/after ids
+	sums          map[string][2]string // table → checksum before/after ids
+	countOK       map[string]bool
+	countMeasured map[string]bool
+	sumMeasured   map[string]bool
+	sumOK         map[string]bool
+	lease         *clone.Lease
+	ddl           string // touched tables, for the adversary's input
+}
+
+// leaseConfig is the clone lease of this lab server for this run.
+func (r *run) leaseConfig() clone.Config {
+	ac := r.o.Admin.Config()
+	cfg := clone.Config{
+		Server: fmt.Sprintf("%s:%d", ac.Host, ac.Port),
+		Holder: fmt.Sprintf("rehearse-%s-%d", strings.ToLower(r.o.ChangeID), time.Now().UnixNano()),
+		Connect: func(ctx context.Context) (*pgx.Conn, error) {
+			return pgx.ConnectConfig(ctx, r.o.Admin.Config().Copy())
+		},
+	}
+	if r.o.Lease != nil {
+		r.o.Lease(&cfg)
+	}
+	return cfg
+}
+
+// step runs fn as one lease step (validated, heartbeating while it runs).
+func (r *run) step(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.lease.Step(ctx, func(ctx context.Context, _ *pgx.Conn) error { return fn(ctx) })
+}
+
+// runAttack creates the attack's clone(s) under the lease, runs the attack as
+// one lease step (an attack can take longer than the takeover wait; the
+// heartbeat keeps the lease), then drops the clone(s).
+func (r *run) runAttack(ctx context.Context, base attack.Env, pa plannedRun) (proof.Attack, error) {
+	env := base
+	purpose := strings.ToLower(strings.ReplaceAll(pa.attack.ID(), "-", ""))
+	if pa.attack.ID() == "ATK-004" {
+		ref, work, d, err := r.twin(ctx, purpose)
+		if err != nil {
+			return proof.Attack{}, err
+		}
+		drop, used := d, false
+		env.Twin = func(context.Context, string) (*pgx.ConnConfig, *pgx.ConnConfig, func() error, error) {
+			if used {
+				return nil, nil, nil, errors.New("rehearse: an attack gets one pair of clones")
+			}
+			used = true
+			return ref, work, func() error { return nil }, nil
+		}
+		defer func() { _ = drop() }()
+	} else {
+		cfg, d, _, err := r.newClone(ctx, purpose)
+		if err != nil {
+			return proof.Attack{}, err
+		}
+		drop, used := d, false
+		env.NewClone = func(context.Context, string) (*pgx.ConnConfig, func() error, error) {
+			if used {
+				return nil, nil, errors.New("rehearse: an attack gets one clone")
+			}
+			used = true
+			return cfg, func() error { return nil }, nil
+		}
+		defer func() { _ = drop() }()
+	}
+	var res proof.Attack
+	err := r.step(ctx, func(ctx context.Context) error {
+		res = pa.attack.Run(ctx, env, pa.subject)
+		return nil
+	})
+	return res, err
+}
+
+// newClone creates the next clone of the rehearsal, records clone_created_ms,
+// hands the clone to the least-privilege roles (prepareClone) and returns a
+// config that connects as the rehearse role. The admin connection only
+// creates, prepares and drops the clone.
+func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, func() error, string, error) {
+	r.n++
+	name := fmt.Sprintf("%s%s_%d", r.prefix, purpose, r.n)
+	c, err := r.lease.CreateClone(ctx, r.o.Template, name)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	drop := func() error { return r.lease.DropClone(context.Background(), name) }
+	now := time.Now()
+	r.b.add(proof.Observation{Type: "clone_created_ms", Subject: name, Value: attack.Num(float64(c.Duration.Microseconds()) / 1000),
+		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{name, c.OID})})
+	if err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		return prepareClone(ctx, lab, name, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)
+	}); err != nil {
+		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
+	}
+	cfg := r.o.Admin.Config().Copy()
+	cfg.Database = name
+	cfg.User, cfg.Password = r.o.Roles.Rehearse.User, r.o.Roles.Rehearse.Password
+	return r.traced(cfg), drop, name, nil
+}
+
+// twin creates a pristine reference clone and a work copy of it (CREATE
+// DATABASE … TEMPLATE <reference>, under the same lease), both prepared for the
+// least-privilege roles. drop removes the work copy, then the reference.
+func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.ConnConfig, func() error, error) {
+	ref, dropRef, name, err := r.newClone(ctx, purpose)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	workName := name + "_w"
+	dropWork := func() error {
+		return r.lease.Step(context.Background(), func(ctx context.Context, lab *pgx.Conn) error {
+			_, err := lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{workName}.Sanitize()+" WITH (FORCE)")
+			return err
+		})
+	}
+	drop := func() error { return errors.Join(dropWork(), dropRef()) }
+	// The work copy is made from the reference inside a lease step; the
+	// reference is the clone recorded under the lease.
+	if err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		if _, err := lab.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
+			pgx.Identifier{workName}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
+			return fmt.Errorf("rehearse: twin %s: %w", workName, err)
+		}
+		return prepareClone(ctx, lab, workName, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)
+	}); err != nil {
+		return nil, nil, nil, errors.Join(err, drop())
+	}
+	work := ref.Copy()
+	work.Database = workName
+	return ref, work, drop, nil
+}
+
+// compareData compares row counts, checksums and column order of tables in ref and work.
+func (r *run) compareData(ctx context.Context, refCfg, workCfg *pgx.ConnConfig, tables []string) []attack.TableData {
+	var out []attack.TableData
+	rc, err1 := pgx.ConnectConfig(ctx, refCfg)
+	wc, err2 := pgx.ConnectConfig(ctx, workCfg)
+	if err := errors.Join(err1, err2); err != nil {
+		for _, t := range tables {
+			out = append(out, attack.TableData{Table: t, Err: err})
+		}
+		if rc != nil {
+			_ = rc.Close(ctx)
+		}
+		if wc != nil {
+			_ = wc.Close(ctx)
+		}
+		return out
+	}
+	defer rc.Close(ctx)
+	defer wc.Close(ctx)
+	for _, t := range tables {
+		d := attack.TableData{Table: t}
+		refCols, pk, err := columns(ctx, rc, t)
+		var workCols []string
+		if err == nil {
+			workCols, _, err = columns(ctx, wc, t)
+		}
+		if err == nil {
+			cmp := intersect(refCols, workCols)
+			d.RowsRef, d.SHARef, err = checksum(ctx, rc, ident(t), cmp, pk)
+			if err == nil {
+				d.RowsWork, d.SHAWork, err = checksum(ctx, wc, ident(t), cmp, pk)
+			}
+		}
+		if err == nil {
+			ro, e1 := physicalOrder(ctx, rc, t)
+			wo, e2 := physicalOrder(ctx, wc, t)
+			err = errors.Join(e1, e2)
+			d.ColumnOrderDiffers = err == nil && !slices.Equal(ro, wo)
+		}
+		d.Err = err
+		out = append(out, d)
+	}
+	return out
+}
+
+// existing keeps the tables that exist on the clone.
+func existing(ctx context.Context, c *pgx.Conn, tables []string) []string {
+	var out []string
+	for _, t := range tables {
+		var ok bool
+		if err := c.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, ident(t)).Scan(&ok); err == nil && ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// physicalOrder returns the live columns of table in attnum order.
+func physicalOrder(ctx context.Context, c *pgx.Conn, table string) ([]string, error) {
+	rows, err := c.Query(ctx, `SELECT attname FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum`, ident(table))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// probeConfig returns cfg with the probe role's credentials.
+func (r *run) probeConfig(cfg *pgx.ConnConfig) *pgx.ConnConfig {
+	c := cfg.Copy()
+	c.User, c.Password = r.o.Roles.Probe.User, r.o.Roles.Probe.Password
+	return c
+}
+
+func (r *run) performance(ctx context.Context) (proof.Trial, error) {
+	start := len(r.b.obs)
+	cfg, drop, name, err := r.newClone(ctx, "perf")
+	if err != nil {
+		return proof.Trial{}, fmt.Errorf("rehearse: performance clone: %w", err)
+	}
+	defer func() { _ = drop() }()
+	var t proof.Trial
+	err = r.step(ctx, func(ctx context.Context) error {
+		var e error
+		t, e = r.performanceOn(ctx, cfg, name, start)
+		return e
+	})
+	return t, err
+}
+
+// performanceOn is the performance trial on a prepared clone, inside one lease step.
+func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name string, start int) (proof.Trial, error) {
+	var ws workloadStats // measured from the probe series below
+	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: probesOnlyWorkload, OfferedQPS: ws.offered(), CompletedQPS: ws.completed()}
+
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return t, err
+	}
+	defer c.Close(ctx)
+	r.goldenSHA = schemaSHA(ctx, c)
+
+	subjects := existing(ctx, c, r.plan.Subjects()) // probes need the table and its sentinel row before the migration
+	var pr *probe.Runner
+	if len(subjects) > 0 {
+		if pr, err = probe.StartWith(ctx, r.probeConfig(cfg), attack.Targets(subjects, probe.Read, probe.Write), r.o.Probe); err != nil {
+			return t, fmt.Errorf("rehearse: probes: %w", err)
+		}
+		time.Sleep(r.o.Warmup) // warm-up window of the probes
+	}
+	migStart := time.Now()
+	m := migrate(ctx, c, r.plan)
+	migEnd := time.Now()
+	r.recordMigration(&t, m)
+	r.perfProbes = map[string]attack.ProbeIDs{}
+	var series []probe.Series
+	if pr != nil {
+		time.Sleep(r.o.Settle) // settle window of the probes
+		series = pr.Stop()
+		for _, s := range series { // each series must cover the whole migration
+			req := plan.ReadStall
+			if s.Target.Kind == probe.Write {
+				req = plan.WriteStall
+			}
+			tol := probe.CoverageTolerance(r.o.Probe.Interval, time.Duration(r.budget(req+"."+s.Target.Table))*time.Millisecond)
+			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbeIn(r.b.add, s, r.o.Probe.Interval, tol, migStart, migEnd)
+		}
+	}
+	// The v0.1 workload is the probe series: record its kind and measured rates.
+	ws = probeWorkload(series, r.o.Probe.Interval)
+	t.OfferedQPS, t.CompletedQPS = ws.offered(), ws.completed()
+	now := attack.Ts(time.Now())
+	sha := attack.SHA(series)
+	r.b.add(proof.Observation{Type: "workload_kind", Subject: WorkloadKindProbes, Value: attack.Num(float64(len(series))), ScheduledAt: now, StartedAt: now, SHA: sha})
+	r.b.add(proof.Observation{Type: "probe_offered_qps", Subject: WorkloadKindProbes, Value: attack.Num(ws.OfferedQPS), ScheduledAt: now, StartedAt: now, SHA: sha})
+	r.b.add(proof.Observation{Type: "probe_completed_qps", Subject: WorkloadKindProbes, Value: attack.Num(ws.CompletedQPS), ScheduledAt: now, StartedAt: now, SHA: sha})
+	t.ObservationIDs = r.b.since(start)
+	return t, nil
+}
+
+func (r *run) recordMigration(t *proof.Trial, m attack.Migration) {
+	now := time.Now()
+	// The outcome observations migration_completed is verified against (pkg/proof).
+	last := m.Executed
+	if !m.Completed {
+		last = m.Statement
+	}
+	for _, o := range []struct {
+		typ, subject string
+		v            int
+	}{
+		{proof.ObsMigrationPlanned, r.plan.File.Name, m.Planned},
+		{proof.ObsMigrationExecuted, r.plan.File.Name, m.Executed},
+		{proof.ObsMigrationSQLState, m.SQLState, last},
+	} {
+		r.b.add(proof.Observation{Type: o.typ, Subject: o.subject, Value: attack.Num(float64(o.v)),
+			ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{o.typ, o.subject, o.v, r.plan.File.SHA})})
+	}
+	if m.Completed {
+		t.MigrationCompleted = true
+		r.b.add(proof.Observation{Type: "migration_ms", Subject: r.plan.File.Name, Value: attack.Num(float64(m.Duration.Microseconds()) / 1000),
+			ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: r.plan.File.SHA})
+		return
+	}
+	t.MigrationError = fmt.Sprintf("statement %d failed: SQLSTATE %s: %s", m.Statement, m.SQLState, m.Error)
+	r.b.add(proof.Observation{Type: "migration_failed", Subject: r.plan.File.Name, Value: attack.Num(float64(m.Statement)),
+		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: r.plan.File.SHA, Error: t.MigrationError})
+}
+
+func (r *run) correctness(ctx context.Context) (proof.Trial, error) {
+	start := len(r.b.obs)
+	cfg, drop, name, err := r.newClone(ctx, "corr")
+	if err != nil {
+		return proof.Trial{}, fmt.Errorf("rehearse: correctness clone: %w", err)
+	}
+	defer func() { _ = drop() }()
+	var t proof.Trial
+	err = r.step(ctx, func(ctx context.Context) error {
+		var e error
+		t, e = r.correctnessOn(ctx, cfg, name, start)
+		return e
+	})
+	return t, err
+}
+
+// correctnessOn is the correctness trial on a prepared clone, inside one lease step.
+func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name string, start int) (proof.Trial, error) {
+	seed := r.o.FixtureSeed
+	t := proof.Trial{Kind: proof.TrialCorrectness, Clone: name, FixtureSeed: &seed}
+	snap, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return t, err
+	}
+	defer snap.Close(ctx)
+	mc, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return t, err
+	}
+	defer mc.Close(ctx)
+
+	r.counts, r.sums, r.countOK, r.sumOK = map[string][2]string{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
+	r.countMeasured, r.sumMeasured = map[string]bool{}, map[string]bool{}
+	type before struct {
+		snapTable string
+		cols, pk  []string
+		count     int64
+		err       error
+	}
+	bs := map[string]*before{}
+	subjects := r.plan.Subjects()
+	if r.o.Adversary != nil {
+		r.captureDDL(ctx, snap) // before the migration: the schema the change starts from
+	}
+	for i, tbl := range subjects {
+		b := &before{snapTable: fmt.Sprintf("pgairlock_snap_%d", i)}
+		bs[tbl] = b
+		if _, b.pk, b.err = columns(ctx, snap, tbl); b.err == nil {
+			b.cols, b.err = physicalOrder(ctx, snap, tbl) // identity = attnum order before the migration
+		}
+		if b.err == nil {
+			_, b.err = snap.Exec(ctx, "CREATE TEMP TABLE "+b.snapTable+" AS SELECT * FROM "+ident(tbl))
+		}
+		if b.err == nil {
+			b.err = snap.QueryRow(ctx, "SELECT count(*) FROM "+b.snapTable).Scan(&b.count)
+		}
+	}
+	m := migrate(ctx, mc, r.plan)
+	r.recordMigration(&t, m)
+	for _, tbl := range subjects {
+		b := bs[tbl]
+		now := attack.Ts(time.Now())
+		var afterCount int64
+		afterCols, aerr := physicalOrder(ctx, mc, tbl)
+		if aerr == nil {
+			aerr = mc.QueryRow(ctx, "SELECT count(*) FROM "+ident(tbl)).Scan(&afterCount)
+		}
+		cnt := [2]string{}
+		cnt[0] = r.b.add(obsOrErr("row_count_before", tbl, float64(b.count), attack.SHA(b.count), now, b.err))
+		cnt[1] = r.b.add(obsOrErr("row_count_after", tbl, float64(afterCount), attack.SHA(afterCount), now, aerr))
+		r.counts[tbl], r.countOK[tbl] = cnt, b.err == nil && aerr == nil && b.count == afterCount
+		r.countMeasured[tbl] = b.err == nil && aerr == nil
+
+		var shaB, shaA string
+		var nB, nA int64
+		var errB, errA error = b.err, aerr
+		var maps []colMap
+		if errB == nil && errA == nil {
+			maps = mapColumns(r.plan, tbl, b.cols, afterCols)
+			beforeExprs, afterExprs, afterOrder := identityExprs(maps, b.pk)
+			nB, shaB, errB = checksumExprs(ctx, snap, b.snapTable, beforeExprs, quoted(b.pk))
+			nA, shaA, errA = checksumExprs(ctx, mc, ident(tbl), afterExprs, afterOrder)
+		}
+		sum := [2]string{}
+		sum[0] = r.b.add(obsOrErr("table_checksum_before", tbl, float64(nB), shaB, now, errB))
+		sum[1] = r.b.add(obsOrErr("table_checksum_after", tbl, float64(nA), shaA, now, errA))
+		equal := errB == nil && errA == nil && shaB == shaA
+		r.sums[tbl], r.sumOK[tbl] = sum, equal
+		r.sumMeasured[tbl] = errB == nil && errA == nil
+		if r.unverified == nil {
+			r.unverified = map[string]string{}
+		}
+		// A recreated column with restored values is never held without a
+		// declaration: unverified_column_change makes data_preserved amber.
+		if equal {
+			var rec []string
+			for _, c := range maps {
+				if c.State == colRecreated {
+					rec = append(rec, c.Before)
+				}
+			}
+			if len(rec) > 0 {
+				r.unverified[tbl] = r.b.add(proof.Observation{Type: "unverified_column_change", Subject: tbl, ScheduledAt: now, StartedAt: now,
+					SHA: attack.SHA(rec), Error: "column(s) " + strings.Join(rec, ", ") + " dropped and recreated with the same values; not verified without a declared transformation"})
+			}
+		}
+	}
+	t.ObservationIDs = r.b.since(start)
+	return t, nil
+}
+
+func obsOrErr(typ, subject string, v float64, sha, ts string, err error) proof.Observation {
+	o := proof.Observation{Type: typ, Subject: subject, ScheduledAt: ts, StartedAt: ts, SHA: sha}
+	if err != nil {
+		o.Error, o.SHA = err.Error(), attack.SHA(err.Error())
+		return o
+	}
+	if !strings.HasPrefix(o.SHA, "sha256:") {
+		o.SHA = attack.SHA(sha)
+	}
+	o.Value = attack.Num(v)
+	return o
+}
+
+// invariants derives required invariants from the plan's requirements.
+func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
+	var out []proof.Invariant
+	seen := map[string]bool{}
+	add := func(inv proof.Invariant) {
+		if !seen[inv.ID] {
+			seen[inv.ID] = true
+			out = append(out, inv)
+		}
+	}
+	for _, s := range r.plan.Statements {
+		for _, req := range s.Requires {
+			for _, tbl := range s.Subjects {
+				id := req + "." + tbl
+				switch req {
+				case plan.ReadStall, plan.WriteStall:
+					kind := "read"
+					if req == plan.WriteStall {
+						kind = "write"
+					}
+					ids, ok := r.perfProbes[kind+":"+tbl]
+					budget := r.budget(id)
+					inv := proof.Invariant{ID: id, Required: true, BudgetMS: &budget, Status: proof.StatusUnobserved}
+					if ok {
+						inv.Evidence = ids.Evidence()
+						switch {
+						case ids.Max > float64(budget):
+							inv.Status = proof.StatusBroken
+						case ids.Errors == 0 && ids.Gaps == 0 && !ids.Lower:
+							inv.Status = proof.StatusHeld
+						}
+					}
+					add(inv)
+				case plan.RowsPreserved:
+					c := r.counts[tbl]
+					add(status(id, c[:], r.countMeasured[tbl], r.countOK[tbl]))
+				case plan.DataPreserved:
+					c := r.sums[tbl]
+					inv := status(id, c[:], r.sumMeasured[tbl], r.sumOK[tbl])
+					if u, ok := r.unverified[tbl]; ok {
+						inv.Status, inv.Evidence = proof.StatusUnobserved, append(inv.Evidence, u)
+					}
+					add(inv)
+				}
+			}
+		}
+	}
+	obs := map[string]proof.Observation{}
+	for _, o := range r.b.obs {
+		obs[o.ID] = o
+	}
+	for _, a := range attacks {
+		if a.ID == "ATK-004" {
+			// Per touched table: rollback_restores_data.<table> over the attack's checksum pair.
+			byTable := map[string][]string{}
+			var tables []string
+			for _, id := range a.Evidence {
+				o := obs[id]
+				if o.Type == "table_checksum_before" || o.Type == "table_checksum_after" {
+					if _, ok := byTable[o.Subject]; !ok {
+						tables = append(tables, o.Subject)
+					}
+					byTable[o.Subject] = append(byTable[o.Subject], id)
+				}
+			}
+			for _, t := range tables {
+				ev := byTable[t]
+				inv := proof.Invariant{ID: "rollback_restores_data." + t, Required: true, Evidence: ev, Status: proof.StatusUnobserved}
+				if len(ev) == 2 && obs[ev[0]].Error == "" && obs[ev[1]].Error == "" {
+					inv.Status = proof.StatusBroken
+					if obs[ev[0]].SHA == obs[ev[1]].SHA {
+						inv.Status = proof.StatusHeld
+					}
+				}
+				add(inv)
+			}
+		}
+		if a.ID != "ATK-001" && a.ID != "ATK-003" && a.ID != "ATK-004" {
+			continue
+		}
+		if a.ID == "ATK-004" && len(a.Evidence) == 0 {
+			continue // inconclusive before measuring: the attack itself makes the proof amber
+		}
+		inv := proof.Invariant{ID: a.Invariant, Required: true, Evidence: slices.Clone(a.Evidence), Status: proof.StatusUnobserved}
+		switch a.Status {
+		case proof.AttackHeld:
+			inv.Status = proof.StatusHeld
+		case proof.AttackBroke:
+			inv.Status = proof.StatusBroken
+		}
+		add(inv)
+	}
+	return out
+}
+
+// status: held when both measurements succeeded and agree, broken when they
+// succeeded and differ, unobserved when either failed or is missing.
+func status(id string, ev []string, measured, ok bool) proof.Invariant {
+	inv := proof.Invariant{ID: id, Required: true, Status: proof.StatusBroken}
+	for _, e := range ev {
+		if e != "" {
+			inv.Evidence = append(inv.Evidence, e)
+		}
+	}
+	if ok {
+		inv.Status = proof.StatusHeld
+	}
+	if !measured || len(inv.Evidence) < 2 { // a failed query observed nothing
+		inv.Status = proof.StatusUnobserved
+	}
+	return inv
+}
+
+func requiredAttacks(p plan.Plan) []string {
+	var out []string
+	for _, s := range p.Statements {
+		for _, req := range s.Requires {
+			if strings.HasPrefix(req, "ATK-") && !slices.Contains(out, req) {
+				out = append(out, req)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// migrate executes the forward file exactly as authored: a transactional file
+// as one simple-protocol batch between BEGIN and COMMIT, a no-transaction file
+// statement by statement in autocommit. Nothing is injected.
+func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
+	start := time.Now()
+	planned := len(p.Statements)
+	fail := func(n, executed int, err error) attack.Migration {
+		m := attack.Migration{Statement: n, Error: err.Error(), Duration: time.Since(start), Planned: planned, Executed: executed,
+			SQLState: "XX000"} // not a server error (e.g. a lost connection): internal_error
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) {
+			m.SQLState, m.Error = pe.Code, pe.Message
+			if n == 0 && pe.Position > 0 {
+				m.Statement = statementAt(p, int(pe.Position)-1)
+			}
+		}
+		if m.Statement == 0 {
+			// No position: attribute the failure when only one statement touches a table.
+			var only []int
+			for _, s := range p.Statements {
+				if len(s.Subjects) > 0 {
+					only = append(only, s.N)
+				}
+			}
+			if len(only) == 1 {
+				m.Statement = only[0]
+			}
+		}
+		return m
+	}
+	if p.File.Transactional {
+		if _, err := c.PgConn().Exec(ctx, "BEGIN").ReadAll(); err != nil {
+			return fail(0, 0, err)
+		}
+		// One simple-protocol batch: the server returns one result per completed statement.
+		results, err := c.PgConn().Exec(ctx, p.Parsed.Text).ReadAll()
+		if err != nil {
+			_, _ = c.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll()
+			return fail(0, len(results), err)
+		}
+		if _, err := c.PgConn().Exec(ctx, "COMMIT").ReadAll(); err != nil {
+			return fail(0, len(results), err)
+		}
+		return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: len(results), SQLState: proof.SQLStateSuccess}
+	}
+	for i, s := range p.Statements {
+		if _, err := c.PgConn().Exec(ctx, s.SQL).ReadAll(); err != nil {
+			return fail(s.N, i, err)
+		}
+	}
+	return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: planned, SQLState: proof.SQLStateSuccess}
+}
+
+// statementAt maps a byte offset in the file to the statement containing it.
+func statementAt(p plan.Plan, off int) int {
+	if off < 0 || off > len(p.Parsed.Text) {
+		return 0
+	}
+	line := strings.Count(p.Parsed.Text[:off], "\n") + 1
+	for _, s := range p.Statements {
+		if line >= s.Line && line <= s.EndLine {
+			return s.N
+		}
+	}
+	return 0
+}
+
+func ident(table string) string { return attack.QuoteTable(table) }
+
+// checkLeftovers runs under the lease, after its takeover dropped any clone a
+// previous holder recorded (by name and OID). Databases with this change's
+// prefix that are still there were never recorded as ours: report them and
+// stop, never drop them (clone.Leftovers is report-only).
+//
+// clone.Leftovers takes the clone advisory lock this lease already holds, so
+// the same report-only listing runs on the lease's lab connection.
+func (r *run) checkLeftovers(ctx context.Context) error {
+	var left []string
+	err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		rows, err := lab.Query(ctx, `SELECT datname FROM pg_database
+			WHERE left(datname, length($1)) = $1 AND NOT datistemplate ORDER BY datname`, r.prefix)
+		if err != nil {
+			return err
+		}
+		left, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("rehearse: leftovers: %w", err)
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("%w with prefix %s: %v; check and drop them by hand (DROP DATABASE <name>), then retry", ErrLeftovers, r.prefix, left)
+	}
+	return nil
+}
+
+// searchPath checks, on a short-lived clone as the migration session sees
+// it, whether current_schemas(false) is exactly {public}. Only then do
+// unqualified names in the plan resolve to public (plan.Options). The result
+// is recorded as a search_path_schemas observation.
+func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
+	cfg, drop, _, err := r.newClone(ctx, "path")
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path clone: %w", err)
+	}
+	var schemas []string
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err == nil {
+		err = c.QueryRow(ctx, "SELECT current_schemas(false)::text[]").Scan(&schemas)
+		_ = c.Close(ctx)
+	}
+	if derr := drop(); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return plan.Options{}, fmt.Errorf("rehearse: search path: %w", err)
+	}
+	now := attack.Ts(time.Now())
+	r.b.add(proof.Observation{Type: "search_path_schemas", Subject: "{" + strings.Join(schemas, ",") + "}",
+		Value: attack.Num(float64(len(schemas))), ScheduledAt: now, StartedAt: now, SHA: attack.SHA(schemas)})
+	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public"}, nil
+}

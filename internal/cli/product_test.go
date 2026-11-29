@@ -1,0 +1,241 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/pgairlock/pgairlock/pkg/proof/render"
+)
+
+var updateGolden = flag.Bool("update", false, "rewrite golden files in testdata/")
+
+const (
+	redFixture   = "../../action/test/fixtures/red/V4__idx.sql"
+	greenFixture = "../../action/test/fixtures/green/V3__col.sql"
+	examples     = "../../schema/examples"
+)
+
+func runCLI(t *testing.T, env map[string]string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code = Run(context.Background(), args, Deps{
+		Stdout: &out, Stderr: &errb, OSUser: "tester",
+		Now:    func() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) },
+		Getenv: func(k string) string { return env[k] },
+	})
+	return out.String(), errb.String(), code
+}
+
+var requestIDRe = regexp.MustCompile(`"request_id": "cli-[0-9a-f]+"`)
+
+// normalize removes the per-run request id so --json output can be compared to a golden file.
+func normalize(s string) string { return requestIDRe.ReplaceAllString(s, `"request_id": "cli-X"`) }
+
+func goldenJSON(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	got = normalize(got)
+	if *updateGolden {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing golden %s (go test ./internal/cli -update): %v", path, err)
+	}
+	if got != string(want) {
+		t.Errorf("%s differs from golden:\n%s", name, got)
+	}
+	var env map[string]any
+	if err := json.Unmarshal([]byte(got), &env); err != nil {
+		t.Fatalf("%s is not JSON: %v", name, err)
+	}
+	for _, k := range []string{"ok", "data", "error", "next_action", "recovery", "hints", "diagnostics"} {
+		if _, ok := env[k]; !ok && k != "next_action" {
+			t.Errorf("%s: envelope field %q missing", name, k)
+		}
+	}
+}
+
+func TestLintJSONGoldenAndExitCodes(t *testing.T) {
+	out, _, code := runCLI(t, nil, "lint", "--json", redFixture)
+	if code != 1 {
+		t.Errorf("lint red fixture: exit %d, want 1 (findings)", code)
+	}
+	goldenJSON(t, "lint-red.json", out)
+
+	out, _, code = runCLI(t, nil, "lint", "--format", "json", greenFixture)
+	if code != 0 {
+		t.Errorf("lint green fixture: exit %d, want 0", code)
+	}
+	goldenJSON(t, "lint-green.json", out)
+}
+
+func TestLintSARIF(t *testing.T) {
+	out, _, code := runCLI(t, nil, "lint", "--format", "sarif", redFixture)
+	if code != 1 || !strings.Contains(out, `"ruleId": "PGA007"`) || !strings.Contains(out, render.FingerprintKey) {
+		t.Errorf("exit %d, sarif:\n%s", code, out)
+	}
+}
+
+func TestPlanJSONGolden(t *testing.T) {
+	out, _, code := runCLI(t, nil, "plan", "--json", greenFixture)
+	if code != 0 {
+		t.Errorf("plan: exit %d", code)
+	}
+	goldenJSON(t, "plan-green.json", out)
+}
+
+func TestProveRendersExampleProofsWithVerdictExitCodes(t *testing.T) {
+	for verdict, want := range map[string]int{"red": 1, "amber": 3, "green": 0} {
+		p := filepath.Join(examples, "proof-"+verdict+".json")
+		out, stderr, code := runCLI(t, nil, "prove", "--proof", p, "--format", "md")
+		if code != want {
+			t.Errorf("%s: exit %d, want %d (%s)", verdict, code, want, stderr)
+		}
+		golden, err := os.ReadFile(filepath.Join("..", "..", "pkg", "proof", "render", "testdata", "proof-"+verdict+".md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out != string(golden) {
+			t.Errorf("%s: markdown differs from the renderer golden", verdict)
+		}
+	}
+	out, _, code := runCLI(t, nil, "prove", "--json", "--proof", filepath.Join(examples, "proof-amber.json"), "--format", "sarif")
+	if code != 3 {
+		t.Errorf("amber sarif: exit %d", code)
+	}
+	goldenJSON(t, "prove-amber-sarif.json", out)
+}
+
+func TestProveRejectsTamperedProof(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(examples, "proof-red.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := filepath.Join(t.TempDir(), "p.json")
+	if err := os.WriteFile(tampered, bytes.Replace(b, []byte(`"verdict": "red"`), []byte(`"verdict": "green"`), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := runCLI(t, nil, "prove", "--json", "--proof", tampered, "--format", "md")
+	if code != 2 || !strings.Contains(out, "observations give red") {
+		t.Errorf("tampered verdict must be refused: exit %d\n%s", code, out)
+	}
+}
+
+func TestUsageErrorsExit2(t *testing.T) {
+	cases := [][]string{
+		{"lint", "--format", "xml", redFixture},
+		{"lint"},
+		{"plan"},
+		{"rehearse", "--json"},
+		{"prove", "--json"},
+		{"prove", "--json", "--out", t.TempDir(), "--", redFixture, greenFixture},
+		{"prove", "--json", "--out", t.TempDir(), "--", "--help"},
+		{"rehearse", "--json", "--file", greenFixture, "--budget", "a=100", "--budget", "b=200"},
+	}
+	for _, args := range cases {
+		if _, stderr, code := runCLI(t, nil, args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2 (%s)", args, code, stderr)
+		}
+	}
+}
+
+// The CLI only connects to the local lab: any other DSN is refused before a connection is made.
+func TestRehearseRefusesNonLabDSN(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://app:secret@db.prod.internal:5432/postgres",
+		"postgres://postgres:lab@127.0.0.1:55432/orders",                   // not the maintenance database
+		"postgres://postgres:lab@127.0.0.1:6543/postgres",                  // not the lab port
+		"host=127.0.0.1,10.1.2.3 port=55432 dbname=postgres user=postgres", // fallback host
+	} {
+		out, _, code := runCLI(t, nil, "rehearse", "--json", "--lab-dsn", dsn, "--file", greenFixture)
+		if code != 4 || !strings.Contains(out, `"code": "policy_refused"`) {
+			t.Errorf("%s: exit %d, want 4 policy_refused\n%s", dsn, code, out)
+		}
+		if strings.Contains(out, "secret") {
+			t.Errorf("DSN password leaked: %s", out)
+		}
+	}
+	out, _, code := runCLI(t, map[string]string{EnvLabDSN: "postgres://x@prod:5432/postgres"}, "prove", "--json", "--out", t.TempDir(), "--", greenFixture)
+	if code != 4 {
+		t.Errorf("prove via $%s: exit %d, want 4\n%s", EnvLabDSN, code, out)
+	}
+}
+
+// The real binary speaks MCP over stdio and lists exactly the propose-only tools.
+func TestMCPStdioHandshakeWithRealBinary(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := filepath.Join(t.TempDir(), "pgairlock")
+	build := exec.Command("go", "build", "-o", bin, "../../cmd/pgairlock")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "mcp", "--dir", t.TempDir(), "--project", "demo")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cs, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, &sdk.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	res, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	sort.Strings(names)
+	want := "describe_schema,get_proof,lint_migration,list_attacks,list_changes,list_rules,propose_change,rehearse_change"
+	if strings.Join(names, ",") != want {
+		t.Fatalf("tools %v, want %s", names, want)
+	}
+	if !strings.Contains(cs.InitializeResult().Instructions, "cannot approve") {
+		t.Error("server instructions missing")
+	}
+
+	// propose_change stores the change locally; list_changes sees it.
+	call := func(name string, args map[string]any) map[string]any {
+		r, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(r.StructuredContent)
+		var env map[string]any
+		_ = json.Unmarshal(b, &env)
+		return env
+	}
+	env := call("propose_change", map[string]any{"title": "add note", "files": []map[string]any{
+		{"name": "V3__col.sql", "role": "forward", "sql": "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN note text;\n"}}})
+	if env["ok"] != true {
+		t.Fatalf("propose_change: %v", env)
+	}
+	env = call("list_changes", nil)
+	if b, _ := json.Marshal(env["data"]); !strings.Contains(string(b), `"id":"CR-1"`) {
+		t.Fatalf("list_changes: %s", b)
+	}
+	env = call("lint_migration", map[string]any{"filename": "V4__idx.sql", "sql": "CREATE INDEX CONCURRENTLY i ON t (a);"})
+	if b, _ := json.Marshal(env["data"]); !strings.Contains(string(b), "PGA007") {
+		t.Fatalf("lint_migration: %s", b)
+	}
+}

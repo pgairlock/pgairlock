@@ -30,15 +30,37 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       PGAIRLOCK_LAB_DSN: postgres://postgres:lab@localhost:5432/postgres?sslmode=disable
+      PGAIRLOCK_LAB_PORT: "5432"           # the service port is the lab port
+      PGAIRLOCK_TEMPLATE: myapp_tpl         # your lab template (see below)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Until the first release: build pgairlock from a pinned commit (afterwards use `version:` below).
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+      - name: Build pgairlock
+        run: GOBIN="$RUNNER_TEMP/bin" go install github.com/pgairlock/pgairlock/cmd/pgairlock@<commit-sha>
+      - name: Lab roles (and the demo template) on the service
+        run: '"$RUNNER_TEMP/bin/pgairlock" lab init --rows 100000'
+      - name: Your template
+        run: |
+          psql "$PGAIRLOCK_LAB_DSN" -c 'CREATE DATABASE myapp_tpl'
+          psql "postgres://postgres:lab@localhost:5432/myapp_tpl" -f lab/template.sql   # schema + fixture data + sentinel rows (id = 0)
+          psql "$PGAIRLOCK_LAB_DSN" -c 'ALTER DATABASE myapp_tpl IS_TEMPLATE true ALLOW_CONNECTIONS false'
+      - name: Changed migrations
+        id: changed
+        run: echo "files=$(git diff --name-only --diff-filter=AM origin/${GITHUB_BASE_REF}...HEAD -- 'migrations/*.sql' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - uses: pgairlock/pgairlock/action@<commit-sha> # pin by SHA
         with:
-          version: v0.1.0          # or binary-path: ./bin/pgairlock for a binary built earlier in the job
-          pattern: "migrations/**/*.sql"
+          binary-path: ${{ runner.temp }}/bin/pgairlock   # after the first release: version: vX.Y.Z
+          files: ${{ steps.changed.outputs.files }}
           pg-version: "17"
           fail-on: red             # red | amber | never
 ```
+
+v0.1 rehearses one forward migration per run (plus its `U…` undo file): pass the changed migration with `files`, not the whole history. The template must already contain the schema the migration expects, and every table the migration touches needs a sentinel row with primary key `id = 0` (the read and write probes use it). `pgairlock lab init` creates the least-privilege lab roles migrations run as; skip it and rehearsals fail with "lab roles not configured".
 
 Model keys are optional. If you pass one, expose it only to this step's environment; the action never forwards `GITHUB_TOKEN` to model calls.
 
@@ -69,7 +91,7 @@ Forks get the deterministic analysis and the artifacts, without secrets: GitHub 
 - The comment is posted only when the markdown starts with the pgairlock marker, and only one bot comment with that marker is updated.
 
 ## CLI contract used by the action
-`pgairlock prove --json --out DIR --pg-version N -- FILE...` writes `DIR/proof.json`, `DIR/proof.md` (Markdown starting with the marker) and `DIR/pgairlock.sarif`, prints the envelope on stdout, and exits 0 green, 1 red or findings, 2 usage, 3 amber, 4 policy, 5 environment.
+`pgairlock prove --json --out DIR --pg-version N -- FILE...` lints every file, rehearses the single forward file (files whose name starts with `U` are undo files), writes `DIR/proof.json`, `DIR/proof.md` (Markdown starting with the marker) and `DIR/pgairlock.sarif`, prints the envelope on stdout, and exits 0 green, 1 red or lint errors, 2 usage, 3 amber, 4 policy (for example a DSN that is not the local lab), 5 environment. The lab comes from `PGAIRLOCK_LAB_DSN`, `PGAIRLOCK_LAB_PORT` and `PGAIRLOCK_TEMPLATE` (or the flags `--lab-dsn`, `--lab-port`, `--template`).
 
 ## Tests
 `action/test/run-tests.sh` runs the scripts against a fake `pgairlock` that emits the fixture proofs and a fake `gh` that records API calls (no network, no database). An end-to-end test against the real CLI and a Postgres service follows once `pgairlock prove` exists.

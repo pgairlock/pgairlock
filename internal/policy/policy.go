@@ -120,6 +120,40 @@ func Next(from Status, a Action, verdict proof.Verdict) (Status, error) {
 	return from, Refuse(CodeInvalidTransition)
 }
 
+// isDraft reports whether a change is a draft that never had a proof: status
+// draft or linted, and no proof recorded. The status alone is not enough: a
+// rehearsed change can come back to linted (stale, then lint) or to draft
+// (rejected, then edited) and keeps its proofs.
+func isDraft(s Status, hadProof bool) bool { return (s == Draft || s == Linted) && !hadProof }
+
+// CanDeleteDraft allows deleting a change request only while it is a draft
+// that never had a proof. Everything else is invalid_transition.
+func CanDeleteDraft(s Status, hadProof bool) error {
+	if isDraft(s, hadProof) {
+		return nil
+	}
+	return Refuse(CodeInvalidTransition)
+}
+
+// CanEditMetadata allows changing the title and intent only while the change is
+// a draft that never had a proof. Title and intent are not manifest inputs, so
+// the status is unchanged.
+func CanEditMetadata(s Status, hadProof bool) error {
+	if isDraft(s, hadProof) {
+		return nil
+	}
+	return Refuse(CodeInvalidTransition)
+}
+
+// AuthorOrDBA is the rule for deleting a draft and editing its title or intent:
+// the author (or the owner of the token that authored it) or a DBA of the team.
+func AuthorOrDBA(isAuthor, isDBA bool) error {
+	if isAuthor || isDBA {
+		return nil
+	}
+	return Refuse(CodeAuthorOrDBARequired)
+}
+
 // IsDecision reports whether a is approve, approve with exception or reject.
 func IsDecision(a Action) bool { return a == Approve || a == ApproveWithException || a == Reject }
 
@@ -229,4 +263,19 @@ func Idempotency(stored *IdempotencyRecord, bodySHA string) (replay bool, err er
 	default:
 		return false, Refuse(CodeIdempotencyKeyReused)
 	}
+}
+
+// ConnectionEditRevokesApprovals reports whether an environment edit revokes the
+// live approvals bound to it: only a new DSN does (it changes which database
+// the approval would apply to). A new display name or system identifier alone
+// does not; approvals keep the system identifier they recorded.
+func ConnectionEditRevokesApprovals(envChanged, dsnChanged, systemIdentifierChanged bool) bool {
+	_, _ = envChanged, systemIdentifierChanged
+	return dsnChanged
+}
+
+// ApprovalRevocable reports whether a change in status s holds a live approval
+// that has not been executed yet (approved or approved with exception; never deployed).
+func ApprovalRevocable(s Status) bool {
+	return s == Approved || s == ApprovedWithException
 }

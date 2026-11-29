@@ -286,7 +286,7 @@ func (s *Store) CreateConnection(ctx context.Context, a Actor, in ConnectionInpu
 		if err := tx.QueryRow(ctx, `INSERT INTO connections (project_id, env, kind, dsn_enc, dsn_masked, system_identifier)
 			VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, in.ProjectID, in.Env, in.Kind, sealed, c.DSNMasked,
 			emptyNil(in.SystemIdentifier)).Scan(&c.ID); err != nil {
-			return err
+			return duplicateEnv(err)
 		}
 		return audit(ctx, tx, a, AuditEntry{Action: "connection.create", ResourceKind: "connection", ResourceID: id(c.ID),
 			ProjectID: &in.ProjectID})
@@ -387,4 +387,24 @@ func budgets(ctx context.Context, q Querier, projectID int64) (map[string]int64,
 		out[k] = v
 	}
 	return out, rows.Err()
+}
+
+// ProjectByName finds a project of a team by name.
+func (s *Store) ProjectByName(ctx context.Context, teamID int64, name string) (Project, error) {
+	p := Project{TeamID: teamID, Name: name}
+	err := s.pool.QueryRow(ctx, `SELECT id, inputs_rev FROM projects WHERE team_id = $1 AND name = $2`, teamID, name).
+		Scan(&p.ID, &p.InputsRev)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	return p, err
+}
+
+// ListTeams returns all teams by name.
+func (s *Store) ListTeams(ctx context.Context) ([]Team, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, name FROM teams ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Team])
 }

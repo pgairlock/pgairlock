@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "data": {
+    "files": 1,
+    "findings": [
+      {
+        "rule": "PGA007",
+        "severity": "error",
+        "file": "../../action/test/fixtures/red/V4__idx.sql",
+        "statement": 1,
+        "line": 1,
+        "message": "CREATE INDEX CONCURRENTLY in a transactional file fails with 25001; add the header -- pgairlock:no-transaction"
+      }
+    ]
+  },
+  "error": null,
+  "next_action": "Fix the findings, or suppress one with -- pgairlock:ignore PGAnnn reason=\"…\" on the line above the statement.",
+  "recovery": [],
+  "hints": [],
+  "diagnostics": {
+    "request_id": "cli-X",
+    "duration_ms": 0
+  }
+}

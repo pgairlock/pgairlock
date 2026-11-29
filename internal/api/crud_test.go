@@ -1,0 +1,438 @@
+//go:build integration
+
+package api
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pgairlock/pgairlock/internal/auth"
+	"github.com/pgairlock/pgairlock/internal/store"
+	"github.com/pgairlock/pgairlock/pkg/proof"
+)
+
+// audited reports whether the project's audit log holds an allowed entry for action (and change, if set).
+func (w *world) audited(t *testing.T, project int64, action string, change int64) bool {
+	t.Helper()
+	es, err := w.st.Audit(context.Background(), store.AuditFilter{ProjectID: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if e.Action == action && e.Result == "allowed" && (change == 0 || (e.ChangeID != nil && *e.ChangeID == change)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *world) noSecretInAudit(t *testing.T, project int64, secret string) {
+	t.Helper()
+	es, _ := w.st.Audit(context.Background(), store.AuditFilter{ProjectID: project})
+	for _, e := range es {
+		if strings.Contains(fmt.Sprintf("%+v", e), secret) {
+			t.Fatalf("audit entry holds the secret: %+v", e)
+		}
+	}
+}
+
+type changeMeta struct {
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Intent  string `json:"intent"`
+	Status  string `json:"status"`
+	Version int64  `json:"version"`
+}
+
+func TestChange_CreateWithIntent(t *testing.T) {
+	w := newWorld(t)
+	dev := w.login("dev@a.test")
+	r := dev.do("POST", fmt.Sprintf("/projects/%d/changes", w.pa.ID), map[string]any{"title": "t", "intent": "speed up the customer lookup", "files": []any{vFile}})
+	if r.Status != 201 {
+		t.Fatalf("%d %s", r.Status, r.Raw)
+	}
+	var c changeMeta
+	r.data(t, &c)
+	if c.Intent != "speed up the customer lookup" {
+		t.Fatalf("intent %q", c.Intent)
+	}
+	var shown changeMeta
+	dev.do("GET", fmt.Sprintf("/changes/%d", c.ID), nil).data(t, &shown)
+	if shown.Intent != c.Intent {
+		t.Fatalf("read intent %q", shown.Intent)
+	}
+	long := dev.do("POST", fmt.Sprintf("/projects/%d/changes", w.pa.ID), map[string]any{"title": "t", "intent": strings.Repeat("x", 2001), "files": []any{vFile}})
+	if long.Status != 422 {
+		t.Fatalf("intent over 2000 characters: %d %s", long.Status, long.Raw)
+	}
+}
+
+func TestChange_UpdateTitleAndIntent(t *testing.T) {
+	w := newWorld(t)
+	dev, dev2, dba := w.login("dev@a.test"), w.login("dev2@a.test"), w.login("dba@a.test")
+	ch := dev.createChange(w.pa.ID)
+	path := fmt.Sprintf("/changes/%d", ch.ID)
+
+	r := dev.do("PATCH", path, map[string]any{"expected_version": ch.Version, "title": "renamed", "intent": "why"})
+	if r.Status != 200 {
+		t.Fatalf("author update: %d %s", r.Status, r.Raw)
+	}
+	var c changeMeta
+	r.data(t, &c)
+	if c.Title != "renamed" || c.Intent != "why" || c.Status != "draft" || c.Version != ch.Version+1 {
+		t.Fatalf("after update: %+v", c)
+	}
+	if !w.audited(t, w.pa.ID, "change.update", ch.ID) {
+		t.Fatal("no change.update audit row")
+	}
+	if r := dev2.do("PATCH", path, map[string]any{"expected_version": c.Version, "title": "x"}); r.Status != 403 || r.code() != "author_or_dba_required" {
+		t.Fatalf("other developer: %d %s", r.Status, r.Raw)
+	}
+	if r := dba.do("PATCH", path, map[string]any{"expected_version": c.Version - 1, "title": "x"}); r.Status != 409 || r.code() != "proof_changed" {
+		t.Fatalf("old version: %d %s", r.Status, r.Raw)
+	}
+	if r := dba.do("PATCH", path, map[string]any{"expected_version": c.Version, "title": "by the dba"}); r.Status != 200 {
+		t.Fatalf("dba update: %d %s", r.Status, r.Raw)
+	}
+	linted := dev.step("lint", changeOut{ID: ch.ID, Version: c.Version + 1})
+	if r := dev.do("PATCH", path, map[string]any{"expected_version": linted.Version, "title": "linted is still a draft"}); r.Status != 200 {
+		t.Fatalf("linted update: %d %s", r.Status, r.Raw)
+	} else {
+		var after changeMeta
+		r.data(t, &after)
+		if after.Status != "linted" {
+			t.Fatalf("a title edit must not change the status: %s", after.Status)
+		}
+	}
+	green, _ := w.greenChange(dev, w.pa.ID)
+	if r := dev.do("PATCH", fmt.Sprintf("/changes/%d", green.ID), map[string]any{"expected_version": green.Version, "title": "x"}); r.Status != 409 || r.code() != "invalid_transition" {
+		t.Fatalf("rehearsed change: %d %s", r.Status, r.Raw)
+	}
+}
+
+func TestChange_DeleteDraft(t *testing.T) {
+	w := newWorld(t)
+	dev, dev2, dba, agent := w.login("dev@a.test"), w.login("dev2@a.test"), w.login("dba@a.test"), w.token(w.agentA)
+	del := func(c *client, ch changeOut) reply {
+		return c.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", ch.ID, ch.Version), nil)
+	}
+
+	mine := dev.createChange(w.pa.ID)
+	if r := dev2.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", mine.ID, mine.Version), nil); r.Status != 403 || r.code() != "author_or_dba_required" {
+		t.Fatalf("other developer: %d %s", r.Status, r.Raw)
+	}
+	if r := agent.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", mine.ID, mine.Version), nil); r.Status != 403 || r.code() != "scope_denied" {
+		t.Fatalf("agent token: %d %s", r.Status, r.Raw)
+	}
+	if r := dev.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", mine.ID, mine.Version+5), nil); r.Status != 409 || r.code() != "proof_changed" {
+		t.Fatalf("wrong version: %d %s", r.Status, r.Raw)
+	}
+	if r := del(dev, mine); r.Status != 200 {
+		t.Fatalf("author delete: %d %s", r.Status, r.Raw)
+	}
+	if r := dev.do("GET", fmt.Sprintf("/changes/%d", mine.ID), nil); r.Status != 404 {
+		t.Fatalf("deleted change still readable: %d", r.Status)
+	}
+	var list []changeMeta
+	dev.do("GET", fmt.Sprintf("/projects/%d/changes", w.pa.ID), nil).data(t, &list)
+	for _, c := range list {
+		if c.ID == mine.ID {
+			t.Fatal("deleted change still listed")
+		}
+	}
+	if r := del(dev, mine); r.Status != 404 {
+		t.Fatalf("second delete: %d %s", r.Status, r.Raw)
+	}
+	if !w.audited(t, w.pa.ID, "change.delete", mine.ID) {
+		t.Fatal("no change.delete audit row")
+	}
+
+	linted := dev.step("lint", dev.createChange(w.pa.ID))
+	if r := del(dba, linted); r.Status != 200 {
+		t.Fatalf("dba deletes a linted draft: %d %s", r.Status, r.Raw)
+	}
+	green, _ := w.greenChange(dev, w.pa.ID)
+	if r := del(dba, green); r.Status != 409 || r.code() != "invalid_transition" {
+		t.Fatalf("rehearsed change: %d %s", r.Status, r.Raw)
+	}
+}
+
+type connOut struct {
+	ID               int64  `json:"id"`
+	Env              string `json:"env"`
+	DSN              string `json:"dsn"`
+	SystemIdentifier string `json:"system_identifier"`
+}
+
+func TestConnection_UpdateAndDelete(t *testing.T) {
+	w := newWorld(t)
+	dev, dba := w.login("dev@a.test"), w.login("dba@a.test")
+	r := dba.do("POST", fmt.Sprintf("/projects/%d/connections", w.pa.ID), map[string]any{"env": "prod", "kind": "other", "dsn": "postgres://app:old-secret@db/app"})
+	if r.Status != 201 {
+		t.Fatalf("create: %d %s", r.Status, r.Raw)
+	}
+	var c connOut
+	r.data(t, &c)
+	path := fmt.Sprintf("/connections/%d", c.ID)
+
+	if r := dev.do("PATCH", path, map[string]any{"env": "x"}); r.Status != 403 || r.code() != "role_required_dba" {
+		t.Fatalf("developer update: %d %s", r.Status, r.Raw)
+	}
+	r = dba.do("PATCH", path, map[string]any{"env": "production", "dsn": "postgres://app:new-secret@db/app", "system_identifier": "7311"})
+	if r.Status != 200 {
+		t.Fatalf("dba update: %d %s", r.Status, r.Raw)
+	}
+	if strings.Contains(r.Raw, "new-secret") {
+		t.Fatalf("DSN secret returned: %s", r.Raw)
+	}
+	r.data(t, &c)
+	if c.Env != "production" || c.DSN != "postgres://app:***@db/app" || c.SystemIdentifier != "7311" {
+		t.Fatalf("after update: %+v", c)
+	}
+	if dsn, err := w.st.ConnectionDSN(context.Background(), c.ID); err != nil || dsn != "postgres://app:new-secret@db/app" {
+		t.Fatalf("stored DSN %q %v", dsn, err)
+	}
+	if r := dba.do("PATCH", path, map[string]any{"env": "staging"}); r.Status != 422 {
+		t.Fatalf("duplicate environment name: %d %s", r.Status, r.Raw)
+	}
+	if !w.audited(t, w.pa.ID, "connection.update", 0) {
+		t.Fatal("no connection.update audit row")
+	}
+
+	if r := dev.do("DELETE", path, nil); r.Status != 403 || r.code() != "role_required_dba" {
+		t.Fatalf("developer delete: %d %s", r.Status, r.Raw)
+	}
+	if r := dba.do("DELETE", path, nil); r.Status != 200 {
+		t.Fatalf("dba delete: %d %s", r.Status, r.Raw)
+	}
+	var list []connOut
+	dba.do("GET", fmt.Sprintf("/projects/%d/connections", w.pa.ID), nil).data(t, &list)
+	for _, x := range list {
+		if x.ID == c.ID {
+			t.Fatal("deleted connection still listed")
+		}
+	}
+	if !w.audited(t, w.pa.ID, "connection.delete", 0) {
+		t.Fatal("no connection.delete audit row")
+	}
+	w.noSecretInAudit(t, w.pa.ID, "secret")
+
+	// An environment an approval points at cannot be deleted (approvals are never deleted).
+	ch, p := w.greenChange(dev, w.pa.ID)
+	if r := dba.do("POST", fmt.Sprintf("/changes/%d/approve", ch.ID), approveBody(ch, p, w.envA)); r.Status != 200 {
+		t.Fatalf("approve: %d %s", r.Status, r.Raw)
+	}
+	if r := dba.do("DELETE", fmt.Sprintf("/connections/%d", w.envA.ID), nil); r.Status != 409 || r.code() != "connection_in_use" {
+		t.Fatalf("delete an approved environment: %d %s", r.Status, r.Raw)
+	}
+}
+
+func TestBudget_DeleteMakesProofsStale(t *testing.T) {
+	w := newWorld(t)
+	dev, dba := w.login("dev@a.test"), w.login("dba@a.test")
+	ch, _ := w.greenChange(dev, w.pa.ID)
+	before, _ := w.st.GetProject(context.Background(), w.pa.ID)
+	path := fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey)
+
+	if r := dev.do("DELETE", path, nil); r.Status != 403 || r.code() != "role_required_dba" {
+		t.Fatalf("developer: %d %s", r.Status, r.Raw)
+	}
+	if got := w.status(ch.ID); got != "rehearsed_green" {
+		t.Fatalf("refused delete changed the status: %s", got)
+	}
+	r := dba.do("DELETE", path, nil)
+	if r.Status != 200 {
+		t.Fatalf("dba delete: %d %s", r.Status, r.Raw)
+	}
+	var left map[string]int64
+	r.data(t, &left)
+	if _, ok := left[budgetKey]; ok {
+		t.Fatal("budget still present")
+	}
+	if got := w.status(ch.ID); got != "stale" {
+		t.Fatalf("change after budget delete: %s, want stale", got)
+	}
+	after, _ := w.st.GetProject(context.Background(), w.pa.ID)
+	if after.InputsRev != before.InputsRev+1 {
+		t.Fatalf("inputs_rev %d → %d", before.InputsRev, after.InputsRev)
+	}
+	if !w.audited(t, w.pa.ID, "budget.delete", 0) || !w.audited(t, w.pa.ID, "change.inputs_changed", ch.ID) {
+		t.Fatal("budget.delete or the system stale row is not audited")
+	}
+	if r := dba.do("DELETE", path, nil); r.Status != 404 {
+		t.Fatalf("delete a missing budget: %d %s", r.Status, r.Raw)
+	}
+}
+
+type connPatchOut struct {
+	connOut
+	RevokedApprovals int `json:"revoked_approvals"`
+}
+
+// A DSN edit revokes the live approvals bound to the environment (one audit
+// row each); a display-name edit does not.
+func TestConnection_DSNEditRevokesLiveApprovals(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	dev, dba := w.login("dev@a.test"), w.login("dba@a.test")
+	approve := func(env store.Connection) changeOut {
+		t.Helper()
+		ch, p := w.greenChange(dev, w.pa.ID)
+		r := dba.do("POST", fmt.Sprintf("/changes/%d/approve", ch.ID), approveBody(ch, p, env))
+		if r.Status != 200 {
+			t.Fatalf("approve: %d %s", r.Status, r.Raw)
+		}
+		return ch
+	}
+	other, err := w.st.CreateConnection(ctx, store.Actor{Kind: store.ActorAdminCLI, Name: "t"}, store.ConnectionInput{ProjectID: w.pa.ID, Env: "qa",
+		Kind: store.KindLabTarget, DSN: "postgres://app:x@qa/db", SystemIdentifier: "7399"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, unrelated := approve(w.envA), approve(other)
+	path := fmt.Sprintf("/connections/%d", w.envA.ID)
+
+	var out connPatchOut
+	r := dba.do("PATCH", path, map[string]any{"env": "staging-eu"})
+	if r.Status != 200 {
+		t.Fatalf("rename: %d %s", r.Status, r.Raw)
+	}
+	r.data(t, &out)
+	if out.RevokedApprovals != 0 || w.status(bound.ID) != "approved" {
+		t.Fatalf("a name-only edit revoked approvals: %d, status %s", out.RevokedApprovals, w.status(bound.ID))
+	}
+
+	r = dba.do("PATCH", path, map[string]any{"dsn": "postgres://app:rotated@staging-2/db"})
+	if r.Status != 200 {
+		t.Fatalf("dsn edit: %d %s", r.Status, r.Raw)
+	}
+	r.data(t, &out)
+	if out.RevokedApprovals != 1 {
+		t.Fatalf("revoked_approvals %d, want 1", out.RevokedApprovals)
+	}
+	if got := w.status(bound.ID); got != "stale" {
+		t.Fatalf("change with a revoked approval: %s, want stale", got)
+	}
+	if got := w.status(unrelated.ID); got != "approved" {
+		t.Fatalf("approval on another environment touched: %s", got)
+	}
+	as, _ := w.st.Approvals(ctx, bound.ID)
+	if len(as) != 1 || as[0].SupersededAt == nil {
+		t.Fatalf("approval not superseded: %+v", as)
+	}
+	es, _ := w.st.Audit(ctx, store.AuditFilter{ChangeID: bound.ID})
+	revoked := 0
+	for _, e := range es {
+		if e.Action == "approval.revoke" {
+			revoked++
+			if e.Reason != "connection_dsn_changed" || e.BeforeStatus != "approved" || e.AfterStatus != "stale" || e.ResourceID != fmt.Sprint(as[0].ID) {
+				t.Fatalf("revocation audit row: %+v", e)
+			}
+		}
+	}
+	if revoked != 1 {
+		t.Fatalf("approval.revoke audit rows: %d, want 1", revoked)
+	}
+	w.noSecretInAudit(t, w.pa.ID, "rotated")
+
+	// Nothing live is left: a second DSN edit revokes nothing.
+	r = dba.do("PATCH", path, map[string]any{"dsn": "postgres://app:again@staging-2/db"})
+	r.data(t, &out)
+	if out.RevokedApprovals != 0 {
+		t.Fatalf("second dsn edit revoked %d", out.RevokedApprovals)
+	}
+}
+
+// A change that was ever rehearsed has a proof even when it is back in linted
+// (rehearsed -> stale -> linted) or draft (rehearsed -> rejected -> edit):
+// its title, intent and existence are part of that history (approval spec R08, R09).
+func TestDraft_HadProofCannotBeEditedOrDeleted(t *testing.T) {
+	w := newWorld(t)
+	dev, dba := w.login("dev@a.test"), w.login("dba@a.test")
+	refused := func(name string, ch changeOut) {
+		t.Helper()
+		if r := dev.do("PATCH", fmt.Sprintf("/changes/%d", ch.ID), map[string]any{"expected_version": ch.Version, "title": "x"}); r.Status != 409 || r.code() != "invalid_transition" {
+			t.Fatalf("%s: title edit %d %s", name, r.Status, r.Raw)
+		}
+		if r := dba.do("DELETE", fmt.Sprintf("/changes/%d?expected_version=%d", ch.ID, ch.Version), nil); r.Status != 409 || r.code() != "invalid_transition" {
+			t.Fatalf("%s: delete %d %s", name, r.Status, r.Raw)
+		}
+		if r := dev.do("GET", fmt.Sprintf("/changes/%d", ch.ID), nil); r.Status != 200 {
+			t.Fatalf("%s: change gone after a refused delete: %d", name, r.Status)
+		}
+	}
+
+	// rehearsed -> stale (budget change) -> linted
+	green, _ := w.greenChange(dev, w.pa.ID)
+	if r := dba.do("PUT", fmt.Sprintf("/projects/%d/budgets/%s", w.pa.ID, budgetKey), map[string]any{"budget_ms": 321}); r.Status != 200 {
+		t.Fatalf("budget: %d %s", r.Status, r.Raw)
+	}
+	var stale changeOut
+	dev.do("GET", fmt.Sprintf("/changes/%d", green.ID), nil).data(t, &stale)
+	if stale.Status != "stale" {
+		t.Fatalf("status %s, want stale", stale.Status)
+	}
+	linted := dev.step("lint", stale)
+	if linted.Status != "linted" {
+		t.Fatalf("status %s, want linted", linted.Status)
+	}
+	refused("stale then linted", linted)
+
+	// rehearsed -> rejected -> edit files -> draft
+	w.engine.Queue(proof.VerdictRed)
+	// In pa2: pa's budget was just changed, and the fake engine's proofs carry the 200 ms budget.
+	red := dev.step("rehearse", dev.step("lint", dev.createChange(w.pa2.ID)))
+	r := dba.do("POST", fmt.Sprintf("/changes/%d/reject", red.ID), map[string]any{"expected_version": red.Version, "reason": "locks the table"})
+	if r.Status != 200 {
+		t.Fatalf("reject: %d %s", r.Status, r.Raw)
+	}
+	var rejected changeOut
+	dev.do("GET", fmt.Sprintf("/changes/%d", red.ID), nil).data(t, &rejected)
+	r = dev.do("PUT", fmt.Sprintf("/changes/%d/files", red.ID), map[string]any{"expected_version": rejected.Version, "files": []any{vFile}})
+	if r.Status != 200 {
+		t.Fatalf("edit files: %d %s", r.Status, r.Raw)
+	}
+	var draft changeOut
+	r.data(t, &draft)
+	if draft.Status != "draft" {
+		t.Fatalf("status %s, want draft", draft.Status)
+	}
+	refused("rejected then edited", draft)
+}
+
+// R08 and the authz matrix: an agent:propose token may edit the title or
+// intent of a draft only when its owner is the author, whatever the owner's
+// role; a human token acts as its owner, so a DBA's human token keeps the DBA
+// exception.
+func TestChange_MetadataEditByTokens(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	dev, agent := w.login("dev@a.test"), w.token(w.agentA) // agentA: agent:propose, owner dbaA, project pa
+	patch := func(c *client, ch changeOut) reply {
+		return c.do("PATCH", fmt.Sprintf("/changes/%d", ch.ID), map[string]any{"expected_version": ch.Version, "title": "renamed"})
+	}
+
+	devDraft := dev.createChange(w.pa.ID)
+	if r := patch(agent, devDraft); r.Status != 403 || r.code() != "author_or_dba_required" {
+		t.Fatalf("DBA-owned agent on another author's draft: %d %s", r.Status, r.Raw)
+	}
+	own := agent.createChange(w.pa.ID) // author_owner = dbaA, the token's owner
+	if r := patch(agent, own); r.Status != 200 {
+		t.Fatalf("agent on its owner's draft: %d %s", r.Status, r.Raw)
+	}
+
+	value, h, err := auth.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.CreateToken(ctx, store.Actor{Kind: store.ActorAdminCLI, Name: "t"}, store.TokenInput{OwnerID: w.dbaA.ID,
+		ProjectID: w.pa.ID, Scope: store.ScopeHuman, Name: "dba human", Hash: h, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := patch(w.token(value), devDraft); r.Status != 200 {
+		t.Fatalf("DBA's human token on a developer's draft: %d %s", r.Status, r.Raw)
+	}
+}

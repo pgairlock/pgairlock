@@ -85,3 +85,176 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: shellcheck -x action/scripts/*.sh action/test/run-tests.sh action/test/fake-pgairlock action/test/bin/gh
       - run: bash action/test/run-tests.sh
+
+  web:
+    name: web (typecheck + test + build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    name: e2e (console)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: lab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      E2E_BASE_URL: http://127.0.0.1:8081
+      E2E_TELEMETRY_DISABLED: "1" # the e2e runner reports telemetry by default
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: build the console
+        working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: build the E2E server (real API + embedded console + fake engine; never pgairlock serve)
+        run: go build -tags 'e2etest webdist' -o bin/e2e-server ./e2e/server
+      - name: generate a throwaway password for the seeded users
+        run: echo "E2E_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+      - name: start the E2E server
+        run: |
+          PGPASSWORD=lab psql -h 127.0.0.1 -U postgres -c 'CREATE DATABASE pgairlock_e2e'
+          nohup bin/e2e-server -addr 127.0.0.1:8081 -seed-out e2e/.seed.json \
+            -database-url 'postgres://postgres:lab@127.0.0.1:5432/pgairlock_e2e?sslmode=disable' > e2e-server.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null "$E2E_BASE_URL/openapi.json" && exit 0; sleep 1; done
+          cat e2e-server.log
+          exit 1
+      - name: install test dependencies
+        working-directory: e2e
+        run: pnpm install --frozen-lockfile
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('e2e/pnpm-lock.yaml') }}
+      - name: install Chromium (shared by e2e and Playwright, both on playwright 1.65.1)
+        working-directory: e2e
+        run: pnpm exec playwright install chromium --with-deps
+      - name: user paths (e2e runner, deterministic, no model calls)
+        working-directory: e2e
+        run: pnpm exec e2e run --strict-cache --reporter list,junit
+      - name: accessibility scan and approval recording (Playwright)
+        working-directory: e2e
+        run: pnpm exec playwright test
+      - name: approval flow GIF
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: e2e
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          ffmpeg -loglevel error -y -i "$(ls test-results/recording-*/video.webm | head -1)" -vf "fps=8,scale=960:-1:flags=lanczos" approval-flow.gif
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-console
+          path: |
+            e2e/approval-flow.gif
+            e2e/test-results/
+            e2e/playwright-report/
+            e2e/.e2e/report.json
+            e2e/.e2e/junit.xml
+            e2e/.e2e/results/
+            e2e-server.log
+          retention-days: 14
+
+  action-e2e:
+    name: action e2e (postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: lab
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGAIRLOCK_LAB_DSN: postgres://postgres:lab@localhost:5432/postgres?sslmode=disable
+      PGAIRLOCK_LAB_PORT: "5432"
+      PGAIRLOCK_TEMPLATE: pgairlock_golden
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build pgairlock
+        run: go build -o "$RUNNER_TEMP/bin/pgairlock" ./cmd/pgairlock
+      - name: Build the lab template
+        run: go run ./lab/cmd/labgen -dsn "$PGAIRLOCK_LAB_DSN" -lab-port 5432 -db "$PGAIRLOCK_TEMPLATE" -rows 100000 -customers 5000
+
+      - name: Red migration through the action
+        id: red
+        continue-on-error: true
+        uses: ./action
+        with:
+          binary-path: ${{ runner.temp }}/bin/pgairlock
+          files: action/test/fixtures/red/V4__idx.sql
+          comment: "false"
+          sarif: "false"
+          artifact-name: pgairlock-proof-red
+      - name: Red run failed after publishing the proof
+        env:
+          OUTCOME: ${{ steps.red.outcome }}
+          VERDICT: ${{ steps.red.outputs.verdict }}
+          EXIT_CODE: ${{ steps.red.outputs.exit-code }}
+          OUT: ${{ steps.red.outputs.out-dir }}
+        run: |
+          set -eux
+          test "$OUTCOME" = failure
+          test "$VERDICT" = red
+          test "$EXIT_CODE" = 1
+          jq -e '.verdict == "red"' "$OUT/proof.json"
+          jq -e '.version == "2.1.0" and (.runs[0].results | length) > 0' "$OUT/pgairlock.sarif"
+          test "$(head -n 1 "$OUT/proof.md")" = "<!-- pgairlock-proof -->"
+          grep -q "RED: do not approve" "$OUT/proof.md"
+          cp "$OUT/proof.md" "$RUNNER_TEMP/comment-red.md"
+
+      - name: Green migration through the action
+        id: green
+        uses: ./action
+        with:
+          binary-path: ${{ runner.temp }}/bin/pgairlock
+          files: action/test/fixtures/green/V3__col.sql
+          pg-version: "17"
+          comment: "false"
+          sarif: "false"
+          artifact-name: pgairlock-proof-green
+      - name: Green run passed with a green proof
+        env:
+          VERDICT: ${{ steps.green.outputs.verdict }}
+          EXIT_CODE: ${{ steps.green.outputs.exit-code }}
+          OUT: ${{ steps.green.outputs.out-dir }}
+        run: |
+          set -eux
+          test "$VERDICT" = green
+          test "$EXIT_CODE" = 0
+          jq -e '.verdict == "green"' "$OUT/proof.json"
+          jq -e '.version == "2.1.0"' "$OUT/pgairlock.sarif"
+          grep -q "GREEN: evidence holds" "$OUT/proof.md"

@@ -15,11 +15,21 @@ import (
 //go:embed *.v1.json
 var files embed.FS
 
+//go:embed examples/*.json
+var exampleFS embed.FS
+
+// Raw returns a schema file's bytes, e.g. Raw("adversary-output.v1.json").
+func Raw(name string) ([]byte, error) { return files.ReadFile(name) }
+
+// Example returns a valid example document, e.g. Example("proof-green.json").
+func Example(name string) ([]byte, error) { return exampleFS.ReadFile("examples/" + name) }
+
 // BaseURL is the $id prefix shared by all schemas.
 const BaseURL = "https://pgairlock.dev/schema/"
 
 // Names lists the embedded schema files.
 var Names = []string{
+	"adversary-output.v1.json",
 	"attack-params.v1.json",
 	"change-request.v1.json",
 	"envelope.v1.json",

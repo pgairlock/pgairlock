@@ -1,0 +1,34 @@
+---
+title: pgairlock
+description: Rehearse Postgres migrations on a clone, attack them, and approve on a Change Proof.
+template: splash
+hero:
+  tagline: Agents can propose migrations. Only proof ships.
+  actions:
+    - text: Quickstart
+      link: /pgairlock/quickstart/
+      icon: right-arrow
+    - text: How it works
+      link: /pgairlock/how-it-works/
+      variant: minimal
+---
+
+## The problem
+
+Schema migrations that pass review and linting still take production down. A plain `CREATE INDEX` blocks every write to the table while it builds. DDL that needs an exclusive lock queues behind a long transaction and stalls every query behind it. The previous application version breaks on a renamed column. A rollback does not restore what it should. More and more migrations are written by coding agents and ORMs, so teams need a way to trust a change they did not write.
+
+## How it works
+
+1. **Rehearse.** The migration runs, exactly as written, on a fresh clone of a lab template under a synthetic, declared workload. Read and write probes measure the stall each table experiences; a second trial checks row counts and checksums before and after.
+2. **Attack.** A catalog of failure scenarios runs on its own fresh clones: lock convoys behind long readers, writes blocked by an index build, queries of the previous application version, rollback.
+3. **Prove.** Everything becomes a **Change Proof**: numbered observations, invariant verdicts computed by code, attacks as "tried, expected, got", warnings, and what was not checked. Red, amber or green.
+4. **Approve.** A DBA approves the exact proof in the console. Authors and agents cannot approve; any edit makes the proof stale.
+
+Every proof carries the label **"evidence from this workload on this clone"**. It is evidence, not a guarantee about production.
+
+## Where it runs
+
+- **CLI** with `--json` output and stable exit codes, for people and coding agents.
+- **MCP server**, propose-only: agents lint, propose, rehearse and read proofs; there is no approve or apply tool.
+- **GitHub Action** that comments the proof on the pull request and uploads SARIF.
+- **REST API and web console** for change requests and DBA approval.
