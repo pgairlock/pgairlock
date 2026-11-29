@@ -90,7 +90,7 @@ Three entry points, one proof:
 - Container image: `docker run --rm ghcr.io/pgairlock/pgairlock:<version> --help` (distroless, non-root).
 
 ## Agent skill
-The `safe-postgres-migrations` skill teaches coding agents the lint → rehearse → fix loop and the MCP tools. In Claude Code:
+The `safe-postgres-migrations` skill teaches coding agents the MCP tools and the workflow they drive themselves: lint, propose, rehearse, read the proof, and on red or amber change the migration and propose again (pgairlock has no automated fix loop). In Claude Code:
 
     /plugin install safe-postgres-migrations --marketplace pgairlock/pgairlock
 
