@@ -204,8 +204,9 @@ func SARIF(in SARIFInput) ([]byte, error) {
 		Schema:  "https://json.schemastore.org/sarif-2.1.0.json",
 		Version: "2.1.0",
 		Runs: []sarifRun{{
-			Tool:    sarifTool{Driver: sarifDriver{Name: "pgairlock", InformationURI: "https://pgairlock.dev", Version: version, Rules: driverRules}},
-			Results: results,
+			Tool:       sarifTool{Driver: sarifDriver{Name: "pgairlock", InformationURI: "https://pgairlock.dev", Version: version, Rules: driverRules}},
+			Results:    results,
+			Properties: sarifProperties{Label: proof.Label},
 		}},
 	}
 	b, err := json.MarshalIndent(log, "", "  ")
@@ -220,9 +221,13 @@ type sarifLog struct {
 	Version string     `json:"version"`
 	Runs    []sarifRun `json:"runs"`
 }
+type sarifProperties struct {
+	Label string `json:"label"`
+}
 type sarifRun struct {
-	Tool    sarifTool     `json:"tool"`
-	Results []sarifResult `json:"results"`
+	Properties sarifProperties `json:"properties"`
+	Tool       sarifTool       `json:"tool"`
+	Results    []sarifResult   `json:"results"`
 }
 type sarifTool struct {
 	Driver sarifDriver `json:"driver"`

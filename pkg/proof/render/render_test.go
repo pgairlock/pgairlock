@@ -177,6 +177,22 @@ func TestSARIFGoldenAndSchema(t *testing.T) {
 	for _, v := range []string{"red", "amber", "green"} {
 		t.Run(v, func(t *testing.T) {
 			b := sarifFor(t, v)
+			var log struct {
+				Runs []struct {
+					Properties struct {
+						Label string `json:"label"`
+					} `json:"properties"`
+				} `json:"runs"`
+			}
+			if err := json.Unmarshal(b, &log); err != nil {
+				t.Fatal(err)
+			}
+			if len(log.Runs) != 1 {
+				t.Fatalf("want one SARIF run, got %d", len(log.Runs))
+			}
+			if got := log.Runs[0].Properties.Label; got != proof.Label {
+				t.Errorf("run.properties.label = %q, want %q", got, proof.Label)
+			}
 			golden(t, "proof-"+v+".sarif.json", b)
 			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
 			if err != nil {

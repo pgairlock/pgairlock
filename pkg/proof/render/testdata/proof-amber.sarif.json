@@ -3,6 +3,9 @@
   "version": "2.1.0",
   "runs": [
     {
+      "properties": {
+        "label": "evidence from this workload on this clone"
+      },
       "tool": {
         "driver": {
           "name": "pgairlock",
