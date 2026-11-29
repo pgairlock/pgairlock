@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -252,6 +253,14 @@ func BuildWith(f parse.File, o Options) Plan {
 					st.indexes[name] = schema + "." + ps.Rename.To
 				}
 			}
+			moved := map[string]constraint{} // and so does a constraint
+			for key, k := range st.constraints {
+				if table, name, _ := strings.Cut(key, "\x00"); table == ps.Table {
+					delete(st.constraints, key)
+					moved[constraintKey(schema+"."+ps.Rename.To, name)] = k
+				}
+			}
+			maps.Copy(st.constraints, moved)
 		}
 		// A dropped table takes its indexes with it; a statement the plan
 		// does not model (SET SCHEMA, …) may move them: their owners are no
@@ -260,6 +269,15 @@ func BuildWith(f parse.File, o Options) Plan {
 			dropped := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, t)
 			if dropped || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
 				delete(st.indexes, name)
+			}
+		}
+		// The same holds for constraints; a created table (even IF NOT
+		// EXISTS) also forgets the old ones: its own are not tracked.
+		for key := range st.constraints {
+			table, _, _ := strings.Cut(key, "\x00")
+			gone := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, table)
+			if gone || (ps.Kind == parse.KindCreateTable && ps.Table == table) || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
+				delete(st.constraints, key)
 			}
 		}
 		if (s.Operation == CreateIndexConcurrently || s.Operation == DropIndexConcurrentlyOp) && s.InTransaction {
