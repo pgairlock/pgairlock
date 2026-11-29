@@ -18,6 +18,10 @@ import (
 // LockPath is the shared lock file: $TMPDIR/pgairlock-lab-tests.lock.
 func LockPath() string { return filepath.Join(os.TempDir(), "pgairlock-lab-tests.lock") }
 
+// RolesConfigPath is the lab config every integration test package shares, so
+// the lab roles keep one password across packages: /var/folders/5l/91q1cqk12z55z41d6nw2pgzr0000gn/T//pgairlock-lab-test-roles.json.
+func RolesConfigPath() string { return filepath.Join(os.TempDir(), "pgairlock-lab-test-roles.json") }
+
 // lockFile blocks until it holds an exclusive flock on path.
 func lockFile(path string) (release func(), err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o666)

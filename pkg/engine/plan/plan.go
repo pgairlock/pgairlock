@@ -411,7 +411,15 @@ func alterOp(c parse.AlterCmd) Operation {
 // it requires Understood, which no evidence satisfies, so the proof cannot be
 // green whatever was measured.
 func (s Statement) Proof() proof.Statement {
-	ps := proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: string(s.Lock), Operation: string(s.Operation),
+	lock := string(s.Lock)
+	switch {
+	case s.Unknown:
+		lock = "UNKNOWN"
+	case lock == "":
+		lock = "NONE"
+	}
+	op := strings.ReplaceAll(string(s.Operation), "+", "_and_") // schema: ^[a-z][a-z0-9_]*$
+	ps := proof.Statement{File: s.File, N: s.N, SQL: s.SQL, Lock: lock, Operation: op,
 		Subjects: slices.Clone(s.Subjects), Requires: slices.Clone(s.Requires)}
 	if s.Unknown {
 		ps.Operation = string(Unknown)

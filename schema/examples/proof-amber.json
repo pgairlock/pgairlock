@@ -1,6 +1,6 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:11e95035f85a9df2bfae60b86a3bae8362b57b3503b71f1d4aae5f3b51bdc310",
+  "proof_digest": "sha256:06f2ced928f93fcf0b0b97bdbd6dac4b3c6b7e6c905f4aff70364e66ecb88292",
   "manifest_sha": "sha256:2e4f6a8c0b1d3f5e7a9c1b3d5f7e9a0c2b4d6f8e0a1c3e5b7d9f1a3c5e7b9d0f",
   "label": "evidence from this workload on this clone",
   "change": {
@@ -28,7 +28,7 @@
       "workload_sha": "sha256:1c2b3a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
       "offered_qps": 200,
       "completed_qps": 196,
-      "observation_ids": ["O-1", "O-2", "O-3"]
+      "observation_ids": ["O-1", "O-2", "O-3", "O-11", "O-12", "O-13"]
     }
   ],
   "observations": [
@@ -50,6 +50,24 @@
       "scheduled_at": "2026-11-28T11:00:01Z", "started_at": "2026-11-28T11:00:01Z",
       "sha": "sha256:f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
       "error": "write probe connection reset by peer"
+    },
+    {
+      "id": "O-11", "type": "migration_statements_planned", "subject": "V3__add_note.sql",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "id": "O-12", "type": "migration_statements_executed", "subject": "V3__add_note.sql",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "id": "O-13", "type": "migration_final_sqlstate", "subject": "00000",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
     }
   ],
   "invariants": [

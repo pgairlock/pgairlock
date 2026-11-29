@@ -21,6 +21,37 @@ var predicates = map[string]predicate{
 	"no_invalid_index":   zeroCount("invalid_indexes_after_repair"),
 	"old_app_queries_ok": zeroCount("old_app_query_errors"),
 	"rows_preserved":     rowsPreserved,
+	"data_preserved":     dataPreserved,
+	// ATK-004: the schema after V then U has no difference from the reference
+	// within the comparison model, and every touched table's data is restored.
+	"rollback_restores_schema": zeroCount("schema_diff_objects"),
+	"rollback_restores_data":   dataPreserved,
+}
+
+// dataPreserved holds when every table_checksum_before has the same sha as
+// every table_checksum_after (the rehearsal spec's single checksum
+// definition over the compared columns). A missing side is amber.
+func dataPreserved(label string, ev []Observation) (red, amber []string) {
+	before, after := ofType(ev, "table_checksum_before"), ofType(ev, "table_checksum_after")
+	if len(before) == 0 || len(after) == 0 {
+		return nil, []string{fmt.Sprintf("%s needs both table_checksum_before and table_checksum_after", label)}
+	}
+	for _, o := range append(slices.Clone(before), after...) {
+		switch {
+		case o.Error != "": // a failed checksum query is not a checksum, even with an equal sha
+			return nil, []string{fmt.Sprintf("%s: checksum %s failed: %s", label, o.ID, o.Error)}
+		case o.SHA == "":
+			return nil, []string{fmt.Sprintf("%s: checksum %s has no sha", label, o.ID)}
+		}
+	}
+	for _, b := range before {
+		for _, a := range after {
+			if b.SHA != a.SHA {
+				red = append(red, fmt.Sprintf("%s broken: %s checksum before differs from %s after", label, b.ID, a.ID))
+			}
+		}
+	}
+	return red, nil
 }
 
 // predicateTypes lists the observation types each predicate reads: every
@@ -30,6 +61,7 @@ var predicateTypes = map[string][]string{
 	"no_invalid_index":   {"invalid_indexes_after_repair"},
 	"old_app_queries_ok": {"old_app_query_errors"},
 	"rows_preserved":     {"row_count_before", "row_count_after"},
+	"data_preserved":     {"table_checksum_before", "table_checksum_after"},
 }
 
 func ofType(ev []Observation, typ string) []Observation {

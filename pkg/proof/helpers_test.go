@@ -30,13 +30,20 @@ func greenProof() Proof {
 		Trials: []Trial{{
 			Kind: TrialPerformance, Clone: "pgairlock_clone_1", MigrationCompleted: true,
 			WorkloadSHA: sha('3'), OfferedQPS: num(200), CompletedQPS: num(199),
-			ObservationIDs: []string{"O-1", "O-2"},
+			ObservationIDs: []string{"O-1", "O-2", "O-91", "O-92", "O-93"},
 		}},
 		Observations: []Observation{
 			{ID: "O-1", Type: "probe_stall_ms", Probe: ProbeWrite, Subject: "public.t", Value: num(40),
 				ScheduledAt: "2026-11-28T10:00:00Z", StartedAt: "2026-11-28T10:00:00.002Z", SHA: sha('4')},
 			{ID: "O-2", Type: "invalid_indexes_after_repair", Subject: "public.t", Value: num(0),
 				ScheduledAt: "2026-11-28T10:00:05Z", StartedAt: "2026-11-28T10:00:05Z", SHA: sha('5')},
+			// The migration outcome the trial's migration_completed is checked against (3 statements).
+			{ID: "O-91", Type: ObsMigrationPlanned, Subject: "V2__idx.sql", Value: num(3),
+				ScheduledAt: "2026-11-28T10:00:01Z", StartedAt: "2026-11-28T10:00:01Z", SHA: sha('6')},
+			{ID: "O-92", Type: ObsMigrationExecuted, Subject: "V2__idx.sql", Value: num(3),
+				ScheduledAt: "2026-11-28T10:00:01Z", StartedAt: "2026-11-28T10:00:01Z", SHA: sha('6')},
+			{ID: "O-93", Type: ObsMigrationSQLState, Subject: SQLStateSuccess, Value: num(3),
+				ScheduledAt: "2026-11-28T10:00:01Z", StartedAt: "2026-11-28T10:00:01Z", SHA: sha('6')},
 		},
 		Invariants: []Invariant{
 			{ID: "write_stall_budget.public.t", Required: true, BudgetMS: i64(200), Status: StatusHeld, Evidence: []string{"O-1"}},
