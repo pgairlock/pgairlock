@@ -1,0 +1,92 @@
+{
+  "ok": true,
+  "data": {
+    "old": "testdata/diff/old.sql",
+    "new": "testdata/diff/new.sql",
+    "statements": [
+      {
+        "op": "drop_constraint",
+        "object": "public.orders.orders_amount_check",
+        "sql": "ALTER TABLE ONLY public.orders DROP CONSTRAINT orders_amount_check"
+      },
+      {
+        "op": "drop_index",
+        "object": "public.customers_email_idx",
+        "sql": "DROP INDEX public.customers_email_idx"
+      },
+      {
+        "op": "drop_table",
+        "object": "public.audit_log",
+        "sql": "DROP TABLE public.audit_log"
+      },
+      {
+        "op": "create_table",
+        "object": "public.refunds",
+        "sql": "CREATE TABLE public.refunds (id int NOT NULL, order_id int)"
+      },
+      {
+        "op": "drop_column",
+        "object": "public.customers.legacy_code",
+        "sql": "ALTER TABLE public.customers DROP legacy_code"
+      },
+      {
+        "op": "add_column",
+        "object": "public.customers.created_at",
+        "sql": "ALTER TABLE public.customers ADD COLUMN created_at timestamp with time zone"
+      },
+      {
+        "op": "alter_column_type",
+        "object": "public.orders.amount",
+        "sql": "ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2)"
+      },
+      {
+        "op": "create_index",
+        "object": "public.customers_email_idx",
+        "sql": "CREATE UNIQUE INDEX customers_email_idx ON public.customers USING btree (email)"
+      },
+      {
+        "op": "create_index",
+        "object": "public.orders_customer_idx",
+        "sql": "CREATE INDEX orders_customer_idx ON public.orders USING btree (customer_id)"
+      },
+      {
+        "op": "add_constraint",
+        "object": "public.orders.orders_customer_fk",
+        "sql": "ALTER TABLE ONLY public.orders ADD CONSTRAINT orders_customer_fk FOREIGN KEY (customer_id) REFERENCES public.customers (id)"
+      }
+    ],
+    "unknown": [
+      {
+        "side": "both",
+        "line": 2,
+        "object": "public.customers.email",
+        "reason": "column definition changed (default, nullability, collation or inline constraint)",
+        "sql": "ALTER TABLE public.customers ADD COLUMN email text NOT NULL"
+      },
+      {
+        "side": "old",
+        "line": 9,
+        "object": "",
+        "reason": "not modeled by diff; only in the old dump",
+        "sql": "CREATE SEQUENCE public.orders_id_seq"
+      },
+      {
+        "side": "new",
+        "line": 9,
+        "object": "",
+        "reason": "not modeled by diff; only in the new dump",
+        "sql": "CREATE SEQUENCE public.orders_id_seq AS int"
+      }
+    ]
+  },
+  "error": null,
+  "next_action": "Save the statements as a migration file and run pgairlock plan and pgairlock lint on it.",
+  "recovery": [],
+  "hints": [
+    "3 difference(s) are not derived (see unknown); write them by hand or confirm they do not matter."
+  ],
+  "diagnostics": {
+    "request_id": "cli-X",
+    "duration_ms": 0
+  }
+}

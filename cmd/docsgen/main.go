@@ -122,7 +122,7 @@ func writeCLI(path string) error {
 	b.WriteString(banner)
 	b.WriteString("All commands that print results accept `--json` and print the shared envelope `{ok, data, error, next_action, recovery, hints, diagnostics}`.\n\n")
 	b.WriteString("| Exit code | Meaning |\n|---|---|\n| 0 | green / ok |\n| 1 | red proof or lint findings |\n| 2 | usage error |\n| 3 | amber proof (incomplete evidence) |\n| 4 | refused by policy (for example a DSN that is not the local lab) |\n| 5 | environment error |\n\n")
-	for _, cmd := range [][]string{{}, {"lint"}, {"plan"}, {"rehearse"}, {"prove"}, {"mcp"}, {"serve"}, {"admin"}} {
+	for _, cmd := range [][]string{{}, {"lint"}, {"plan"}, {"diff"}, {"rehearse"}, {"prove"}, {"mcp"}, {"serve"}, {"admin"}} {
 		name := "pgairlock"
 		if len(cmd) > 0 {
 			name += " " + strings.Join(cmd, " ")

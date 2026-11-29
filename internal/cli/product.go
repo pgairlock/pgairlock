@@ -47,7 +47,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 func productCommands(d *Deps) []*cobra.Command {
-	return []*cobra.Command{lintCommand(d), planCommand(d), rehearseCommand(d), proveCommand(d), mcpCommand(d)}
+	return []*cobra.Command{lintCommand(d), planCommand(d), diffCommand(d), rehearseCommand(d), proveCommand(d), mcpCommand(d)}
 }
 
 func requestID() string {
