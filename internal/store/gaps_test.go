@@ -84,10 +84,21 @@ func TestApprove_IdempotencyRouteScoped(t *testing.T) {
 	if err != nil || res.ChangeID != c2.ID || res.Status != policy.Approved {
 		t.Fatalf("same key on another change must be a new request: %+v %v", res, err)
 	}
-	// and on another action of the same change
-	rej := DecisionRequest{Action: policy.Reject, ChangeID: c1.ID, ExpectedVersion: c1.Version, Reason: "no", IdempotencyKey: "k"}
+	// and on another action of the same change: the same value is a new request
+	rej := DecisionRequest{Action: policy.Reject, ChangeID: c1.ID, ExpectedVersion: c1.Version, Reason: "no"}
+	rej.IdempotencyKey = sameForBoth
 	_, err = f.s.Decide(f.ctx, userActor(f.B), rej)
-	wantCode(t, err, policy.CodeInvalidTransition) // evaluated, not replayed or refused as a reused key
+	wantCode(t, err, policy.CodeInvalidTransition) // evaluated, not replayed and not idempotency_key_reused
+	es, _ := f.s.Audit(f.ctx, AuditFilter{ChangeID: c1.ID})
+	denied := 0
+	for _, e := range es {
+		if e.Action == string(policy.Reject) && e.Result == "denied" && e.ErrorCode == policy.CodeInvalidTransition {
+			denied++
+		}
+	}
+	if denied != 1 {
+		t.Fatalf("the reject was not evaluated and persisted as its own refusal: %d denied reject rows", denied)
+	}
 }
 
 // P-AC22
