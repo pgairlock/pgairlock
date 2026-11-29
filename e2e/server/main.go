@@ -51,6 +51,12 @@ func (e verdictEngine) Rehearse(ctx context.Context, c app.Change, m proof.Manif
 	return e.FakeEngine.Rehearse(ctx, c, m)
 }
 
+// The lock budget the fake engine's example proofs evaluate (internal/app FakeEngine.Manifest).
+const (
+	fakeBudgetKey = "write_stall_budget.public.customer_interactions"
+	fakeBudgetMS  = 200
+)
+
 // Seed is what the tests read (the ids the database assigned).
 type Seed struct {
 	Projects      map[string]int64  `json:"projects"`
@@ -149,6 +155,11 @@ func seedDB(ctx context.Context, st *store.Store, pw string) (Seed, error) {
 		return s, err
 	}
 	s.Projects["a"], s.Projects["b"] = pa.ID, pb.ID
+	// The fake engine's proofs check this budget; a proof's budgets must be the
+	// project's (manifest) budgets, so the project needs it configured.
+	if err := st.SetBudget(ctx, admin, pa.ID, fakeBudgetKey, fakeBudgetMS); err != nil {
+		return s, err
+	}
 	env, err := st.CreateConnection(ctx, admin, store.ConnectionInput{ProjectID: pa.ID, Env: "staging", Kind: store.KindLabTarget,
 		DSN: "postgres://app:not-a-real-password@staging.invalid/orders", SystemIdentifier: "7300000000000000001"})
 	if err != nil {
