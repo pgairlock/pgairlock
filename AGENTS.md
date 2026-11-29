@@ -18,7 +18,7 @@ pgairlock: a Go tool that rehearses every Postgres migration on a clone, attacks
 - Changing approval rules, token scopes, or anything in `internal/policy` or `internal/auth`.
 
 ## Never
-- Never edit attack invariants or regression fixtures to make a check pass (`pkg/engine/attack/**`, `lab/regression/**`). A hook blocks this.
+- Never edit the protected oracle to make a check pass: all of `lab/regression/**`; under `pkg/engine/attack/**`, files named `invariant*`, `bad.sql`, `good.sql`, `doc.md`, and anything under `testdata/` at any depth. A hook blocks these; implementation and adversary code remain editable.
 - Never add approve or apply capabilities to MCP or to agent tokens.
 - Never connect to a database other than the local lab (`127.0.0.1:55432`) or CI services.
 - Never commit secrets, internal references or anything outside the project's scope. The private-check gate blocks this.
@@ -39,7 +39,7 @@ scripts/check-agents.sh   # AGENTS.md size and router paths
 | Task | Read | Skip |
 |---|---|---|
 | Lint rule | `.ai/specs/*lint*`, `pkg/engine/lint/` | `web/` |
-| Attack scenario | `.ai/specs/*attack*`, `pkg/engine/attack/` | `web/` |
+| Attack scenario | `.ai/specs/*attack*`, `pkg/engine/attack/` (implementation editable; oracle protected as above) | `web/` |
 | Rehearsal / measurement | `.ai/specs/*rehears*`, `pkg/engine/{clone,probe,rehearse}/` | `web/` |
 | Proof contract | `schema/`, `pkg/proof/` | `web/` |
 | API / auth / policy | `.ai/specs/*approv*`, `.ai/specs/*authz*`, `internal/{api,auth,policy}/` | `pkg/engine/` |
