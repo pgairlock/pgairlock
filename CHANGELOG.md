@@ -4,7 +4,6 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [0.1.0] - 2026-11-29
 
-
 ### Added
 
 - **engine:** Measurement spike: clone, read/write probes, scenarios (#55)
@@ -18,6 +17,18 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - MCP server (#63)
 - CLI, release, docs site and demo (#71, #77, #79, #87)
 - Adversary and its wiring (#78, #80)
+- **cli:** `pgairlock diff` derives DDL from two schema dumps (#135)
+- **mcp:** Server-mode MCP backend and `POST /mcp` on serve (#129)
+- **cli:** `--version` flag (#145)
+- **auth:** Expire console sessions after an idle window (#147)
+- **api:** Project rename and soft delete (#146)
+- Per-token rehearsal limits and local MCP project scoping (#33) (#151)
+- **api:** Idempotency-Key on create-change (#153)
+- **workload:** Strict `workload.yaml` loader with a canonical sha (#159)
+- **lint:** Report a safe alternative with each P0 finding (#160)
+- **engine:** Declared `column_changed` and `row_count_delta` transformations (#149)
+- **lint:** Report suppressed findings as ignored with their reason (#166)
+- **api:** Declared transformations on change requests reach the rehearsal (#168)
 
 ### Fixed
 
@@ -28,22 +39,64 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **ci:** Spike timing tests informational, clone drop survives open connections (#96)
 - **harness:** Merge gate retargets stacked PRs before deleting the head branch (#100)
 - **harness:** One Codex review is the merge gate for every change (#103)
-- **store:** An unconfigured budget keeps the engine default in the manifest
+- **review:** ai-review keeps the gate's exit status (#123)
+- **api:** The server derives transactional from the file header (#118)
+- **engine:** Lint rule versions are part of the manifest (#121)
+- **review:** Newer Codex signal decides; re-run ai-review after the Codex state comment (#127)
+- **auth:** Audit failed sign-ins and pin the session cookie attributes (#128)
+- **engine:** Adversary runs without a registered invariant are refused (#119)
+- **review:** Only P0/P1 Codex findings block (#131)
+- **api:** Reject non-positive budgets; project create test (#130)
+- **engine:** Sweep abandoned clones at startup (#126)
+- **review:** Unresolved Codex findings are judged across the PR's commits (#132)
+- **render:** Hostile AI notes render inert in every output (#137)
+- **review:** Re-run ai-review only when the Codex state is completed (#139)
+- **api:** Per-file size limit and change validation tests (#142)
+- **engine:** A cancelled rehearsal still drops its clone (exit-path tests) (#150)
+- **cli:** JSON envelope for flag errors and stable exit codes (#156)
+- **ci:** ai-review drops Codex threads resolved by a maintainer (#152)
+- **hooks:** Harden the agent guard against parent-dir and wrapped mutations (#169)
 
 ### Documentation
 
-- Statement_understood and the plan's understanding rules (#104)
+- **release:** A reproducible v0.1.0 quickstart (#106)
+- **security:** Security notes match the verified tests (#116)
 
 ### Specifications
 
 - Rehearsal, attacks, approval, authz, injection containment (#54)
 - **approval:** Draft edit and delete, DSN-edit revocation, budget delete (#95)
+- **workflow:** Delivery workflow enforced by GitHub and CI (#108)
 
 ### Tests
 
-- **store:** RED test: an unconfigured budget keeps the engine default
+- **rehearse:** Longer test lease for the adversary lease tests (#110)
+- **api:** Agent token isolation over every route from the OpenAPI document (#109)
+- **security:** Secrets never leak into logs, proofs, API or CLI output (#112)
+- **harness:** Hook tests cover the full guarded paths and refusals (#113)
+- **api:** Developer positive and cross-team controls over every route (#115)
+- **cli:** One valid envelope with next_action for every product refusal (#125)
+- **security:** Containment on a real clone through rehearse.Run (#122)
+- **engine:** ATK-001 selection and inconclusive path (#134)
+- **lab:** Integration tests never alter the shared lab roles; one REQUIRE_DB helper (#133)
+- **engine:** Read budget held on a plain index; concurrent index pass^3 (#138)
+- **render:** Lint SARIF validates against the schema; proof SARIF carries the label (#143)
+- **lab:** `lab init` refuses without `--force`; sentinel rows; digest covers every proof field (#144)
+- **web:** Fail CI when console schema copies drift from `schema/` (#148)
+- **proof:** Schema/Go json-tag parity and not-understood verdict case (#154)
+- **action:** Proof publication order, permission guard, comment-before-fail (#155)
+- **web:** Hostile `ai_notes` render as inert text in the console (#157)
+- **atk001:** Selection and no-clone inconclusive path (#158)
+- **api:** Agent change with injection text needs a non-author DBA to approve (#161)
+- **rehearse:** ADD FOREIGN KEY probes and budgets both tables (#162)
+- **rehearse:** Clone timing observation and ATK-001 outcomes on the lab (#163)
+- **render:** Cross-surface parity of Markdown, SARIF and console (#164)
 
 ### Maintenance
 
 - Bootstrap repository harness
-
+- gofmt check in the build job (#111)
+- **review:** Cross-family AI review check in CI (#114)
+- **merge:** A green ai-review check is the approval (#120)
+- **review:** Ask Codex to review each new head of a Claude-authored PR (#124)
+- **release:** Rehearse the release on every release-affecting PR (#136)
