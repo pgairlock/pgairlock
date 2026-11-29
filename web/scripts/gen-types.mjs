@@ -33,6 +33,9 @@ for (const [file, name] of targets) {
   const schema = load(file);
   delete schema.$id; // resolve refs against src/schema, not the published URL
   schema.title = name;
+  // envelope.data is any JSON value (null on error). An empty schema would be emitted as an object
+  // index signature; type it as unknown so callers must narrow it.
+  if (file === "envelope.v1.json") schema.properties.data.tsType = "unknown";
   const ts = await compile(schema, name, {
     bannerComment: "",
     cwd: dir,

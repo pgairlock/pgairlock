@@ -33,7 +33,10 @@ describe("change request detail renders the schema example proofs", () => {
 
   it("red proof lists the broken invariant with its evidence first", async () => {
     await renderChange("CR-1");
-    expect(screen.getByText("Broken: write_stall_budget.public.customer_interactions")).toBeInTheDocument();
+    expect(screen.getByText(
+        "Broken: write_stall_budget.public.customer_interactions (write stall 1,580 ms vs budget 200 ms)",
+        { exact: false },
+      )).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "SHARE" })).toBeInTheDocument();
   });
 

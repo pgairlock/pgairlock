@@ -2,7 +2,8 @@ import type { ChangeRequest, Proof } from "@/schema";
 import red from "@/fixtures/proof-red.json";
 import amber from "@/fixtures/proof-amber.json";
 import green from "@/fixtures/proof-green.json";
-import type { Api, ChangeDetail, DecisionRequest, DecisionResult, Environment, Viewer } from "./types";
+import { EXCEPTION_REASON_MIN } from "@/lib/decision";
+import type { Api, ChangeDetail, DecisionAction, DecisionRequest, DecisionResult, Environment, Viewer } from "./types";
 
 // Fixture proofs are the schema examples (validated by the Go schema tests). JSON imports widen
 // literal types, so they are cast once here.
@@ -76,17 +77,52 @@ export function createFixtureApi(viewerKey: FixtureViewerKey = "dba"): Api {
       return structuredClone(c);
     },
     async decide(req: DecisionRequest): Promise<DecisionResult> {
-      const c = find(req.change_id);
-      if (!c) return { ok: false, error: { code: "not_found", message: "Change request not found." } };
-      if (c.version !== req.expected_version || c.request.proof_digest !== req.proof_digest) {
-        return { ok: false, error: { code: "proof_changed", message: "The proof changed since you loaded it." } };
-      }
-      const to = req.action === "approve" ? "approved" : req.action === "reject" ? "rejected" : "approved_with_exception";
-      c.request.status = to;
-      c.version += 1;
-      return { ok: true, status: to };
+      return decideFixture(viewer, find(req.change_id), req);
     },
   };
+}
+
+const fail = (code: string, message: string): DecisionResult => ({ ok: false, error: { code, message } });
+const actionTo: Record<DecisionAction, ChangeRequest["status"]> = {
+  approve: "approved",
+  approve_with_exception: "approved_with_exception",
+  reject: "rejected",
+};
+
+/**
+ * The fixture server's decision rules. Checked independently of the console's decisionAvailability so
+ * that a UI bug cannot demonstrate a forbidden flow: role, state, compare-and-swap, author ≠ approver,
+ * verdict, reason and environment.
+ */
+function decideFixture(viewer: Viewer, c: ChangeDetail | undefined, req: DecisionRequest): DecisionResult {
+  if (!Object.hasOwn(actionTo, req.action)) return fail("invalid_action", `Unknown action: ${String(req.action)}.`);
+  if (viewer.kind !== "session" || viewer.role !== "dba") return fail("forbidden", "Only a DBA of this team can decide.");
+  if (!c) return fail("not_found", "Change request not found.");
+  const proof = c.proof;
+  if (!c.request.status.startsWith("rehearsed_") || !proof) {
+    return fail("invalid_state", `Nothing to decide: the change is ${c.request.status.replace(/_/g, " ")}.`);
+  }
+  if (c.version !== req.expected_version || proof.proof_digest !== req.proof_digest || proof.manifest_sha !== req.manifest_sha) {
+    return fail("proof_changed", "The proof changed since you loaded it.");
+  }
+  const reason = req.reason?.trim() ?? "";
+  if (req.action !== "reject") {
+    if (viewer.user_id === c.author_owner) return fail("author_cannot_approve", "The author of a change cannot approve it.");
+    if (req.action === "approve" && proof.verdict !== "green") return fail("verdict_not_green", "Only a green proof can be approved.");
+    if (req.action === "approve_with_exception") {
+      if (proof.verdict !== "amber") return fail("exception_not_allowed", "Exceptions are allowed only for amber proofs.");
+      if (reason.length < EXCEPTION_REASON_MIN) {
+        return fail("reason_required", `An exception needs a reason of at least ${EXCEPTION_REASON_MIN} characters.`);
+      }
+    }
+    if (!c.environments.some((e) => e.id === req.environment_id)) return fail("environment_required", "Choose a known target environment.");
+  } else if (reason.length === 0) {
+    return fail("reason_required", "A rejection needs a reason.");
+  }
+  const to = actionTo[req.action];
+  c.request.status = to;
+  c.version += 1;
+  return { ok: true, status: to };
 }
 
 export function viewerKeyFromSearch(search: string): FixtureViewerKey {
