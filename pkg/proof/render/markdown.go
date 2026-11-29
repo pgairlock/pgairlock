@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/pgairlock/pgairlock/pkg/llm/sanitize"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -25,8 +26,12 @@ var mdEscaper = strings.NewReplacer(
 	"\r\n", " ", "\n", " ", "\r", " ",
 )
 
-// Text escapes untrusted text for Markdown and keeps it on one line.
-func Text(s string) string { return mdEscaper.Replace(s) }
+// Text neutralizes invisible controls, escapes untrusted text for Markdown,
+// and keeps it on one line. Reports may contain notes not sanitized upstream.
+func Text(s string) string {
+	clean, _ := sanitize.Text("", s)
+	return mdEscaper.Replace(clean)
+}
 
 // code renders untrusted text as an inline code span. Backticks cannot close the span
 // because the fence is longer than any backtick run inside; @ cannot mention inside code.
