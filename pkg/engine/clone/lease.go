@@ -387,6 +387,11 @@ func (l *Lease) dropPending(ctx context.Context, pc pendingClone) error {
 	if !strings.HasPrefix(name, Prefix) || pc.oid == nil {
 		return l.fenced(ctx, clear)
 	}
+	unlock, err := lockDatabaseName(ctx, l.lab, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	cur, err := currentOID(ctx, l.lab, name)
 	if err != nil {
 		return err
@@ -539,8 +544,13 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 	}
 	var c Clone
 	err := l.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		unlock, err := lockDatabaseName(ctx, lab, name)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		var isTemplate bool
-		err := lab.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
+		err = lab.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isTemplate) {
 			return fmt.Errorf("%w: %q", ErrNotLabTemplate, template)
 		}
@@ -607,6 +617,11 @@ func (l *Lease) DropClone(ctx context.Context, name string) error {
 		if recorded == nil || *recorded != name || oid == nil {
 			return fmt.Errorf("%w: %q is not the clone recorded under this lease", ErrNotLeaseHolder, name)
 		}
+		unlock, err := lockDatabaseName(ctx, lab, name)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		cur, err := currentOID(ctx, lab, name)
 		if err != nil {
 			return err

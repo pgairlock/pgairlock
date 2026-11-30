@@ -1,0 +1,26 @@
+# Lease edges: plan
+Issue: #102 (majors from #82)   Spec: .ai/specs/2026-11-28-rehearsal.md, Clone section   Branch: fix/82-lease-edges
+
+## Agreement (before any code)
+- Goal / who benefits: lab users can recover abandoned clones without stale workers deleting a successor's work.
+- Scope: clone package create/drop serialization, takeover fencing, durable create intent, source validation, cleanup heartbeats and exit paths. Each numbered user item gets its own commit.
+- Out of scope: protected oracles, workflows, README, public API/CLI/schema contracts, policy/auth, non-lab databases, pushing.
+- Success criteria (checkable): targeted new integration regressions demonstrate the reported failure before fixes; name/OID checks run under a common database-name lock; two waiters cannot fence a successor; create intent survives interruption; invalid source flags are refused; cleanup and timeout behavior match the spec.
+- Sources of truth: user task and rehearsal spec Clone protocol (no separate clone spec exists in .ai/specs).
+- Proof that will be captured: RED/GREEN results below; gofmt, build, integration vet, unit tests and requested clone/rehearse race suite.
+
+## Phases
+- [ ] 1. failing tests (RED), individually for each item
+- [ ] 2. implementation (GREEN), separate commits
+- [ ] 3. final validation and limitations
+
+## Decisions / open questions
+- Database-name advisory locks serialize cooperating clone operations; arbitrary privileged SQL must follow the same locking convention to participate.
+- The connection registration lives outside pkg/engine/clone; inspect the boundary before claiming registration validation.
+
+## Progress
+- Read AGENTS.md, rehearsal Clone protocol, current lease/create/drop/sweep implementation and existing integration helpers.
+
+## Friction log
+- Default Go cache is outside writable roots; use a dedicated /tmp cache.
+- Item 1 RED: `TestDropWaitsForNameLockAndRechecksOID` failed with `drop bypassed name lock: <nil>`; GREEN after common name locking across create/drop and pending cleanup. Advisory locking protects cooperating name reusers, not arbitrary administrator SQL.
