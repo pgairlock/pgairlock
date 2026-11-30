@@ -11,6 +11,14 @@
 8. **Converge.** Review rounds 1–3: accepted findings are fixed. From round 4 only **blockers** block the merge (exploitable security flaw, data loss, or a verdict or gate that can report success when it should not); remaining majors are filed as follow-up issues by the maintainer. Maintainer decisions (accepted / rejected with evidence / follow-up issue) are posted as a trusted comment bound to the head commit and passed to the reviewer as data. Claims about PostgreSQL behaviour are verified against a real server before acting on them.
 9. **Squash merge** by a maintainer through `scripts/merge-pr.sh` once checks and reviews pass.
 
+## Work in progress
+Limits by task type, counted over open non-draft PRs (`.ai/specs/2026-11-29-delivery-workflow.md`, W4):
+- **Shared files, one at a time:** migrations, `schema/*.json`, `pkg/engine/plan/plan.go`, `pkg/engine/rehearse/rehearse.go`, golden files and `lab/regression/`. Wait for the open one to merge, then rebase.
+- **Features, at most 3,** each in packages no other open feature PR changes.
+- **Docs, research and reviews, at most 6,** not counted against the other two.
+
+A PR takes the strictest class of any path it changes.
+
 ## Local setup
 ```
 scripts/install-git-hooks.sh     # private-check + gitleaks pre-commit, Conventional Commit messages
