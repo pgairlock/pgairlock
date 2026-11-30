@@ -55,3 +55,16 @@ func TestIndirectRemovalInvalidatesNewTables(t *testing.T) {
 		}
 	}
 }
+
+func TestUnqualifiedCreateNeedsConfirmedPublicPath(t *testing.T) {
+	for _, tail := range []string{
+		"DROP TABLE app.notes; CREATE INDEX ON notes (id);",
+		"ALTER TABLE notes ADD FOREIGN KEY (id) REFERENCES public.notes(id);",
+	} {
+		p := Build(parse.ParseFile("V.sql", "CREATE TABLE notes (id int PRIMARY KEY);"+tail))
+		s := p.Statements[len(p.Statements)-1]
+		if s.NewTable || !s.Unknown {
+			t.Errorf("unconfirmed path: %+v", s)
+		}
+	}
+}

@@ -206,7 +206,7 @@ type state struct {
 	publicPath      bool                  // Options.PublicSearchPath: unqualified names are public
 	txnBroken       bool                  // transaction control in the middle of the file: nothing later is known
 	// createdUnq: tables created earlier in the file by an unqualified name
-	// the plan cannot resolve (no confirmed search_path). The same
+	// resolved through a confirmed public search path. The same
 	// unqualified name means the same new table while nothing can change
 	// what it resolves to (see stableUnqualified).
 	createdUnq map[string]bool
@@ -544,9 +544,8 @@ func classify(ps parse.Statement, st *state) Statement {
 		}
 	}
 	// NewTable: every subject was created earlier in this file. An
-	// unresolved unqualified name stays unknown (and keeps its subject for
-	// the proof), but it is still the table an unqualified CREATE TABLE made
-	// earlier in the file while nothing could change what the name means.
+	// unqualified name only receives an exemption with a confirmed public
+	// path and while nothing could change what the name means.
 	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
 	if !s.NewTable && ps.Kind != parse.KindDML && len(subjects) == 1 && subjects[0] == ps.Table &&
 		st.createdUnq[ps.Table] && st.stableUnqualified(ps) && !slices.Contains(s.Operations, Unknown) {
@@ -584,13 +583,14 @@ func lockedByParse(ps parse.Statement) []string {
 }
 
 // stableUnqualified reports that the statement names its table without a
-// schema and nothing earlier in the file can change what that name resolves
+// schema, the effective path is confirmed to be exactly {public}, and
+// nothing earlier in the file can change what that name resolves
 // to: search_path, role and transaction control untouched, no temporary
 // table of the name (pg_temp is searched first) and not a pg_ name (pg_catalog
 // is searched before the path).
 func (st *state) stableUnqualified(ps parse.Statement) bool {
 	name := relName(ps.Table)
-	return ps.Unqualified && ps.Ambiguous == "" && !st.searchPath && !st.txnBroken && !st.temp[name] && !strings.HasPrefix(name, "pg_")
+	return st.publicPath && ps.Unqualified && ps.Ambiguous == "" && !st.searchPath && !st.txnBroken && !st.temp[name] && !strings.HasPrefix(name, "pg_")
 }
 
 // modeledTxn reports whether a transaction statement is one the plan models,
