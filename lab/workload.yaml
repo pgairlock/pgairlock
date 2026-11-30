@@ -1,6 +1,9 @@
 # Synthetic workload declaration. `pgairlock rehearse --workload lab/workload.yaml` (or
 # PGAIRLOCK_WORKLOAD for serve) records its sha and parameters in the manifest and the
-# performance trial; it is not replayed yet (only the probes run), and the proof says so.
+# performance trial, and replays the mix (pkg/engine/load) during the trial as the probe
+# role: open-loop, deterministic from the seed, capped at 2000 qps and 32 connections,
+# 1 s statement_timeout per query. Results are workload_* observations; stall budgets
+# stay defined over the probes.
 # Integer QPS: 1..1000000; concurrency: 1..1024; seed: 0..MaxInt64.
 seed: 42
 offered_qps: 100

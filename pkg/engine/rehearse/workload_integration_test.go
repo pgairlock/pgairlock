@@ -18,15 +18,15 @@ import (
 
 // T4.1/T18.4: a rehearsal with lab/workload.yaml records the declared
 // workload (sha and parameters) in the manifest and the performance trial,
-// says in not_checked that it was recorded, not replayed, and a manifest
-// bound under it is refused by a rehearsal without it.
-func TestRehearse_DeclaredWorkloadIsRecordedNotReplayed(t *testing.T) {
+// and a manifest bound under it is refused by a rehearsal without it. The
+// replay itself is TestRehearse_DeclaredWorkloadIsReplayed.
+func TestRehearse_DeclaredWorkloadIsRecorded(t *testing.T) {
 	wl, err := workload.Load("../../../lab/workload.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := admin(t, golden.TestOptions)
-	o := rehearse.Options{Admin: a, Roles: roles(t, a), Template: golden.TestOptions.Database, ChangeID: "CR-4018", FixtureSeed: int64(golden.TestOptions.Seed),
+	o := rehearse.Options{Admin: a, Roles: roles(t, a), Template: golden.TestOptions.Database, ChangeID: "CR-4198", FixtureSeed: int64(golden.TestOptions.Seed),
 		Forward: rehearse.File{Name: "V418__wl.sql", SQL: "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN wl_note text;\n"}, HoldMS: 1500, Workload: &wl}
 	ctx := context.Background()
 	res, err := rehearse.Run(ctx, o)
@@ -62,16 +62,6 @@ func TestRehearse_DeclaredWorkloadIsRecordedNotReplayed(t *testing.T) {
 	if !perf {
 		t.Fatal("no performance trial")
 	}
-	// Only the probes ran: the measured workload stays the probe series, and not_checked says so.
-	probesWorkloadRecorded(t, p)
-	declared := false
-	for _, nc := range p.NotChecked {
-		declared = declared || (strings.Contains(nc.What, sha) && strings.Contains(nc.Why, "not replayed"))
-	}
-	if !declared {
-		t.Fatalf("not_checked lacks the declared-workload entry: %+v", p.NotChecked)
-	}
-
 	// Without the workload the manifest differs, and the bound manifest is refused.
 	bare := o
 	bare.Workload = nil

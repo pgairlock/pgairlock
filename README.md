@@ -256,7 +256,7 @@ Details and the tests behind each claim: [security-notes.md](security-notes.md).
 
 ## Status and limitations
 
-Early (v0.1.x). A proof is **evidence from this workload on this clone**, not a guarantee about production. The measured traffic is the probe series (a declared `--workload` is recorded in the manifest, not replayed), and locks come from the plan, not from `pg_locks` during the run. See [v0.1.3 release notes](.github/release-notes/v0.1.3.md#limitations-in-v013) and [v0.1.0 limitations](.github/release-notes/v0.1.0.md#limitations-in-v01).
+Early (v0.1.x). A proof is **evidence from this workload on this clone**, not a guarantee about production. Stall budgets are measured on the probe series; a declared `--workload` is recorded in the manifest and replayed synthetically during the performance trial (observations only, not production traffic), and locks come from the plan, not from `pg_locks` during the run. See [v0.1.1 release notes](.github/release-notes/v0.1.1.md#limitations-in-v011) and [v0.1.0 limitations](.github/release-notes/v0.1.0.md#limitations-in-v01).
 
 ## Contributing
 

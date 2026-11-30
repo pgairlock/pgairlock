@@ -49,7 +49,9 @@ type Stats struct {
 	// Nearest-rank percentiles of the latency (finished − scheduled, so
 	// queue wait is included; a timed-out query counts with its time to the
 	// error) over LatencySamples finished queries. Sampled is true when the
-	// MaxSamples cap left out some finished queries; zero when none finished.
+	// MaxSamples cap left out some finished queries. The percentiles are
+	// zero, and meaningless, when LatencySamples is 0 (none finished, or the
+	// cap ran out before this query and phase kept one).
 	P50, P95, P99  time.Duration
 	LatencySamples int
 	Sampled        bool
