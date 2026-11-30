@@ -71,7 +71,7 @@ func TestReplayRunsCappedAndCleansUp(t *testing.T) {
 	if q := res.CompletedQPS(); q < 150 || q > 210 {
 		t.Errorf("completed %.1f qps, want about the offered 200", q)
 	}
-	for _, s := range res.Stats(w.Mix) {
+	for _, s := range res.Stats {
 		if s.Finished == 0 || s.Succeeded != s.Finished || s.P99 <= 0 || s.P50 > s.P99 {
 			t.Errorf("%s/%s: %+v", s.Query, s.Phase, s)
 		}
@@ -90,7 +90,7 @@ func TestReplayTimeoutsByState(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(400 * time.Millisecond)
-	s := r.Stop().Stats(w.Mix)[0]
+	s := r.Stop().Stats[0]
 	if s.Errors["57014"] == 0 || s.Succeeded != 0 || s.Errors["57014"] != s.Finished {
 		t.Fatalf("%+v, want every finished query a 57014 timeout", s)
 	}
@@ -113,15 +113,34 @@ func TestReplayContextCancel(t *testing.T) {
 	if d := time.Since(begin); d > 5*time.Second {
 		t.Fatalf("Stop took %v after cancel", d)
 	}
-	if len(res.Samples) == 0 {
-		t.Fatal("no samples")
+	if res.Stats[0].Scheduled == 0 {
+		t.Fatal("nothing scheduled")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for sessions(t, a, cfg.User) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("replay sessions left after cancel")
-		}
-		time.Sleep(50 * time.Millisecond)
+	if n := sessions(t, a, cfg.User); n != 0 {
+		t.Fatalf("%d replay sessions left after Stop", n)
+	}
+}
+
+// End is taken after in-flight queries drained, so every counted
+// completion lies inside [Start, End] and CompletedQPS is consistent.
+func TestReplayEndAfterDrain(t *testing.T) {
+	_, cfg := env(t)
+	w := wl(50, 2, workload.Query{Name: "slow", SQL: "SELECT pg_sleep(0.3)", Weight: 100})
+	r, err := load.Start(context.Background(), cfg, w, load.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	res := r.Stop()
+	s := res.Stats[0]
+	if s.Succeeded == 0 {
+		t.Fatalf("no query finished: %+v", s)
+	}
+	if span := res.End.Sub(res.Start); span < 300*time.Millisecond {
+		t.Fatalf("End %v after Start, before the 300 ms queries it counts finished", span)
+	}
+	if want := float64(s.Succeeded) / res.End.Sub(res.Start).Seconds(); res.CompletedQPS() != want {
+		t.Fatalf("completed qps %v, want %v", res.CompletedQPS(), want)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -22,7 +23,7 @@ const (
 	DefaultTimeout        = time.Second
 	DefaultMaxConcurrency = 32
 	DefaultMaxQPS         = 2000
-	DefaultMaxSamples     = 1 << 20
+	DefaultMaxSamples     = 1 << 20 // latencies kept for percentiles; counts are never capped
 	DefaultConnectTimeout = 5 * time.Second
 	// clientMargin is added to Timeout for the client-side deadline of one
 	// query, so a server that stops responding still ends it.
@@ -37,7 +38,7 @@ type Options struct {
 	Timeout        time.Duration // statement_timeout of every query
 	MaxConcurrency int           // cap on workers (connections)
 	MaxQPS         int           // cap on the offered rate
-	MaxSamples     int           // cap on stored samples
+	MaxSamples     int           // cap on latencies kept for percentiles
 	ConnectTimeout time.Duration
 }
 
@@ -76,7 +77,8 @@ type Replayer struct {
 	stop    chan struct{}
 	jobs    chan job
 	wg      sync.WaitGroup
-	mu      sync.Mutex // guards res.Samples, res.Unrecorded, res.Mark
+	mu      sync.Mutex // guards tally and res.Mark
+	tally   *tally
 	stopped sync.Once
 }
 
@@ -109,7 +111,7 @@ func Start(ctx context.Context, cfg *pgx.ConnConfig, wl workload.Config, o Optio
 		}
 		conns = append(conns, conn)
 	}
-	r := &Replayer{wl: wl, o: o, stop: make(chan struct{}), jobs: make(chan job, workers)}
+	r := &Replayer{wl: wl, o: o, stop: make(chan struct{}), jobs: make(chan job, workers), tally: newTally(wl.Mix, o.MaxSamples)}
 	r.ctx, r.cancel = context.WithCancel(ctx)
 	r.res = Result{QPS: qps, Concurrency: workers, Start: time.Now()}
 	for _, conn := range conns {
@@ -123,6 +125,9 @@ func Start(ctx context.Context, cfg *pgx.ConnConfig, wl workload.Config, o Optio
 
 // Mark records the start of the migration window: slots scheduled from now
 // on are in the Migration phase.
+//
+// The time is read while holding the lock record takes: a slot recorded
+// before Mark took the lock finished, so was scheduled, before the mark.
 func (r *Replayer) Mark() {
 	r.mu.Lock()
 	r.res.Mark = time.Now()
@@ -130,15 +135,17 @@ func (r *Replayer) Mark() {
 }
 
 // Stop ends the schedule, waits for in-flight queries (each bounded by its
-// statement_timeout), closes every connection and returns the result.
+// statement_timeout), closes every connection and returns the result. When
+// it returns, the replay's backends have left pg_stat_activity (see closeConn).
 func (r *Replayer) Stop() Result {
 	r.stopped.Do(func() {
-		r.mu.Lock()
-		r.res.End = time.Now()
-		r.mu.Unlock()
 		close(r.stop)
 		r.wg.Wait()
 		r.cancel()
+		r.mu.Lock()
+		r.res.End = time.Now() // after the drain: every counted completion is before End
+		r.tally.finish(&r.res)
+		r.mu.Unlock()
 	})
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -177,7 +184,7 @@ func (r *Replayer) dispatch() {
 		select {
 		case r.jobs <- job{query: it.Query, args: it.Args, at: at}:
 		default:
-			r.record(Sample{Query: it.Query, ScheduledAt: at, Dropped: true})
+			r.record(sample{query: it.Query, dropped: true}, at)
 		}
 	}
 }
@@ -188,12 +195,12 @@ func (r *Replayer) work(conn *pgx.Conn, cfg *pgx.ConnConfig) {
 	defer func() { closeConn(conn) }()
 	for j := range r.jobs {
 		if r.ctx.Err() != nil { // cancelled: queued slots are never executed
-			r.record(Sample{Query: j.query, ScheduledAt: j.at, Dropped: true})
+			r.record(sample{query: j.query, dropped: true}, j.at)
 			continue
 		}
 		var code string
 		conn, code = r.exec(conn, cfg, j)
-		r.record(Sample{Query: j.query, ScheduledAt: j.at, Latency: time.Since(j.at), Code: code})
+		r.record(sample{query: j.query, latency: time.Since(j.at), code: code}, j.at)
 	}
 }
 
@@ -230,21 +237,36 @@ func errCode(ctx context.Context, err error) string {
 	}
 }
 
-func (r *Replayer) record(s Sample) {
+// record counts the outcome of the slot scheduled at in its phase.
+func (r *Replayer) record(s sample, at time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.res.Samples) >= r.o.MaxSamples {
-		r.res.Unrecorded++
-		return
-	}
-	r.res.Samples = append(r.res.Samples, s)
+	r.tally.add(s, !r.res.Mark.IsZero() && !at.Before(r.res.Mark))
 }
 
+// closeConn ends a session and waits (up to clientMargin) until its backend
+// has exited. pgx's Close only sends Terminate and closes the socket; the
+// backend leaves pg_stat_activity asynchronously, so a caller could still see
+// it. Here the socket is taken over, Terminate is sent, and the read waits
+// for the server to close it: a backend closes its socket in its last exit
+// step (on_proc_exit), after it removed itself from shared memory and
+// pg_stat_activity (on_shmem_exit).
 func closeConn(c *pgx.Conn) {
-	if c == nil {
+	if c == nil || c.IsClosed() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), clientMargin)
-	defer cancel()
-	_ = c.Close(ctx)
+	hj, err := c.PgConn().Hijack()
+	if err != nil { // busy or broken: fall back to the plain close
+		ctx, cancel := context.WithTimeout(context.Background(), clientMargin)
+		defer cancel()
+		_ = c.Close(ctx)
+		return
+	}
+	nc := hj.Conn
+	defer nc.Close()
+	_ = nc.SetDeadline(time.Now().Add(clientMargin))
+	if _, err := nc.Write([]byte{'X', 0, 0, 0, 4}); err != nil { // Terminate
+		return
+	}
+	_, _ = io.Copy(io.Discard, nc) // until EOF: the backend has exited
 }

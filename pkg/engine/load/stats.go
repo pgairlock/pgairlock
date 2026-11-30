@@ -1,6 +1,7 @@
 package load
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -17,21 +18,6 @@ const (
 	Migration Phase = "migration"
 )
 
-// Sample is one scheduled slot of the replay.
-type Sample struct {
-	Query       int       // index into the mix
-	ScheduledAt time.Time // when the open-loop schedule made it due
-	// Latency is finished − scheduled: it includes the wait for a free
-	// worker, so a stalled replay cannot hide its queued slots.
-	Latency time.Duration
-	// Code is "" on success, the SQLSTATE of a server error, or
-	// CodeClient / CodeCanceled for an error without one.
-	Code string
-	// Dropped is a slot shed because every worker was busy and the queue
-	// was full; it was never executed.
-	Dropped bool
-}
-
 // Error codes without a server SQLSTATE.
 const (
 	CodeClient   = "client"   // connection or protocol error on the client
@@ -40,69 +26,33 @@ const (
 
 // Result is a finished replay.
 type Result struct {
-	QPS, Concurrency int       // effective (declared, capped by Options)
-	Start, Mark, End time.Time // Mark is zero when Mark was never called
-	Samples          []Sample  // at most Options.MaxSamples, in completion order
-	Unrecorded       int       // slots past MaxSamples: counted, not stored
+	QPS, Concurrency int // effective (declared, capped by Options)
+	// Start is the first slot; Mark the migration start (zero when Mark was
+	// never called); End is taken after in-flight queries drained, so every
+	// counted completion lies in [Start, End].
+	Start, Mark, End time.Time
+	// Stats has every query of the mix in the baseline, then every query in
+	// the migration window. Counts cover every slot of the replay.
+	Stats      []Stats
+	Succeeded  int // successful queries, all phases
+	Unrecorded int // finished queries whose latency is past MaxSamples
 }
 
 // Stats is one query in one phase.
 type Stats struct {
 	Query string
 	Phase Phase
-	// Scheduled = Finished + Dropped. Succeeded ≤ Finished.
+	// Scheduled = Finished + Dropped. Succeeded ≤ Finished. Dropped slots
+	// were shed because every worker was busy and the queue was full.
 	Scheduled, Finished, Succeeded, Dropped int
-	Errors                                  map[string]int // by code
-	// Nearest-rank percentiles of Latency over Finished queries (zero when
-	// none finished). A timed-out query counts with its time to the error.
-	P50, P95, P99 time.Duration
-}
-
-// Stats summarizes the samples per query and phase: every query of mix in
-// the baseline, then every query in the migration window.
-func (r Result) Stats(mix []workload.Query) []Stats {
-	out := make([]Stats, 0, 2*len(mix))
-	lat := make([][]time.Duration, 2*len(mix))
-	for _, ph := range []Phase{Baseline, Migration} {
-		for _, q := range mix {
-			out = append(out, Stats{Query: q.Name, Phase: ph, Errors: map[string]int{}})
-		}
-	}
-	for _, s := range r.Samples {
-		if s.Query < 0 || s.Query >= len(mix) {
-			continue
-		}
-		i := s.Query
-		if !r.Mark.IsZero() && !s.ScheduledAt.Before(r.Mark) {
-			i += len(mix)
-		}
-		st := &out[i]
-		st.Scheduled++
-		switch {
-		case s.Dropped:
-			st.Dropped++
-			continue
-		case s.Code == "":
-			st.Succeeded++
-		default:
-			st.Errors[s.Code]++
-		}
-		st.Finished++
-		lat[i] = append(lat[i], s.Latency)
-	}
-	for i := range out {
-		if l := lat[i]; len(l) > 0 {
-			slices.Sort(l)
-			out[i].P50, out[i].P95, out[i].P99 = rank(l, 50), rank(l, 95), rank(l, 99)
-		}
-	}
-	return out
-}
-
-// rank is the nearest-rank percentile p of sorted l (len(l) > 0).
-func rank(l []time.Duration, p int) time.Duration {
-	i := (p*len(l) + 99) / 100 // ceil(p/100 · n)
-	return l[max(i, 1)-1]
+	Errors                                  map[string]int // by SQLSTATE, CodeClient or CodeCanceled
+	// Nearest-rank percentiles of the latency (finished − scheduled, so
+	// queue wait is included; a timed-out query counts with its time to the
+	// error) over LatencySamples finished queries. Sampled is true when the
+	// MaxSamples cap left out some finished queries; zero when none finished.
+	P50, P95, P99  time.Duration
+	LatencySamples int
+	Sampled        bool
 }
 
 // CompletedQPS is the successful queries per second over the replay.
@@ -111,11 +61,83 @@ func (r Result) CompletedQPS() float64 {
 	if span <= 0 {
 		return 0
 	}
-	ok := 0
-	for _, s := range r.Samples {
-		if !s.Dropped && s.Code == "" {
-			ok++
+	return float64(r.Succeeded) / span.Seconds()
+}
+
+// sample is one outcome of a slot.
+type sample struct {
+	query   int
+	latency time.Duration
+	code    string // "" on success
+	dropped bool
+}
+
+// tally counts every outcome per query and phase, and keeps at most max latencies.
+type tally struct {
+	stats      []Stats
+	lat        [][]time.Duration
+	kept, max  int
+	unrecorded int
+	succeeded  int
+}
+
+func newTally(mix []workload.Query, max int) *tally {
+	t := &tally{lat: make([][]time.Duration, 2*len(mix)), max: max}
+	for _, ph := range []Phase{Baseline, Migration} {
+		for _, q := range mix {
+			t.stats = append(t.stats, Stats{Query: q.Name, Phase: ph, Errors: map[string]int{}})
 		}
 	}
-	return float64(ok) / span.Seconds()
+	return t
+}
+
+func (t *tally) add(s sample, migration bool) {
+	n := len(t.stats) / 2
+	if s.query < 0 || s.query >= n {
+		return
+	}
+	i := s.query
+	if migration {
+		i += n
+	}
+	st := &t.stats[i]
+	st.Scheduled++
+	switch {
+	case s.dropped:
+		st.Dropped++
+		return
+	case s.code == "":
+		st.Succeeded++
+		t.succeeded++
+	default:
+		st.Errors[s.code]++
+	}
+	st.Finished++
+	if t.kept >= t.max {
+		t.unrecorded++
+		return
+	}
+	t.kept++
+	t.lat[i] = append(t.lat[i], s.latency)
+}
+
+// finish computes the percentiles into r.
+func (t *tally) finish(r *Result) {
+	r.Stats, r.Succeeded, r.Unrecorded = make([]Stats, len(t.stats)), t.succeeded, t.unrecorded
+	for i, st := range t.stats {
+		st.Errors = maps.Clone(st.Errors)
+		if l := slices.Clone(t.lat[i]); len(l) > 0 {
+			slices.Sort(l)
+			st.P50, st.P95, st.P99 = rank(l, 50), rank(l, 95), rank(l, 99)
+		}
+		st.LatencySamples = len(t.lat[i])
+		st.Sampled = st.LatencySamples < st.Finished
+		r.Stats[i] = st
+	}
+}
+
+// rank is the nearest-rank percentile p of sorted l (len(l) > 0).
+func rank(l []time.Duration, p int) time.Duration {
+	i := (p*len(l) + 99) / 100 // ceil(p/100 · n)
+	return l[max(i, 1)-1]
 }
