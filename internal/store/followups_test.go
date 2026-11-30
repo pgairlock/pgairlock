@@ -38,3 +38,37 @@ func TestRegistryUpgradeSameEngine(t *testing.T) {
 		})
 	}
 }
+
+func TestGetChangeFirstLoadFreshness(t *testing.T) {
+	for _, kind := range []string{"registry", "budget"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFx(t)
+			c, p := f.rehearsed(t, userActor(f.D), proof.VerdictGreen)
+			if _, err := f.s.Decide(f.ctx, userActor(f.B), approveReq(c, p, f.envA)); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "registry" {
+				f.s.opts.EngineOverlay = func(m *proof.Manifest) { m.Rules = []proof.ComponentRef{{ID: "new-rule", Version: "1"}} }
+			} else {
+				// Simulate an interrupted external input update that missed invalidation.
+				if _, err := f.s.pool.Exec(f.ctx, `UPDATE lock_budgets SET budget_ms=201 WHERE project_id=$1`, c.ProjectID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				got, err := f.s.GetChange(f.ctx, c.ID)
+				if err != nil || got.Status != policy.Stale {
+					t.Fatalf("first load: %+v %v", got, err)
+				}
+			}
+			aps, err := f.s.Approvals(f.ctx, c.ID)
+			if err != nil || len(aps) != 1 || aps[0].SupersededAt == nil {
+				t.Fatalf("approvals: %+v %v", aps, err)
+			}
+			var n int
+			if err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM audit_log WHERE cr_id=$1 AND actor_kind='system' AND after_status='stale'`, c.ID).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("system transitions: %d %v", n, err)
+			}
+		})
+	}
+}

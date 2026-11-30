@@ -93,7 +93,45 @@ func getChange(ctx context.Context, q Querier, crID int64, forUpdate bool) (Chan
 
 // GetChange reads a change request without any visibility check (callers authorize).
 func (s *Store) GetChange(ctx context.Context, crID int64) (Change, error) {
-	return getChange(ctx, s.pool, crID, false)
+	var c Change
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		rev, err := lockProjectOf(ctx, tx, crID)
+		if err != nil {
+			return err
+		}
+		c, err = getChange(ctx, tx, crID, true)
+		if err != nil || !policy.HasProof(c.Status) {
+			return err
+		}
+		connectionStale, err := staleChangedConnection(ctx, tx, c)
+		if err != nil {
+			return err
+		}
+		if connectionStale {
+			c, err = getChange(ctx, tx, crID, false)
+			return err
+		}
+		outdated, err := s.proofOutdated(ctx, tx, c, rev)
+		if err != nil || !outdated {
+			return err
+		}
+		won, err := markStale(ctx, tx, c)
+		if err != nil {
+			return err
+		}
+		if !won {
+			return policy.Refuse(policy.CodeProofChanged)
+		}
+		if err := audit(ctx, tx, Actor{Kind: ActorSystem, Name: "system"}, AuditEntry{
+			Action: "change.engine_upgrade", ResourceKind: "change", ResourceID: id(c.ID), ProjectID: &c.ProjectID, TeamID: &c.TeamID, ChangeID: &c.ID,
+			BeforeStatus: string(c.Status), AfterStatus: string(policy.Stale), ProofDigest: c.ProofDigest, Reason: "engine_upgrade",
+		}); err != nil {
+			return err
+		}
+		c, err = getChange(ctx, tx, crID, false)
+		return err
+	})
+	return c, err
 }
 
 func validateFiles(files []File) error {

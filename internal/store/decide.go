@@ -193,9 +193,10 @@ func (s *Store) decide(ctx context.Context, tx pgx.Tx, a Actor, req DecisionRequ
 	}
 
 	var sysID string
+	var connectionRevision int64
 	if act != policy.Reject {
-		err := tx.QueryRow(ctx, `SELECT coalesce(system_identifier, '') FROM connections
-			WHERE id = $1 AND project_id = $2 AND kind IN ('lab_target', 'other')`, req.EnvironmentID, c.ProjectID).Scan(&sysID)
+		err := tx.QueryRow(ctx, `SELECT coalesce(system_identifier, ''), dsn_revision FROM connections
+			WHERE id = $1 AND project_id = $2 AND kind IN ('lab_target', 'other')`, req.EnvironmentID, c.ProjectID).Scan(&sysID, &connectionRevision)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return DecisionResult{}, err
 		}
@@ -250,8 +251,8 @@ func (s *Store) decide(ctx context.Context, tx pgx.Tx, a Actor, req DecisionRequ
 		env, sys, from = &req.EnvironmentID, &sysID, &req.ExpectedFromSchemaSHA
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO approvals (cr_id, proof_digest, manifest_sha, inputs_rev, environment_id,
-		system_identifier, from_schema_sha, approver, decision, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-		c.ID, c.ProofDigest, c.ManifestSHA, pr.inputsRev, env, sys, from, a.UserID, string(to), emptyNil(req.Reason)).
+		system_identifier, from_schema_sha, approver, decision, reason, connection_revision) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+		c.ID, c.ProofDigest, c.ManifestSHA, pr.inputsRev, env, sys, from, a.UserID, string(to), emptyNil(req.Reason), connectionRevision).
 		Scan(&res.ApprovalID); err != nil {
 		return DecisionResult{}, err
 	}

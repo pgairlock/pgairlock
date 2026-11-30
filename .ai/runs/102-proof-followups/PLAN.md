@@ -23,3 +23,4 @@ Issue: #102   Specs: .ai/specs/2026-11-28-approval.md, .ai/specs/2026-11-28-auth
 ## Progress
 - Registry RED: TestRegistryUpgradeSameEngine returned 0 stale changes for rule/attack upgrades; TestManifestIncludesEntireAttackRegistry found 0 of 5 templates.
 - Registry GREEN: manifests include the entire catalog; startup compares each proof with current inputs, including on first startup, and records engine_inputs_sha. Existing attacks use their existing version 1 convention, with an optional Version method for upgrades.
+- First-load RED: both registry and budget mismatch reads returned approved. GREEN: project-first locked recomputation stales and supersedes once; repeat reads write nothing. Connection mutations already invalidate bound approvals transactionally; their remaining R10 gaps are addressed below.
