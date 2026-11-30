@@ -13,6 +13,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **render:** Show bidi, zero-width and control characters as visible escapes (#186)
 - **clone:** Lease edge cases — name reuse, fencing, crash window, template checks (#194)
 - **render:** Show held measurements in Markdown, filter console measures by probe and subject (#191)
+- **policy:** Registry fingerprints, load-time freshness, system audit, R08–R10 (#198)
 
 ### Documentation
 
