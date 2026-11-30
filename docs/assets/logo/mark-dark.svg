@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" color="#93c5fd" role="img" aria-label="pgairlock">
+  <!-- pgairlock mark: two airlock doors with a check in the chamber between them. Doors use currentColor (set on the root). -->
+  <rect x="2" y="4" width="4" height="24" rx="1" fill="currentColor"/>
+  <rect x="26" y="4" width="4" height="24" rx="1" fill="currentColor"/>
+  <path d="M10 16.5 L14 20.5 L22 12.5" fill="none" stroke="#86efac" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

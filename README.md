@@ -1,4 +1,10 @@
-# pgairlock
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo/wordmark.svg">
+    <img alt="pgairlock" src="docs/assets/logo/wordmark.svg" height="64">
+  </picture>
+</h1>
 
 **Rehearse every Postgres migration on a clone, attack it, and approve only the proof.**
 

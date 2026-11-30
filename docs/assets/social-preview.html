@@ -28,6 +28,7 @@
   header { display: flex; align-items: center; gap: 18px; }
   .mark { width: 56px; height: 56px; }
   h1 { font-size: 60px; line-height: 1; font-weight: 700; letter-spacing: -0.02em; }
+  h1 .pg { color: var(--primary); }
   .tagline { margin-top: 20px; font-size: 34px; line-height: 44px; font-weight: 500; max-width: 1120px; }
   .tagline em { font-style: normal; color: var(--primary); }
   .strip { display: block; margin-top: 34px; width: 1152px; height: auto; }
@@ -42,14 +43,14 @@
 </head>
 <body>
   <header>
-    <!-- Mark: two airlock doors with a checked chamber between them. -->
-    <svg class="mark" viewBox="0 0 56 56" aria-hidden="true">
-      <rect x="2" y="2" width="52" height="52" rx="12" fill="#111a2e" stroke="#334155" stroke-width="2"/>
-      <rect x="12" y="14" width="6" height="28" rx="2" fill="#93c5fd"/>
-      <rect x="38" y="14" width="6" height="28" rx="2" fill="#86efac"/>
-      <path d="M22.5 28.5 L26.5 32.5 L33.5 24" fill="none" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Mark (docs/assets/logo/favicon.svg): two airlock doors with a check in the chamber between them, on a dark tile. -->
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="6" fill="#111a2e"/>
+      <rect x="4" y="6" width="4" height="20" rx="1" fill="#93c5fd"/>
+      <rect x="24" y="6" width="4" height="20" rx="1" fill="#93c5fd"/>
+      <path d="M10 16 L14 20 L22 12" fill="none" stroke="#86efac" stroke-width="4" stroke-linejoin="miter"/>
     </svg>
-    <h1>pgairlock</h1>
+    <h1><span class="pg">pg</span>airlock</h1>
   </header>
   <p class="tagline">Rehearse every Postgres migration on a clone, attack it, and <em>approve only the proof.</em></p>
   <img class="strip" src="how-it-works.svg" alt="Migration, clone, probes and attacks, Change Proof, DBA approval">
