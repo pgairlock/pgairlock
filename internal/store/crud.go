@@ -36,6 +36,7 @@ type ChangeMeta struct {
 func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion int64, action string, allowed func(policy.Status, bool) error,
 	fn func(tx pgx.Tx, c Change) error) (Change, error) {
 	var out Change
+	var refusal error
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		if _, err := lockProjectOf(ctx, tx, crID); err != nil {
 			return err
@@ -44,15 +45,26 @@ func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion i
 		if err != nil {
 			return err
 		}
+		deny := func(err error) error {
+			refusal = err
+			return audit(ctx, tx, a, AuditEntry{Action: action, ResourceKind: "change", ResourceID: id(crID), ProjectID: &c.ProjectID, TeamID: &c.TeamID, ChangeID: &crID, BeforeStatus: string(c.Status), Result: "denied", ErrorCode: err.(*policy.Error).Code})
+		}
+		role, visible, err := actorRole(ctx, tx, a, c.ProjectID, c.TeamID)
+		if err != nil {
+			return err
+		}
+		if err := policy.CheckDraftActor(visible, a.Kind == ActorToken && a.Agent, c.AuthorOwner == a.UserID, role == RoleDBA, action == "change.delete"); err != nil {
+			return deny(err)
+		}
 		if c.Version != expectedVersion {
-			return policy.Refuse(policy.CodeProofChanged)
+			return deny(policy.Refuse(policy.CodeProofChanged))
 		}
 		var hadProof bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM proofs WHERE cr_id = $1)`, crID).Scan(&hadProof); err != nil {
 			return err
 		}
 		if err := allowed(c.Status, hadProof); err != nil {
-			return err
+			return deny(err)
 		}
 		if err := fn(tx, c); err != nil {
 			return err
@@ -62,6 +74,9 @@ func (s *Store) draftWrite(ctx context.Context, a Actor, crID, expectedVersion i
 		return audit(ctx, tx, a, AuditEntry{Action: action, ResourceKind: "change", ResourceID: id(crID), ProjectID: &c.ProjectID,
 			TeamID: &c.TeamID, ChangeID: &crID, BeforeStatus: string(c.Status), AfterStatus: string(c.Status)})
 	})
+	if err == nil {
+		err = refusal
+	}
 	return out, err
 }
 
@@ -74,6 +89,11 @@ func (s *Store) UpdateChangeMeta(ctx context.Context, a Actor, crID, expectedVer
 	}
 	var updated Change
 	_, err := s.draftWrite(ctx, a, crID, expectedVersion, "change.update", policy.CanEditMetadata, func(tx pgx.Tx, c Change) error {
+		if m.Intent != nil {
+			if err := policy.ValidateIntent(*m.Intent); err != nil {
+				return err
+			}
+		}
 		tag, err := tx.Exec(ctx, `UPDATE change_requests SET title = coalesce($2, title), intent = coalesce($3, intent),
 			expected_transformations = coalesce($5, expected_transformations),
 			version = version + 1, updated_at = now() WHERE id = $1 AND version = $4`, crID, m.Title, m.Intent, c.Version, m.ExpectedTransformations)
@@ -147,7 +167,7 @@ func (s *Store) UpdateConnection(ctx context.Context, a Actor, connID int64, p C
 	}
 	var out Connection
 	revoked := 0
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	err := s.connectionWrite(ctx, a, connID, "connection.update", func(tx pgx.Tx) error {
 		// Lock order: project row (FOR UPDATE, as an input mutation; decisions hold it FOR SHARE), then change rows.
 		var projectID, teamID int64
 		err := tx.QueryRow(ctx, `SELECT p.id, p.team_id FROM projects p WHERE p.id = (SELECT project_id FROM connections WHERE id = $1)
@@ -158,11 +178,23 @@ func (s *Store) UpdateConnection(ctx context.Context, a Actor, connID int64, p C
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `UPDATE connections c SET env = coalesce($2, c.env), dsn_enc = coalesce($3, c.dsn_enc),
+		dsnChanged := false
+		if p.DSN != nil {
+			var old []byte
+			if err := tx.QueryRow(ctx, `SELECT dsn_enc FROM connections WHERE id=$1`, connID).Scan(&old); err != nil {
+				return err
+			}
+			plain, err := s.opts.Sealer.Open(old)
+			if err != nil {
+				return err
+			}
+			dsnChanged = string(plain) != *p.DSN
+		}
+		err = tx.QueryRow(ctx, `UPDATE connections c SET dsn_revision=c.dsn_revision+CASE WHEN $6 THEN 1 ELSE 0 END, env = coalesce($2, c.env), dsn_enc = coalesce($3, c.dsn_enc),
 			dsn_masked = coalesce($4, c.dsn_masked), system_identifier = CASE WHEN $5::text IS NULL THEN c.system_identifier
 			ELSE nullif($5::text, '') END WHERE c.id = $1
 			RETURNING c.id, c.env, c.kind, c.dsn_masked, coalesce(c.system_identifier,'')`,
-			connID, p.Env, sealed, masked, p.SystemIdentifier).
+			connID, p.Env, sealed, masked, p.SystemIdentifier, dsnChanged).
 			Scan(&out.ID, &out.Env, &out.Kind, &out.DSNMasked, &out.SystemIdentifier)
 		if err != nil {
 			return duplicateEnv(err)
@@ -172,7 +204,7 @@ func (s *Store) UpdateConnection(ctx context.Context, a Actor, connID int64, p C
 			ProjectID: &projectID, TeamID: &teamID}); err != nil {
 			return err
 		}
-		if !policy.ConnectionEditRevokesApprovals(p.Env != nil, p.DSN != nil, p.SystemIdentifier != nil) {
+		if !policy.ConnectionEditRevokesApprovals(p.Env != nil, dsnChanged, p.SystemIdentifier != nil) {
 			return nil
 		}
 		revoked, err = revokeApprovalsOn(ctx, tx, a, connID, projectID, teamID)
@@ -235,7 +267,7 @@ func revokeApprovalsOn(ctx context.Context, tx pgx.Tx, a Actor, connID, projectI
 // DeleteConnection removes an environment no approval points at
 // (approvals are never deleted): otherwise connection_in_use.
 func (s *Store) DeleteConnection(ctx context.Context, a Actor, connID int64) error {
-	return s.inTx(ctx, func(tx pgx.Tx) error {
+	return s.connectionWrite(ctx, a, connID, "connection.delete", func(tx pgx.Tx) error {
 		var projectID, teamID int64
 		err := tx.QueryRow(ctx, `SELECT c.project_id, p.team_id FROM connections c JOIN projects p ON p.id = c.project_id
 			WHERE c.id = $1 FOR UPDATE OF c`, connID).Scan(&projectID, &teamID)
@@ -330,4 +362,52 @@ func (s *Store) DeleteProject(ctx context.Context, a Actor, projectID int64) err
 		}
 		return audit(ctx, tx, a, AuditEntry{Action: "project.delete", ResourceKind: "project", ResourceID: id(projectID), ProjectID: &projectID, TeamID: &teamID})
 	})
+}
+
+// actorRole reads current membership and token project scope inside the write transaction.
+func actorRole(ctx context.Context, q Querier, a Actor, projectID, teamID int64) (string, bool, error) {
+	var role string
+	if a.Kind != ActorUser && a.Kind != ActorToken {
+		return "", false, nil
+	}
+	err := q.QueryRow(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.user_id=$1 AND m.team_id=$2 AND u.disabled_at IS NULL`, a.UserID, teamID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return role, role != "" && (a.Kind != ActorToken || a.TokenProject == projectID), err
+}
+
+// connectionWrite authorizes under the project lock and commits policy refusal audits.
+func (s *Store) connectionWrite(ctx context.Context, a Actor, connID int64, action string, fn func(pgx.Tx) error) error {
+	var refusal error
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var projectID, teamID int64
+		err := tx.QueryRow(ctx, `SELECT p.id,p.team_id FROM projects p WHERE p.id=(SELECT project_id FROM connections WHERE id=$1) AND p.deleted_at IS NULL FOR UPDATE OF p`, connID).Scan(&projectID, &teamID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		role, visible, err := actorRole(ctx, tx, a, projectID, teamID)
+		if err != nil {
+			return err
+		}
+		refusal = policy.CheckConnectionActor(visible, a.Kind == ActorToken && a.Agent, role == RoleDBA)
+		if refusal == nil {
+			refusal = fn(tx)
+		}
+		if refusal == nil {
+			return nil
+		}
+		var pe *policy.Error
+		if !errors.As(refusal, &pe) {
+			return refusal
+		}
+		return audit(ctx, tx, a, AuditEntry{Action: action, ResourceKind: "connection", ResourceID: id(connID), ProjectID: &projectID, TeamID: &teamID, Result: "denied", ErrorCode: pe.Code})
+	})
+	if err != nil {
+		return err
+	}
+	return refusal
 }
