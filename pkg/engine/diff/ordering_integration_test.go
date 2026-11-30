@@ -30,8 +30,8 @@ func TestInlineForeignKeysApply(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Host != "127.0.0.1" || cfg.Port != 55432 {
-				t.Fatal("only the local lab is allowed")
+			if cfg.Host != "127.0.0.1" && cfg.Host != "localhost" && cfg.Host != "::1" {
+				t.Fatal("only a local (loopback) lab is allowed")
 			}
 			ctx := context.Background()
 			admin, err := pgx.ConnectConfig(ctx, cfg)
