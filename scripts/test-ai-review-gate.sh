@@ -3,6 +3,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
 H=1111111111111111111111111111111111111111
+wf="$root/.github/workflows/ai-review.yml"
 # case_ <pass|fail> <name> <file content> <gate args...>; the content is written to $tmp/in (no file when empty and "-").
 case_() { local want="$1" name="$2" content="$3"; shift 3; rm -f "$tmp/in"; [[ "$content" != "-" ]] && printf '%s' "$content" > "$tmp/in"
   bash "$root/scripts/ai-review-gate.sh" "$@" >"$tmp/out" 2>&1; local got=$?
@@ -166,10 +167,52 @@ res "resolver list with spaces" "$(th "$(tn true '{"login":"boss"}' 5),$(tn true
 res "resolvedBy missing" "$(th "$(tn true null 5)")" boss '[]'
 case_ fail "threads not JSON" 'oops' resolved "$tmp/in" boss
 
-# merge_group fails closed until the merge queue is enabled (W6).
-case_ fail "merge group" - merge-group
-mg="$(bash "$root/scripts/ai-review-gate.sh" merge-group 2>&1)"
-if [[ "$mg" == *"merge queue not enabled for ai-review yet"* ]]; then echo "ok   merge group message"; else echo "FAIL merge group message"; fail=1; fi
+# Merge queue (W6/W7): no model call; every PR in the group needs ai-review evidence for its current head SHA.
+# A group is a linear chain of squash commits base -> m1 [-> m2]; each commit is the tip of one gh-readonly-queue ref.
+B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; M1=cccccccccccccccccccccccccccccccccccccccc; M2=dddddddddddddddddddddddddddddddddddddddd
+H2=2222222222222222222222222222222222222222
+qref() { printf 'refs/heads/gh-readonly-queue/main/pr-%s-%s' "$1" "$2"; }
+# grp <head sha> <head_ref> <commits json> <refs json> <pulls json> <evidence json>
+grp() { jq -cn --arg h "$1" --arg hr "$2" --arg b $B --argjson c "$3" --argjson r "$4" --argjson p "$5" --argjson e "$6" \
+  '{event: {head_sha: $h, base_sha: $b, head_ref: $hr, base_ref: "refs/heads/main"},
+    compare: {status: "ahead", behind_by: 0, total_commits: ($c | length), commits: $c}, refs: $r, pulls: $p, evidence: $e}'; }
+cm() { printf '{"sha":"%s","parents":[{"sha":"%s"}]}' "$1" "$2"; }
+rf() { printf '{"ref":"%s","object":{"sha":"%s","type":"commit"}}' "$(qref "$1" "$2")" "$3"; }
+# evidence for PR head $1: one check run with conclusion $2 from a trusted pull_request run
+evd() { printf '{"check_runs":[{"id":11,"name":"ai-review","head_sha":"%s","status":"completed","conclusion":%s,"app":{"slug":"github-actions"},"check_suite":{"id":101}}],"workflow_runs":[%s]}' \
+  "$1" "$2" "$(wr 2 101 ai-review .github/workflows/ai-review.yml pull_request "$1")"; }
+# evm <pr> <evidence json> ...: evidence map keyed by PR number (built by jq: bash 3.2 brace-expands "{a},{b}" in $(...)).
+evm() { jq -cn '[$ARGS.positional | _nwise(2) | {key: .[0], value: (.[1] | fromjson)}] | from_entries' --args "$@"; }
+pls() { jq -cn '[$ARGS.positional | _nwise(3) | {key: .[0], value: {number: (.[0] | tonumber), state: .[2], base: {ref: "main"}, head: {sha: .[1]}}}] | from_entries' --args "$@"; }
+e7="$(evd $H '"success"')"; e7red="$(evd $H '"failure"')"; e9="$(evd $H2 '"success"')"
+one_c="[$(cm $M1 $B)]"; one_r="[$(rf 7 $B $M1)]"; one_p="$(pls 7 $H open)"
+case_ pass "merge group: one PR with green evidence" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: missing evidence" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" '{}')" merge-group "$tmp/in"
+case_ fail "merge group: no ai-review run for the head" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" '{"7":{"check_runs":[],"workflow_runs":[]}}')" merge-group "$tmp/in"
+red="$(jq -c --arg h $H '.check_runs += [{id: 12, name: "ai-review", head_sha: $h, status: "completed", conclusion: "failure", app: {slug: "github-actions"}, check_suite: {id: 102}}]
+  | .workflow_runs += [{id: 3, check_suite_id: 102, name: "ai-review", path: ".github/workflows/ai-review.yml", event: "pull_request_review", head_sha: $h}]' <<<"$e7")"
+case_ fail "merge group: latest ai-review run is red" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" "$(evm 7 "$red")")" merge-group "$tmp/in"
+case_ fail "merge group: evidence for another SHA than the PR head" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$(pls 7 $H2 open)" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: evidence from a merge_group run" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" "$(evm 7 "$(jq -c '.workflow_runs[0].event = "merge_group"' <<<"$e7")")")" merge-group "$tmp/in"
+case_ fail "merge group: input not JSON" 'oops' merge-group "$tmp/in"
+case_ fail "merge group: input missing" - merge-group "$tmp/in"
+case_ fail "merge group: event missing" '{"compare":{},"refs":[],"pulls":{},"evidence":{}}' merge-group "$tmp/in"
+case_ fail "merge group: malformed head_ref" "$(grp $M1 refs/heads/main "$one_c" "$one_r" "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: head_ref names another PR" "$(grp $M1 "$(qref 8 $B)" "$one_c" "$one_r" "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: commit without a queue ref" "$(grp $M1 "$(qref 7 $B)" "$one_c" '[]' "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: chain does not start at base_sha" "$(grp $M1 "$(qref 7 $B)" "[$(cm $M1 $H2)]" "$one_r" "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: merge commit with two parents" "$(grp $M1 "$(qref 7 $B)" "$(jq -cn --arg s $M1 --arg a $B --arg b $H '[{sha: $s, parents: [{sha: $a}, {sha: $b}]}]')" "$one_r" "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: compare is truncated" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" "$(evm 7 "$e7")" | jq -c '.compare.total_commits = 2')" merge-group "$tmp/in"
+case_ fail "merge group: PR closed" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$(pls 7 $H closed)" "$(evm 7 "$e7")")" merge-group "$tmp/in"
+case_ fail "merge group: PR details missing" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" '{}' "$(evm 7 "$e7")")" merge-group "$tmp/in"
+two_c="[$(cm $M1 $B),$(cm $M2 $M1)]"; two_r="[$(rf 7 $B $M1),$(rf 9 $M1 $M2)]"; two_p="$(pls 7 $H open 9 $H2 open)"
+case_ pass "merge group: two PRs, both with green evidence" "$(grp $M2 "$(qref 9 $M1)" "$two_c" "$two_r" "$two_p" "$(evm 7 "$e7" 9 "$e9")")" merge-group "$tmp/in"
+case_ fail "merge group: two PRs, one without evidence" "$(grp $M2 "$(qref 9 $M1)" "$two_c" "$two_r" "$two_p" "$(evm 9 "$e9")")" merge-group "$tmp/in"
+case_ fail "merge group: two PRs, the first one red" "$(grp $M2 "$(qref 9 $M1)" "$two_c" "$two_r" "$two_p" "$(evm 7 "$e7red" 9 "$e9")")" merge-group "$tmp/in"
+case_ fail "merge group: two PRs, a commit without a queue ref" "$(grp $M2 "$(qref 9 $M1)" "$two_c" "[$(rf 9 $M1 $M2)]" "$two_p" "$(evm 7 "$e7" 9 "$e9")")" merge-group "$tmp/in"
+if bash "$root/scripts/ai-review-gate.sh" merge-group >/dev/null 2>&1; then echo "FAIL merge group without an input file passes"; fail=1; else echo "ok   merge group without an input file"; fi
+# The merge_group step in the workflow feeds the gate from the base commit, never calls the model.
+if grep -q '"$gate" merge-group "$t/group.json"' "$wf" && ! grep -q 'merge queue not enabled' "$root/scripts/ai-review-gate.sh"; then echo "ok   merge_group is wired to the merge-group gate"; else echo "FAIL merge_group is not wired to the merge-group gate"; fail=1; fi
 
 # Diff and author family.
 case_ fail "empty diff" $'\n \n' diff "$tmp/in"
@@ -185,7 +228,6 @@ out="$(bash -e -c 't=$(mktemp -d); { echo gate; exit 3; } 2>&1 | tee "$t/g.txt";
 [[ "$out" == 3 ]] && echo "ok   tee wrapper keeps a failing gate status" || { echo "FAIL tee wrapper lost the gate status ($out)"; fail=1; }
 # Workflow wiring (static): the gate step must keep the gate's exit status through the tee pipeline, and the
 # schema handed to the reviewer must not carry a $schema meta reference (the CLI rejects unknown metaschemas).
-wf="$root/.github/workflows/ai-review.yml"
 if grep -q '| tee "$t/gate.txt"; rc=${PIPESTATUS\[0\]}' "$wf" && ! grep -q '| tee "$t/gate.txt" || rc=' "$wf"; then echo "ok   gate exit status survives the tee pipeline"; else echo "FAIL gate exit status is lost in the tee pipeline"; fail=1; fi
 if grep -q 'del(."$schema")' "$wf" && grep -q 'jq -ce .del(."\$schema"). .ai/review-output.schema.json)" || {' "$wf"; then echo "ok   reviewer schema has no \$schema reference"; else echo "FAIL reviewer schema keeps \$schema"; fail=1; fi
 if grep -q '"$gate" resolved "$t/th.json" "$RESOLVERS"' "$wf" && grep -q 'RESOLVERS: ${{ vars.AI_REVIEW_RESOLVERS }}' "$wf" && grep -q 'select(.id as $id | $x\[0\] | index($id) | not)' "$wf"; then echo "ok   maintainer-resolved threads are dropped before the codex gate"; else echo "FAIL resolved threads are not wired into the codex gate"; fail=1; fi

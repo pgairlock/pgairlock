@@ -2,6 +2,7 @@ name: ai-review
 # Cross-family AI review (spec .ai/specs/2026-11-29-delivery-workflow.md, W7–W9). The required check is the `ai-review` job.
 # A PR by a Claude agent is reviewed by the ChatGPT Codex Connector; every other PR is reviewed by Claude here.
 # The verdict comes from scripts/ai-review-gate.sh read from the base commit, never from the model.
+# In the merge queue (merge_group) no model runs: the check passes only on recorded evidence for every PR in the group.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
@@ -132,19 +133,40 @@ jobs:
           RESOLVERS: ${{ vars.AI_REVIEW_RESOLVERS }}
         run: |
           gate=scripts/ai-review-gate.sh; t="$RUNNER_TEMP"; R="$GITHUB_REPOSITORY"
-          evidence() {  # all ai-review check runs for $1 plus the workflow runs they belong to; the current run is excluded
-            if ! { gh api --paginate --slurp "repos/$R/commits/$1/check-runs?check_name=ai-review&filter=all&per_page=100" > "$t/cr.json" \
+          runs() {  # all ai-review check runs for $1 plus the workflow runs they belong to, into $t/runs.json
+            gh api --paginate --slurp "repos/$R/commits/$1/check-runs?check_name=ai-review&filter=all&per_page=100" > "$t/cr.json" \
               && gh api --paginate --slurp "repos/$R/actions/runs?head_sha=$1&per_page=100" > "$t/wr.json" \
               && jq -n --slurpfile c "$t/cr.json" --slurpfile w "$t/wr.json" \
-                '{check_runs: [$c[0][].check_runs[]], workflow_runs: [$w[0][].workflow_runs[]]}' > "$t/runs.json"; }; then
-              echo "ai-review: cannot list check runs for $1"; return 1
-            fi
-            "$gate" evidence "$t/runs.json" "$1" "$GITHUB_RUN_ID"; }
+                '{check_runs: [$c[0][].check_runs[]], workflow_runs: [$w[0][].workflow_runs[]]}' > "$t/runs.json" \
+              || { echo "ai-review: cannot list check runs for $1"; return 1; }; }
+          evidence() { runs "$1" && "$gate" evidence "$t/runs.json" "$1" "$GITHUB_RUN_ID"; }  # the current run is excluded
           {
             case "$EVENT" in
               merge_group)
-                # Fails closed until the merge queue is enabled (W6); then: evidence for every PR head in the group (W7).
-                "$gate" merge-group ;;
+                # W7: no model call. Every PR in the group needs a successful ai-review (pull_request or
+                # pull_request_review run) on its current head SHA; the gate derives the PRs from the queue refs.
+                jq -e '.merge_group | {head_sha, base_sha, head_ref, base_ref}' "$GITHUB_EVENT_PATH" > "$t/event.json" || exit 1
+                mg_base="$(jq -r .base_sha "$t/event.json")"; mg_head="$(jq -r .head_sha "$t/event.json")"
+                mg_branch="$(jq -r '.base_ref | ltrimstr("refs/heads/")' "$t/event.json")"
+                [[ "$mg_base$mg_head" =~ ^[0-9a-f]{80}$ && "$mg_branch" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "ai-review: merge_group event malformed"; exit 1; }
+                gh api "repos/$R/compare/$mg_base...$mg_head" --jq '{status, behind_by, total_commits, commits: [.commits[] | {sha, parents: [.parents[] | {sha}]}]}' > "$t/compare.json" \
+                  && gh api --paginate --slurp "repos/$R/git/matching-refs/heads/gh-readonly-queue/$mg_branch" > "$t/refs.raw.json" \
+                  && jq '[.[][] | {ref, object: {sha: .object.sha}}]' "$t/refs.raw.json" > "$t/refs.json" \
+                  || { echo "ai-review: cannot read the merge group"; exit 1; }
+                echo '{}' > "$t/pulls.json"; echo '{}' > "$t/evidence.json"
+                # Candidate PRs: queue refs that point at a commit of the group (the gate re-checks the whole chain).
+                for n in $(jq -r --slurpfile c "$t/compare.json" '[$c[0].commits[].sha] as $s | .[] | select(.object.sha | IN($s[]))
+                    | .ref | (capture("/pr-(?<n>[1-9][0-9]*)-[0-9a-f]{40}$")? | .n)' "$t/refs.json" | sort -u); do
+                  gh api "repos/$R/pulls/$n" --jq '{number, state, base: {ref: .base.ref}, head: {sha: .head.sha}}' > "$t/pr.json" \
+                    || { echo "ai-review: cannot read PR #$n"; exit 1; }
+                  runs "$(jq -r .head.sha "$t/pr.json")" || exit 1
+                  jq --arg n "$n" --slurpfile p "$t/pr.json" '.[$n] = $p[0]' "$t/pulls.json" > "$t/x.json" && mv "$t/x.json" "$t/pulls.json"
+                  jq --arg n "$n" --slurpfile e "$t/runs.json" '.[$n] = $e[0]' "$t/evidence.json" > "$t/x.json" && mv "$t/x.json" "$t/evidence.json"
+                done
+                jq -n --slurpfile e "$t/event.json" --slurpfile c "$t/compare.json" --slurpfile r "$t/refs.json" \
+                  --slurpfile p "$t/pulls.json" --slurpfile v "$t/evidence.json" \
+                  '{event: $e[0], compare: $c[0], refs: $r[0], pulls: $p[0], evidence: $v[0]}' > "$t/group.json" || exit 1
+                "$gate" merge-group "$t/group.json" ;;
               *)
                 if [[ "$FAMILY" == claude ]]; then
                   # Codex puts its P0-P3 badges in inline comments: keep each review's comment bodies as .inline and

@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group: # required checks must also run on the merge queue's commit (W6)
 permissions:
   contents: read
 concurrency:
@@ -54,6 +55,7 @@ jobs:
   spike:
     # Informational only: timing assertions depend on runner load. Not a required check.
     name: spike (informational)
+    if: github.event_name != 'merge_group' # not a required check; keep the queue fast
     runs-on: ubuntu-latest
     continue-on-error: true
     services:
