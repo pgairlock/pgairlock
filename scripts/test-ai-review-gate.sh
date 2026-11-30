@@ -173,7 +173,7 @@ B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; M1=ccccccccccccccccccccccccccccccccc
 H2=2222222222222222222222222222222222222222
 qref() { printf 'refs/heads/gh-readonly-queue/main/pr-%s-%s' "$1" "$2"; }
 # grp <head sha> <head_ref> <commits json> <refs json> <pulls json> <evidence json>
-grp() { jq -cn --arg h "$1" --arg hr "$2" --arg b $B --argjson c "$3" --argjson r "$4" --argjson p "$5" --argjson e "$6" \
+grp() { fixture jq -cn --arg h "$1" --arg hr "$2" --arg b $B --argjson c "$3" --argjson r "$4" --argjson p "$5" --argjson e "$6" \
   '{event: {head_sha: $h, base_sha: $b, head_ref: $hr, base_ref: "refs/heads/main"},
     compare: {status: "ahead", behind_by: 0, total_commits: ($c | length), commits: $c}, refs: $r, pulls: $p, evidence: $e}'; }
 cm() { printf '{"sha":"%s","parents":[{"sha":"%s"}]}' "$1" "$2"; }
@@ -182,8 +182,12 @@ rf() { printf '{"ref":"%s","object":{"sha":"%s","type":"commit"}}' "$(qref "$1" 
 evd() { printf '{"check_runs":[{"id":11,"name":"ai-review","head_sha":"%s","status":"completed","conclusion":%s,"app":{"slug":"github-actions"},"check_suite":{"id":101}}],"workflow_runs":[%s]}' \
   "$1" "$2" "$(wr 2 101 ai-review .github/workflows/ai-review.yml pull_request "$1")"; }
 # evm <pr> <evidence json> ...: evidence map keyed by PR number (built by jq: bash 3.2 brace-expands "{a},{b}" in $(...)).
-evm() { jq -cn '[$ARGS.positional | _nwise(2) | {key: .[0], value: (.[1] | fromjson)}] | from_entries' --args "$@"; }
-pls() { jq -cn '[$ARGS.positional | _nwise(3) | {key: .[0], value: {number: (.[0] | tonumber), state: .[2], base: {ref: "main"}, head: {sha: .[1]}}}] | from_entries' --args "$@"; }
+# No _nwise: it is a jq-internal helper that jq 1.8 removed. A fixture that fails to build marks the run as failed, so a
+# fail case cannot pass on an empty input.
+fixture() { "$@" || { echo "FAIL fixture: $*" >&2; touch "$tmp/fixture-error"; }; }
+evm() { fixture jq -cn '$ARGS.positional as $a | [range(0; $a | length; 2) | {key: $a[.], value: ($a[. + 1] | fromjson)}] | from_entries' --args "$@"; }
+pls() { fixture jq -cn '$ARGS.positional as $a | [range(0; $a | length; 3)
+  | {key: $a[.], value: {number: ($a[.] | tonumber), state: $a[. + 2], base: {ref: "main"}, head: {sha: $a[. + 1]}}}] | from_entries' --args "$@"; }
 e7="$(evd $H '"success"')"; e7red="$(evd $H '"failure"')"; e9="$(evd $H2 '"success"')"
 one_c="[$(cm $M1 $B)]"; one_r="[$(rf 7 $B $M1)]"; one_p="$(pls 7 $H open)"
 case_ pass "merge group: one PR with green evidence" "$(grp $M1 "$(qref 7 $B)" "$one_c" "$one_r" "$one_p" "$(evm 7 "$e7")")" merge-group "$tmp/in"
@@ -246,4 +250,5 @@ chk "contents: read" '^  contents: read$'
 chk "re-runs the ai-review workflow" 'gh run list .*--workflow ai-review\.yml --commit'
 if [[ -f "$rr" ]] && [[ "$(grep -cE '^  [a-z-]+: (read|write|none)$' "$rr")" == 3 ]] && ! grep -qE 'pull_request\.head|refs/pull|github\.head_ref' "$rr"; then
   echo "ok   rerun workflow: no other permission, nothing from the PR checked out"; else echo "FAIL rerun workflow: extra permission or PR ref"; fail=1; fi
+if [[ -e "$tmp/fixture-error" ]]; then echo "FAIL a test fixture did not build"; fail=1; fi
 exit $fail
