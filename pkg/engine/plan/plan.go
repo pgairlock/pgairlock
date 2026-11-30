@@ -159,16 +159,18 @@ func (p Plan) Subjects() []string {
 // NewTables returns the tables an understood CREATE TABLE of the file creates
 // (not IF NOT EXISTS, not temporary) before any earlier statement names them:
 // they do not exist before the file runs, so nothing of them can be measured
-// before the migration.
+// before the migration. A statement whose relation removals the plan does not
+// enumerate (invalidatesTables) may remove a pre-migration table under any
+// name, so no create after it counts; creates before it still do (their
+// success already proved the table did not exist before the file).
 func (p Plan) NewTables() []string {
 	seen := map[string]bool{}
 	var out []string
+	invalidated := false
 	for _, s := range p.Statements {
-		if invalidatesTables(s.Statement) {
-			return nil
-		}
+		invalidated = invalidated || invalidatesTables(s.Statement)
 		ct := s.Create
-		if s.Kind == parse.KindCreateTable && ct != nil && !ct.IfNotExists && !ct.Temp && ct.Unsupported == "" && !s.Unknown && !seen[s.Table] {
+		if !invalidated && s.Kind == parse.KindCreateTable && ct != nil && !ct.IfNotExists && !ct.Temp && ct.Unsupported == "" && !s.Unknown && !seen[s.Table] {
 			out = append(out, s.Table)
 		}
 		seen[s.Table] = true

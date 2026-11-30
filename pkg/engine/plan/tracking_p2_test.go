@@ -46,8 +46,14 @@ func TestIndirectRemovalInvalidatesNewTables(t *testing.T) {
 	for _, removal := range []string{"DROP SCHEMA app CASCADE;", "DROP OWNED BY app;", "ALTER TABLE app.notes SET SCHEMA archive;"} {
 		for _, prefix := range []string{"", "CREATE TABLE app.notes (id int);"} {
 			p := Build(parse.ParseFile("V.sql", prefix+removal+"CREATE TABLE app.notes (id int); UPDATE app.notes SET id = 1; CREATE INDEX idx ON app.notes (id);"))
-			if got := p.NewTables(); len(got) != 0 {
-				t.Errorf("%s: new tables %v", removal, got)
+			// Only a create before the removal proves the table new: the
+			// create after it may recreate a pre-migration table.
+			var want []string
+			if prefix != "" {
+				want = []string{"app.notes"}
+			}
+			if got := p.NewTables(); !slices.Equal(got, want) {
+				t.Errorf("%s (prefix %q): new tables %v, want %v", removal, prefix, got, want)
 			}
 			s := p.Statements[len(p.Statements)-1]
 			if s.NewTable || !slices.Contains(s.Subjects, "app.notes") {
@@ -99,6 +105,17 @@ func TestCreateTableNamedConstraints(t *testing.T) {
 		s := Build(parse.ParseFile("V.sql", create+"ALTER TABLE public.orders DROP CONSTRAINT c;")).Statements[1]
 		if !s.Unknown {
 			t.Errorf("%s: uncertain constraint resolved", create)
+		}
+	}
+}
+
+// An unmodeled statement (INSERT parses as other) after a create does not
+// undo what the create proved: the table did not exist before the file.
+func TestNewTablesSurviveLaterUnmodeledStatement(t *testing.T) {
+	sql := "SET lock_timeout = '50ms'; CREATE TABLE public.t (id int PRIMARY KEY, v text); INSERT INTO public.t VALUES (1, 'a'); UPDATE public.t SET v = upper(v); CREATE TABLE public.u (id int);"
+	for _, o := range []Options{{}, {PublicSearchPath: true}} {
+		if got := BuildWith(parse.ParseFile("V.sql", sql), o).NewTables(); !slices.Equal(got, []string{"public.t"}) {
+			t.Errorf("%+v: new tables %v, want [public.t]", o, got)
 		}
 	}
 }
