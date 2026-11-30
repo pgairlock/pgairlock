@@ -76,6 +76,20 @@ describe("verdictReasons headline comes from the verdict", () => {
     expect(measuredVsBudget(p, p.invariants[0]!)).toBeNull();
   });
 
+  it("an invariant without a subject measures every table, still by its own probe (as checkBudget)", () => {
+    const p = structuredClone(P.red);
+    const base = p.observations.find((o) => o.id === "O-7")!;
+    p.observations.push(
+      { ...base, id: "O-20", probe: "read", value: 9000 }, // read probe: never a write stall
+      { ...base, id: "O-21", subject: "public.other", value: 1700 }, // another table: applies
+    );
+    p.invariants[0]!.id = "write_stall_budget";
+    p.invariants[0]!.evidence = ["O-7", "O-20", "O-21"];
+    expect(measuredVsBudget(p, p.invariants[0]!)).toBe("write stall 1,700 ms vs budget 200 ms");
+    p.invariants[0]!.evidence = ["O-20"];
+    expect(measuredVsBudget(p, p.invariants[0]!)).toBeNull();
+  });
+
   it("an optional broken invariant is shown as a warning", () => {
     const p = structuredClone(P.green);
     p.invariants.push({ id: "lock_wait_budget.public.x", required: false, status: "broken", evidence: ["O-1"] });

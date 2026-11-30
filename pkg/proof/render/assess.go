@@ -27,8 +27,9 @@ func budgetLabel(kind string) string {
 	return strings.ReplaceAll(strings.TrimSuffix(kind, "_budget"), "_", " ")
 }
 
+// applicable mirrors proof.checkBudget: an empty invariant subject matches observations on any table.
 func applicable(kind, subject string, o proof.Observation) bool {
-	if o.Subject != subject {
+	if subject != "" && o.Subject != subject {
 		return false
 	}
 	switch kind {

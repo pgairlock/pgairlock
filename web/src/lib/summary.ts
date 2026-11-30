@@ -28,9 +28,9 @@ function requiredChecks(proof: Proof): { invariants: string[]; attacks: string[]
   return { invariants: [...invariants], attacks: [...attacks] };
 }
 
-/** True when observation o is compared to the budget of invariant kind on subject (pkg/proof/render applicable). */
+/** True when observation o is compared to the budget of invariant kind on subject (pkg/proof/render applicable). An empty subject matches any table, as checkBudget does. */
 function applies(kind: string, subject: string, o: Observation): boolean {
-  if (o.subject !== subject) return false;
+  if (subject !== "" && o.subject !== subject) return false;
   if (kind === "read_stall_budget") return o.type === "probe_stall_ms" && o.probe === "read";
   if (kind === "write_stall_budget") return o.type === "probe_stall_ms" && o.probe === "write";
   return o.type.endsWith("_ms");
