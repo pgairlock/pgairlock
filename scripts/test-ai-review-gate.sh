@@ -247,7 +247,7 @@ chk "only completed states re-run" 'status.:.completed'
 chk "actions: write" '^  actions: write$'
 chk "pull-requests: read" '^  pull-requests: read$'
 chk "contents: read" '^  contents: read$'
-chk "re-runs the ai-review workflow" 'gh run list .*--workflow ai-review\.yml --commit'
+chk "re-runs every failed ai-review run on the head" 'gh run list .*--workflow ai-review\.yml --commit .*--limit 20'
 if [[ -f "$rr" ]] && [[ "$(grep -cE '^  [a-z-]+: (read|write|none)$' "$rr")" == 3 ]] && ! grep -qE 'pull_request\.head|refs/pull|github\.head_ref' "$rr"; then
   echo "ok   rerun workflow: no other permission, nothing from the PR checked out"; else echo "FAIL rerun workflow: extra permission or PR ref"; fail=1; fi
 if [[ -e "$tmp/fixture-error" ]]; then echo "FAIL a test fixture did not build"; fail=1; fi

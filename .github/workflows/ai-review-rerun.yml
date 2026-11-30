@@ -35,10 +35,14 @@ jobs:
           head="$(jq -r .head.sha <<<"$pr")"; author="$(jq -r .user.login <<<"$pr")"
           family="$(scripts/ai-review-gate.sh family "$author")"
           [[ "$family" == claude ]] || { echo "author family $family: ai-review does not read Codex comments"; exit 0; }
-          id="$(gh run list -R "$R" --workflow ai-review.yml --commit "$head" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          [[ -n "$id" ]] || { echo "::notice::no ai-review run for $head yet; it reads the state comment when it runs"; exit 0; }
-          gh run watch -R "$R" "$id" >/dev/null 2>&1 || true # only a finished run can be re-run
-          conclusion="$(gh run view -R "$R" "$id" --json conclusion --jq .conclusion)"
-          [[ "$conclusion" != success ]] || { echo "ai-review run $id for $head already passed"; exit 0; }
-          echo "re-running the failed jobs of ai-review run $id ($conclusion) for $head"
-          gh run rerun -R "$R" "$id" --failed
+          # Every ai-review run on this head counts as a separate required check run (pull_request and
+          # pull_request_review events), so re-run every one that did not pass, not only the latest.
+          ids="$(gh run list -R "$R" --workflow ai-review.yml --commit "$head" --limit 20 --json databaseId --jq '.[].databaseId')"
+          [[ -n "$ids" ]] || { echo "::notice::no ai-review run for $head yet; it reads the state comment when it runs"; exit 0; }
+          for id in $ids; do
+            gh run watch -R "$R" "$id" >/dev/null 2>&1 || true # only a finished run can be re-run
+            conclusion="$(gh run view -R "$R" "$id" --json conclusion --jq .conclusion)"
+            [[ "$conclusion" != success ]] || { echo "ai-review run $id for $head already passed"; continue; }
+            echo "re-running the failed jobs of ai-review run $id ($conclusion) for $head"
+            gh run rerun -R "$R" "$id" --failed || echo "::warning::could not re-run ai-review run $id"
+          done
