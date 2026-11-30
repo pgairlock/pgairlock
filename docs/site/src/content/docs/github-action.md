@@ -32,22 +32,32 @@ jobs:
     env:
       PGAIRLOCK_LAB_DSN: postgres://postgres:lab@localhost:5432/postgres?sslmode=disable
       PGAIRLOCK_LAB_PORT: "5432"
-      PGAIRLOCK_TEMPLATE: pgairlock_golden
+      PGAIRLOCK_TEMPLATE: myapp_tpl
     steps:
       - uses: actions/checkout@<sha>   # pin by SHA
         with:
           fetch-depth: 0
-      - name: Prepare the lab template
+      - name: Install pgairlock   # release binary, verified against checksums.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          psql "$PGAIRLOCK_LAB_DSN" -c 'CREATE DATABASE pgairlock_golden'
-          psql "postgres://postgres:lab@localhost:5432/pgairlock_golden" -f lab/template.sql
-          psql "$PGAIRLOCK_LAB_DSN" -c 'ALTER DATABASE pgairlock_golden IS_TEMPLATE true ALLOW_CONNECTIONS false'
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          gh release download v0.1.1 -R pgairlock/pgairlock -p pgairlock_0.1.1_linux_amd64.tar.gz -p checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          tar -xzf pgairlock_0.1.1_linux_amd64.tar.gz pgairlock
+      - name: Lab roles on the service
+        run: '"$RUNNER_TEMP/bin/pgairlock" lab init --rows 100000'
+      - name: Your template
+        run: |
+          psql "$PGAIRLOCK_LAB_DSN" -c 'CREATE DATABASE myapp_tpl'
+          psql "postgres://postgres:lab@localhost:5432/myapp_tpl" -f lab/template.sql   # schema + fixture data + sentinel rows (id = 0)
+          psql "$PGAIRLOCK_LAB_DSN" -c 'ALTER DATABASE myapp_tpl IS_TEMPLATE true ALLOW_CONNECTIONS false'
       - name: Changed migrations
         id: changed
         run: echo "files=$(git diff --name-only --diff-filter=AM "origin/${GITHUB_BASE_REF}...HEAD" -- 'migrations/*.sql' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - uses: pgairlock/pgairlock/action@<sha>   # pin by SHA
         with:
-          version: v0.1.0
+          binary-path: ${{ runner.temp }}/bin/pgairlock
           files: ${{ steps.changed.outputs.files }}
           pg-version: "17"
           fail-on: red             # red | amber | never
@@ -58,7 +68,7 @@ jobs:
 | Input | Default | Meaning |
 |---|---|---|
 | `binary-path` | — | Executable built earlier in the job; takes precedence over `version`. |
-| `version` | — | Release tag; the archive is verified against `checksums.txt`. |
+| `version` | — | Release tag (for example `v0.1.1`) to download for the runner (Linux or macOS, amd64 or arm64); the archive is verified against `checksums.txt`. |
 | `files` | — | Changed migration files (no glob expansion). |
 | `pattern` | `migrations/**/*.sql` | Bash globstar pattern when `files` is empty. |
 | `pg-version` | `17` | Expected Postgres major version of the lab. |
@@ -68,5 +78,7 @@ jobs:
 | `artifact-name` | `pgairlock-proof` | Unique per run when the action runs more than once in a job. |
 
 Outputs: `exit-code`, `verdict`, `out-dir`.
+
+Set `binary-path` or `version`; with neither, the action fails. `pgairlock lab init` creates the least-privilege lab roles and must run before the action, so the example installs the release binary in a step and passes `binary-path`. Use `version` when the lab roles and their config file are prepared another way.
 
 v0.1 rehearses one forward migration per run (plus its `U…` undo file). Fork pull requests get the analysis and artifacts, but no comment and no SARIF upload (read-only token). All inputs reach the action's scripts through environment variables.
