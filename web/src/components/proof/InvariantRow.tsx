@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import type { Invariant } from "@/schema";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { InvariantStatusBadge } from "./StatusBadge";
@@ -9,7 +10,7 @@ export function InvariantRow({ invariant }: { invariant: Invariant }) {
       <TableCell>
         <InvariantStatusBadge status={invariant.status} />
       </TableCell>
-      <TableCell className="font-mono text-xs break-all">{invariant.id}</TableCell>
+      <TableCell className="font-mono text-xs break-all">{displayText(invariant.id)}</TableCell>
       <TableCell>{invariant.required ? "Required" : "Optional"}</TableCell>
       <TableCell className="font-mono tabular-nums">
         {invariant.budget_ms !== undefined ? `${invariant.budget_ms} ms` : "—"}

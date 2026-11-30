@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/pgairlock/pgairlock/pkg/llm/sanitize"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -29,13 +28,14 @@ var mdEscaper = strings.NewReplacer(
 // Text neutralizes invisible controls, escapes untrusted text for Markdown,
 // and keeps it on one line. Reports may contain notes not sanitized upstream.
 func Text(s string) string {
-	clean, _ := sanitize.Text("", s)
+	clean := displayText(s)
 	return mdEscaper.Replace(clean)
 }
 
 // code renders untrusted text as an inline code span. Backticks cannot close the span
 // because the fence is longer than any backtick run inside; @ cannot mention inside code.
 func code(s string) string {
+	s = displayText(s)
 	s = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "|", "\\|").Replace(s)
 	fence := "`"
 	for strings.Contains(s, fence) {
@@ -168,7 +168,7 @@ func Markdown(p proof.Proof) string {
 	}
 
 	w("\nProof %s · manifest %s\n", code(ShortSHA(p.ProofDigest)), code(ShortSHA(p.ManifestSHA)))
-	return b.String()
+	return displayText(b.String())
 }
 
 // SplitReport splits a code-generated report "<tried>, expected <y>, got|but <z>." into its parts.

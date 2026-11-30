@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 
@@ -55,7 +56,7 @@ export function ConfirmDialog({ title, children, confirmLabel, onConfirm, onCanc
         }}
       >
         <h2 id={titleId} className="text-lg font-semibold">
-          {title}
+          {displayText(title)}
         </h2>
         <p id={descId} className="text-sm">
           {children}
@@ -63,7 +64,7 @@ export function ConfirmDialog({ title, children, confirmLabel, onConfirm, onCanc
         {body}
         {error && (
           <p role="alert" className="rounded-md border border-red-border bg-red-bg p-2 text-sm text-red-fg">
-            {error}
+            {displayText(error)}
           </p>
         )}
         <div className="flex justify-end gap-2">
@@ -81,7 +82,7 @@ export function ConfirmDialog({ title, children, confirmLabel, onConfirm, onCanc
                 .finally(() => setBusy(false));
             }}
           >
-            {confirmLabel}
+            {displayText(confirmLabel)}
           </Button>
         </div>
       </div>

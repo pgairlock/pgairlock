@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useId } from "react";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import type { ActionState } from "@/lib/decision";
@@ -26,7 +27,7 @@ export function GuardedButton({ state, onClick, children, ...props }: ButtonProp
       </Button>
       {!state.enabled && (
         <span id={reasonId} className="text-xs text-muted-foreground">
-          {state.reason}
+          {displayText(state.reason)}
         </span>
       )}
     </span>

@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -48,7 +49,7 @@ function ViewerSwitch({ current }: { current: FixtureViewerKey }) {
       >
         {Object.entries(fixtureViewers).map(([k, v]) => (
           <option key={k} value={k}>
-            {v.name}
+            {displayText(v.name)}
           </option>
         ))}
       </select>
@@ -99,7 +100,7 @@ export function Layout({ children, viewerKey }: { children: ReactNode; viewerKey
             </Link>
           </nav>
           <div className="flex items-center gap-3">
-            {fixtureMode ? <ViewerSwitch current={viewerKey} /> : me.data && <span className="text-xs text-muted-foreground">{me.data.name}</span>}
+            {fixtureMode ? <ViewerSwitch current={viewerKey} /> : me.data && <span className="text-xs text-muted-foreground">{displayText(me.data.name)}</span>}
             <ThemeToggle />
             {!fixtureMode && <SignOut />}
           </div>

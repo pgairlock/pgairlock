@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/api/context";
@@ -18,7 +19,7 @@ function Section({ id, title, children }: { id: string; title: string; children:
   return (
     <section aria-labelledby={id} className="space-y-3">
       <h2 id={id} className="text-lg font-semibold">
-        {title}
+        {displayText(title)}
       </h2>
       {children}
     </section>
@@ -65,20 +66,20 @@ function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer 
                 <TableRow key={c.request.id}>
                   <TableCell>
                     <a className={`${link} font-medium`} href={`${basepath}/changes/${c.request.id}`}>
-                      <span className="font-mono">{c.request.id}</span> {c.request.title}
+                      <span className="font-mono">{displayText(c.request.id)}</span> {displayText(c.request.title)}
                     </a>
                   </TableCell>
                   <TableCell>
                     <ChangeStatusBadge status={c.request.status} />
                   </TableCell>
-                  <TableCell>{c.author_label}</TableCell>
+                  <TableCell>{displayText(c.author_label)}</TableCell>
                   <TableCell>
                     {edit.enabled ? (
-                      <a className={`${link} text-sm`} href={`${basepath}/changes/${c.request.id}/edit`} aria-label={`Edit ${c.request.id}`}>
+                      <a className={`${link} text-sm`} href={`${basepath}/changes/${c.request.id}/edit`} aria-label={displayText(`Edit ${c.request.id}`)}>
                         Edit
                       </a>
                     ) : (
-                      <span className="text-xs text-muted-foreground">{edit.reason}</span>
+                      <span className="text-xs text-muted-foreground">{displayText(edit.reason)}</span>
                     )}
                   </TableCell>
                   <TableCell>
@@ -86,7 +87,7 @@ function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer 
                       size="sm"
                       variant="destructive"
                       state={del}
-                      aria-label={`Delete ${c.request.id}`}
+                      aria-label={displayText(`Delete ${c.request.id}`)}
                       onClick={() => setDeleting({ id: c.request.id, version: c.version })}
                     >
                       Delete
@@ -100,7 +101,7 @@ function ChangesSection({ project, viewer }: { project: Project; viewer: Viewer 
       )}
       {deleting && (
         <ConfirmDialog
-          title={`Delete ${deleting.id}?`}
+          title={displayText(`Delete ${deleting.id}?`)}
           confirmLabel="Delete draft"
           onCancel={() => setDeleting(null)}
           onConfirm={async () => {
@@ -129,7 +130,7 @@ function ConnectionEditDialog({ conn, onCancel, onSave }: { conn: Connection; on
   const [sysId, setSysId] = useState(conn.system_identifier ?? "");
   return (
     <ConfirmDialog
-      title={`Edit connection ${conn.env}`}
+      title={displayText(`Edit connection ${conn.env}`)}
       confirmLabel="Save connection"
       destructive={false}
       onCancel={onCancel}
@@ -163,7 +164,7 @@ function ConnectionEditDialog({ conn, onCancel, onSave }: { conn: Connection; on
         </div>
       }
     >
-      The current DSN is {conn.dsn_masked}. Renaming the environment keeps its approvals; a new DSN revokes the live ones.
+      The current DSN is {displayText(conn.dsn_masked)}. Renaming the environment keeps its approvals; a new DSN revokes the live ones.
     </ConfirmDialog>
   );
 }
@@ -218,16 +219,16 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
           <TableBody>
             {q.data.map((c) => (
               <TableRow key={c.id}>
-                <TableCell>{c.env}</TableCell>
-                <TableCell>{kinds.find((k) => k.value === c.kind)?.label ?? c.kind}</TableCell>
-                <TableCell className="font-mono text-xs">{c.dsn_masked}</TableCell>
-                <TableCell className="font-mono text-xs">{c.system_identifier ?? "—"}</TableCell>
+                <TableCell>{displayText(c.env)}</TableCell>
+                <TableCell>{displayText(kinds.find((k) => k.value === c.kind)?.label ?? c.kind)}</TableCell>
+                <TableCell className="font-mono text-xs">{displayText(c.dsn_masked)}</TableCell>
+                <TableCell className="font-mono text-xs">{displayText(c.system_identifier ?? "—")}</TableCell>
                 <TableCell>
                   <div className="flex flex-wrap gap-2">
-                    <GuardedButton size="sm" variant="outline" state={allowed} aria-label={`Edit connection ${c.env}`} onClick={() => setDialog({ kind: "edit", conn: c })}>
+                    <GuardedButton size="sm" variant="outline" state={allowed} aria-label={displayText(`Edit connection ${displayText(c.env)}`)} onClick={() => setDialog({ kind: "edit", conn: c })}>
                       Edit
                     </GuardedButton>
-                    <GuardedButton size="sm" variant="destructive" state={allowed} aria-label={`Delete connection ${c.env}`} onClick={() => setDialog({ kind: "delete", conn: c })}>
+                    <GuardedButton size="sm" variant="destructive" state={allowed} aria-label={displayText(`Delete connection ${displayText(c.env)}`)} onClick={() => setDialog({ kind: "delete", conn: c })}>
                       Delete
                     </GuardedButton>
                   </div>
@@ -239,7 +240,7 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
       )}
       {dialog?.kind === "delete" && (
         <ConfirmDialog
-          title={`Delete connection ${dialog.conn.env}?`}
+          title={displayText(`Delete connection ${dialog.conn.env}?`)}
           confirmLabel="Delete connection"
           onCancel={() => setDialog(null)}
           onConfirm={async () => {
@@ -306,13 +307,13 @@ function ConnectionsSection({ project, viewer }: { project: Project; viewer: Vie
         </div>
         {error && (
           <div className="md:col-span-2">
-            <Alert>{error}</Alert>
+            <Alert>{displayText(error)}</Alert>
           </div>
         )}
       </form>
       {notice && (
         <p role="status" className="text-sm">
-          {notice}
+          {displayText(notice)}
         </p>
       )}
     </Section>
@@ -326,7 +327,7 @@ function BudgetRow({ budget, editable, onSave, onDelete }: { budget: Budget; edi
   const [value, setValue] = useState(String(budget.budget_ms));
   return (
     <TableRow>
-      <TableCell className="font-mono text-xs">{budget.invariant}</TableCell>
+      <TableCell className="font-mono text-xs">{displayText(budget.invariant)}</TableCell>
       <TableCell>
         {editable ? (
           <form
@@ -337,13 +338,13 @@ function BudgetRow({ budget, editable, onSave, onDelete }: { budget: Budget; edi
             }}
           >
             <label htmlFor={id} className="sr-only">
-              {`Budget for ${budget.invariant} (ms)`}
+              {displayText(`Budget for ${budget.invariant} (ms)`)}
             </label>
             <Input id={id} type="number" min={0} step={1} className="w-28 font-mono" value={value} onChange={(e) => setValue(e.target.value)} />
-            <GuardedButton type="submit" size="sm" variant="outline" state={{ enabled: true }} aria-label={`Save budget for ${budget.invariant}`}>
+            <GuardedButton type="submit" size="sm" variant="outline" state={{ enabled: true }} aria-label={displayText(`Save budget for ${budget.invariant}`)}>
               Save
             </GuardedButton>
-            <GuardedButton type="button" size="sm" variant="destructive" state={{ enabled: true }} aria-label={`Delete budget for ${budget.invariant}`} onClick={onDelete}>
+            <GuardedButton type="button" size="sm" variant="destructive" state={{ enabled: true }} aria-label={displayText(`Delete budget for ${budget.invariant}`)} onClick={onDelete}>
               Delete
             </GuardedButton>
           </form>
@@ -429,7 +430,7 @@ function BudgetsSection({ project, viewer }: { project: Project; viewer: Viewer 
           <Select id={`${id}-kind`} value={kind} disabled={!allowed.enabled} onChange={(e) => setKind(e.target.value as (typeof budgetKinds)[number])}>
             {budgetKinds.map((k) => (
               <option key={k} value={k}>
-                {k}
+                {displayText(k)}
               </option>
             ))}
           </Select>
@@ -448,10 +449,10 @@ function BudgetsSection({ project, viewer }: { project: Project; viewer: Viewer 
           </GuardedButton>
         </div>
       </form>
-      {error && <Alert>{error}</Alert>}
+      {error && <Alert>{displayText(error)}</Alert>}
       {deleting && (
         <ConfirmDialog
-          title={`Delete budget ${deleting}?`}
+          title={displayText(`Delete budget ${deleting}?`)}
           confirmLabel="Delete budget"
           onCancel={() => setDeleting(null)}
           onConfirm={async () => {
@@ -495,7 +496,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   if (!p.data || !me.data) return <p className="text-sm text-muted-foreground">Loading…</p>;
   return (
     <div className="space-y-8">
-      <h1 className="text-xl font-semibold">{p.data.name}</h1>
+      <h1 className="text-xl font-semibold">{displayText(p.data.name)}</h1>
       <ChangesSection project={p.data} viewer={me.data} />
       <ConnectionsSection project={p.data} viewer={me.data} />
       <BudgetsSection project={p.data} viewer={me.data} />
@@ -515,9 +516,9 @@ export function ProjectsPage() {
         {q.data?.map((p) => (
           <li key={p.id} className="flex flex-wrap items-center gap-4 text-sm">
             <a className={`${link} font-medium`} href={`${basepath}/projects/${p.id}`}>
-              {p.name}
+              {displayText(p.name)}
             </a>
-            <a className={link} href={`${basepath}/projects/${p.id}/changes/new`} aria-label={`New change request in ${p.name}`}>
+            <a className={link} href={`${basepath}/projects/${p.id}/changes/new`} aria-label={displayText(`New change request in ${p.name}`)}>
               New change request
             </a>
           </li>

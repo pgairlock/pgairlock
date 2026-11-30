@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useEffect, useId, useRef, useState } from "react";
 import type { DecisionAction, DecisionRequest, DecisionResult, Environment, Viewer } from "@/api/types";
 import type { ChangeStatus, Proof } from "@/schema";
@@ -168,7 +169,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
               </Button>
               {!s.enabled && (
                 <p id={reasonId} className="mt-1 text-xs text-muted-foreground">
-                  {s.reason}
+                  {displayText(s.reason)}
                 </p>
               )}
             </div>
@@ -181,7 +182,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
           ref={confirmRef}
           tabIndex={-1}
           role="group"
-          aria-label={`Confirm: ${actionLabel[snap.action]}`}
+          aria-label={displayText(`Confirm: ${actionLabel[snap.action]}`)}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
           }}
@@ -190,17 +191,17 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
           <p className="text-sm font-semibold">You are about to: {actionLabel[snap.action]}</p>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
             <dt>Change</dt>
-            <dd className="font-mono">{snap.change_id}</dd>
+            <dd className="font-mono">{displayText(snap.change_id)}</dd>
             <dt>Version</dt>
             <dd>{snap.version}</dd>
             <dt>Verdict</dt>
             <dd>{verdictStatus[snap.verdict].long}</dd>
             <dt>Proof digest</dt>
-            <dd className="font-mono break-all">{snap.proof_digest}</dd>
+            <dd className="font-mono break-all">{displayText(snap.proof_digest)}</dd>
             <dt>Manifest</dt>
-            <dd className="font-mono break-all">{snap.manifest_sha}</dd>
+            <dd className="font-mono break-all">{displayText(snap.manifest_sha)}</dd>
             <dt>Environment</dt>
-            <dd>{envName}</dd>
+            <dd>{displayText(envName)}</dd>
           </dl>
           {needsEnv && (
             <div className="space-y-1">
@@ -208,7 +209,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
               <Select id={`${baseId}-env`} value={env} onChange={(e) => setEnv(e.target.value)}>
                 {environments.map((e) => (
                   <option key={e.id} value={e.id}>
-                    {e.name}
+                    {displayText(e.name)}
                   </option>
                 ))}
               </Select>
@@ -223,7 +224,7 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
             </div>
           )}
           <div className="space-y-1">
-            <Label htmlFor={`${baseId}-typed`}>Type {snap.change_id} to confirm</Label>
+            <Label htmlFor={`${baseId}-typed`}>Type {displayText(snap.change_id)} to confirm</Label>
             <Input
               id={`${baseId}-typed`}
               value={typed}
@@ -243,11 +244,11 @@ export function DecisionPanel({ viewer, change, proof, environments, onDecide }:
       )}
 
       <div role="status" className="mt-3 text-sm">
-        {notice && <p className="text-amber-fg">{notice}</p>}
-        {result?.ok && <p>Decision recorded: {result.status?.replace(/_/g, " ")}.</p>}
+        {notice && <p className="text-amber-fg">{displayText(notice)}</p>}
+        {result?.ok && <p>Decision recorded: {displayText(result.status?.replace(/_/g, " "))}.</p>}
         {result && !result.ok && (
           <p className="text-red-fg">
-            {result.error?.code}: {result.error?.message}
+            {displayText(result.error?.code)}: {displayText(result.error?.message)}
           </p>
         )}
       </div>
