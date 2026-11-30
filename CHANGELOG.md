@@ -2,6 +2,24 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- **load:** Deterministic open-loop replayer for the declared workload (#196)
+- **rehearse:** Replay the declared workload during the performance trial (#197)
+
+### Fixed
+
+- **plan, lint:** Forget owners after an unresolved rename; PK nullability in the PGA001 fix text; audit of #140 follow-ups (#206)
+
+### Maintenance
+
+- **ci:** Merge queue — required checks run on merge_group, ai-review checks each PR's evidence (#199)
+- **ai-review:** Re-run every failed ai-review run on the head (#205)
+- **ci:** Maintainer-dispatched golden-regen workflow (#207)
+- **ai-review:** Blind review inputs and a round-limit stop rule (#208)
+
 ## [0.1.3] - 2026-11-30
 
 ### Fixed
