@@ -144,3 +144,25 @@ func TestRehearse_ReplaySeesPlainIndexStall(t *testing.T) {
 		t.Fatalf("SHARE does not block reads, yet %v replayed reads failed", e)
 	}
 }
+
+// An INSERT that leaves the bigserial id to its default calls nextval on the
+// column's sequence: the replay grants the probe role the hot table's owned
+// sequences too, so the inserts succeed instead of failing with 42501.
+func TestRehearse_ReplayInsertUsesSerialDefault(t *testing.T) {
+	wl := workload.Config{Seed: 11, OfferedQPS: 50, Concurrency: 2, HotTables: []string{"customer_interactions"}, Mix: []workload.Query{
+		{Name: "insert_interaction", SQL: "INSERT INTO customer_interactions (customer_id, kind, occurred_at) VALUES ($1, 'wl_replay', now())", Weight: 100, Params: []workload.Parameter{{Generator: "uniform_int", Min: 1, Max: 10}}},
+	}}
+	a := admin(t, golden.TestOptions)
+	p := rehearseOptions(t, rehearse.Options{Admin: a, Roles: roles(t, a), Template: golden.TestOptions.Database, ChangeID: "CR-4296", FixtureSeed: int64(golden.TestOptions.Seed),
+		Forward: rehearse.File{Name: "V4296__seq.sql", SQL: "CREATE TABLE wl_replay_seq_probe (id int);\n"}, HoldMS: 500, Workload: &wl})
+	obs := replayObs(t, p)
+	t.Logf("errors %v queries %v", obs["workload_errors"], obs["workload_queries"])
+	if n := obs["workload_queries"]["insert_interaction@baseline"]; n == 0 {
+		t.Fatalf("no replayed inserts finished: %v", obs["workload_queries"])
+	}
+	for _, ph := range []string{"baseline", "migration"} {
+		if e := obs["workload_errors"]["insert_interaction@"+ph]; e != 0 {
+			t.Fatalf("%v replayed inserts failed in %s: %v", e, ph, obs["workload_errors"])
+		}
+	}
+}

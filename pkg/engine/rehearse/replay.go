@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,7 +17,7 @@ import (
 const ReplaySubject = "replay"
 
 // startReplay lets the probe role run the declared mix's DML on the
-// workload's hot tables of this clone (it is not an owner, so DDL in a
+// workload's hot tables of this clone (and advance their sequences) (it is not an owner, so DDL in a
 // workload file fails with 42501), then starts the replay as that role.
 // c is the clone owner's session.
 func (r *run) startReplay(ctx context.Context, c *pgx.Conn, cfg *pgx.ConnConfig) (*load.Replayer, error) {
@@ -32,12 +33,55 @@ func (r *run) startReplay(ctx context.Context, c *pgx.Conn, cfg *pgx.ConnConfig)
 		if _, err := c.Exec(ctx, "GRANT SELECT, INSERT, UPDATE, DELETE ON "+ident(t)+" TO "+prb); err != nil {
 			return nil, fmt.Errorf("rehearse: grant workload on %s: %w", t, err)
 		}
+		if err := grantSequences(ctx, c, ident(t), prb); err != nil {
+			return nil, fmt.Errorf("rehearse: grant workload sequences of %s: %w", t, err)
+		}
 	}
 	rp, err := load.Start(ctx, r.probeConfig(cfg), *r.o.Workload, r.o.Replay)
 	if err != nil {
 		return nil, fmt.Errorf("rehearse: workload replay: %w", err)
 	}
 	return rp, nil
+}
+
+// tableSequences lists, quoted, the sequences an INSERT into the table may
+// advance: those owned by its columns (serial/bigserial, deptype a; identity,
+// deptype i) and those its column defaults reference (nextval('seq')).
+const tableSequences = `
+SELECT DISTINCT format('%I.%I', n.nspname, s.relname)
+FROM pg_depend d
+JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+JOIN pg_namespace n ON n.oid = s.relnamespace
+WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+  AND d.refobjid = $1::regclass AND d.deptype IN ('a', 'i')
+UNION
+SELECT DISTINCT format('%I.%I', n.nspname, s.relname)
+FROM pg_attrdef ad
+JOIN pg_depend d ON d.classid = 'pg_attrdef'::regclass AND d.objid = ad.oid AND d.refclassid = 'pg_class'::regclass
+JOIN pg_class s ON s.oid = d.refobjid AND s.relkind = 'S'
+JOIN pg_namespace n ON n.oid = s.relnamespace
+WHERE ad.adrelid = $1::regclass
+ORDER BY 1`
+
+// grantSequences lets role (quoted) call nextval/currval on the sequences
+// of table (quoted), so a replayed INSERT that leaves a serial or defaulted
+// column to its default is not refused with 42501. USAGE and SELECT only:
+// setval (UPDATE) stays denied.
+func grantSequences(ctx context.Context, c *pgx.Conn, table, role string) error {
+	rows, err := c.Query(ctx, tableSequences, table)
+	if err != nil {
+		return err
+	}
+	seqs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, seq := range seqs {
+		if _, err := c.Exec(ctx, "GRANT USAGE, SELECT ON SEQUENCE "+seq+" TO "+role); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recordReplay records the replay as observations of the performance trial
@@ -48,8 +92,9 @@ func (r *run) startReplay(ctx context.Context, c *pgx.Conn, cfg *pgx.ConnConfig)
 // and phase (baseline: before the migration, migration: its window); and
 // <query>@<phase>:<SQLSTATE> for each error code. Counts cover every query.
 // Latencies are measured from each query's scheduled time and are only
-// present when a query finished; workload_latency_samples says how many
-// finished queries they cover when the sample cap left some out.
+// present when a query finished and at least one of its latencies was kept;
+// workload_latency_samples says how many finished queries they cover when
+// the sample cap left some out (0: percentiles omitted, named in the warning).
 func (r *run) recordReplay(t *proof.Trial, res load.Result) {
 	stats := res.Stats
 	sha := attack.SHA(stats)
@@ -62,9 +107,9 @@ func (r *run) recordReplay(t *proof.Trial, res load.Result) {
 	completedID := add("workload_completed_qps", ReplaySubject, completed, res.Start)
 	add("workload_concurrency", ReplaySubject, float64(res.Concurrency), res.Start)
 	add("workload_statement_timeout_ms", ReplaySubject, float64(r.replayTimeout().Milliseconds()), res.Start)
+	var sampledEvidence, unsampled []string // unsampled: finished, but no latency kept
 	if res.Unrecorded > 0 {
-		id := add("workload_unrecorded", ReplaySubject, float64(res.Unrecorded), res.Start)
-		r.warnings = append(r.warnings, proof.Warning{What: fmt.Sprintf("workload replay: latency percentiles are sampled: %d finished queries past the sample cap are counted but not in the percentiles", res.Unrecorded), Evidence: []string{id}})
+		sampledEvidence = append(sampledEvidence, add("workload_unrecorded", ReplaySubject, float64(res.Unrecorded), res.Start))
 	}
 	for _, s := range stats {
 		start := res.Start
@@ -85,7 +130,14 @@ func (r *run) recordReplay(t *proof.Trial, res load.Result) {
 		}
 		if s.Finished > 0 {
 			if s.Sampled { // percentiles over this many of the finished queries
-				add("workload_latency_samples", subject, float64(s.LatencySamples), start)
+				id := add("workload_latency_samples", subject, float64(s.LatencySamples), start)
+				if s.LatencySamples == 0 {
+					// The cap ran out before this query/phase kept a latency:
+					// its percentiles are unknown, not 0 ms, so none is recorded.
+					unsampled = append(unsampled, subject)
+					sampledEvidence = append(sampledEvidence, id)
+					continue
+				}
 			}
 			for _, l := range []struct {
 				typ string
@@ -94,6 +146,13 @@ func (r *run) recordReplay(t *proof.Trial, res load.Result) {
 				add(l.typ, subject, float64(l.d.Microseconds())/1000, start)
 			}
 		}
+	}
+	if res.Unrecorded > 0 {
+		what := fmt.Sprintf("workload replay: latency percentiles are sampled: %d finished queries past the sample cap are counted but not in the percentiles", res.Unrecorded)
+		if len(unsampled) > 0 {
+			what += fmt.Sprintf("; no latency was kept for %s, so its percentiles are omitted", strings.Join(unsampled, ", "))
+		}
+		r.warnings = append(r.warnings, proof.Warning{What: what, Evidence: sampledEvidence})
 	}
 	t.OfferedQPS, t.CompletedQPS = numPtr(float64(res.QPS)), numPtr(completed)
 	if declared := r.o.Workload.OfferedQPS; res.QPS < declared || res.Concurrency < r.o.Workload.Concurrency {
