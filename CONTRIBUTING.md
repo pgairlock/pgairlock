@@ -18,7 +18,7 @@ docker run -d --name pgairlock-lab -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=
 ```
 
 ## Lessons and friction
-Recurring problems go to `.ai/lessons/` (context, problem, rule, applies to). A lesson is promoted into `AGENTS.md` only after it recurs.
+Recurring problems go to `.ai/lessons.md` (context, problem, rule, applies to; 8 KB limit, checked by `scripts/check-agents.sh`). A new candidate goes to its inbox section first and becomes an entry only after it recurs.
 
 ## Changelog and releases
 - Commits follow Conventional Commits; `cliff.toml` groups them (feat → Added, fix → Fixed, refactor → Changed, docs, spec, security, tests, maintenance). `CHANGELOG.md` keeps an `## [Unreleased]` section on `main`.
