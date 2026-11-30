@@ -92,6 +92,9 @@ Light and dark. The default follows `prefers-color-scheme`; the header toggle st
 
 Base primitives (Button, Card, Badge, Table, Input, Label, Textarea, Select) follow shadcn/ui and live in `web/src/components/ui/` as local source; there is no runtime registry.
 
+## Logo
+The mark is two airlock doors with the chamber between them (`docs/assets/logo/`). Doors use `primary`, the chamber uses `green` fg; `mark.svg` / `wordmark.svg` carry the light tokens, the `-dark` files the dark ones. The doors are `currentColor` (set on the root), so an inline copy can recolor them. The favicon and the org avatar (`mark-512.png`) put the dark-theme mark on a `background` (dark) tile so it reads on any browser chrome. The wordmark is "pgairlock" in Inter SemiBold (SIL OFL 1.1), converted to outlines. No gradients, no effects; do not redraw the mark in other colors.
+
 ## Accessibility
 - Landmarks: one `header`, `main`, `nav`; each section has a heading (`h2`) and tables have a `caption`.
 - Roles: status badges are text, not live regions; `ErrorState` is `role="alert"`; the decision result is announced with `role="status"`.

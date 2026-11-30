@@ -16,6 +16,8 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "pgairlock",
+      logo: { light: "./src/assets/wordmark.svg", dark: "./src/assets/wordmark-dark.svg", replacesTitle: true },
+      favicon: "/favicon.svg",
       description: "Rehearse every Postgres migration on a clone, attack it, and approve only the proof.",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/pgairlock/pgairlock" }],
       sidebar: [
