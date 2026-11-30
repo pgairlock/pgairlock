@@ -40,3 +40,18 @@ func TestIndexOwnerRequiresResolvedNonconflictingCreate(t *testing.T) {
 		})
 	}
 }
+
+func TestIndirectRemovalInvalidatesNewTables(t *testing.T) {
+	for _, removal := range []string{"DROP SCHEMA app CASCADE;", "DROP OWNED BY app;", "ALTER TABLE app.notes SET SCHEMA archive;"} {
+		for _, prefix := range []string{"", "CREATE TABLE app.notes (id int);"} {
+			p := Build(parse.ParseFile("V.sql", prefix+removal+"CREATE TABLE app.notes (id int); UPDATE app.notes SET id = 1; CREATE INDEX idx ON app.notes (id);"))
+			if got := p.NewTables(); len(got) != 0 {
+				t.Errorf("%s: new tables %v", removal, got)
+			}
+			s := p.Statements[len(p.Statements)-1]
+			if s.NewTable || !slices.Contains(s.Subjects, "app.notes") {
+				t.Errorf("%s: exempt index: %+v", removal, s)
+			}
+		}
+	}
+}

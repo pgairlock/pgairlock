@@ -164,6 +164,9 @@ func (p Plan) NewTables() []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, s := range p.Statements {
+		if invalidatesTables(s.Statement) {
+			return nil
+		}
 		ct := s.Create
 		if s.Kind == parse.KindCreateTable && ct != nil && !ct.IfNotExists && !ct.Temp && ct.Unsupported == "" && !s.Unknown && !seen[s.Table] {
 			out = append(out, s.Table)
@@ -194,13 +197,14 @@ type constraint struct {
 
 // state is what earlier statements of the file established.
 type state struct {
-	created     map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
-	constraints map[string]constraint // table + "\x00" + name -> constraint added earlier
-	indexes     map[string]string     // qualified index name -> table, created earlier or given in Options
-	searchPath  bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
-	temp        map[string]bool       // relation names of temporary tables: an unqualified one may mean either
-	publicPath  bool                  // Options.PublicSearchPath: unqualified names are public
-	txnBroken   bool                  // transaction control in the middle of the file: nothing later is known
+	creationUnknown bool                  // unmodeled relation changes defeat all later new-table exemptions
+	created         map[string]bool       // tables created (not IF NOT EXISTS) earlier in the file
+	constraints     map[string]constraint // table + "\x00" + name -> constraint added earlier
+	indexes         map[string]string     // qualified index name -> table, created earlier or given in Options
+	searchPath      bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
+	temp            map[string]bool       // relation names of temporary tables: an unqualified one may mean either
+	publicPath      bool                  // Options.PublicSearchPath: unqualified names are public
+	txnBroken       bool                  // transaction control in the middle of the file: nothing later is known
 	// createdUnq: tables created earlier in the file by an unqualified name
 	// the plan cannot resolve (no confirmed search_path). The same
 	// unqualified name means the same new table while nothing can change
@@ -249,6 +253,13 @@ func BuildWith(f parse.File, o Options) Plan {
 	onlySettings := true // every statement so far is SET or RESET
 	for i, ps := range f.Statements {
 		s := classify(ps, &st)
+		if invalidatesTables(ps) {
+			st.creationUnknown = true
+			clear(st.created)
+			clear(st.createdUnq)
+			clear(st.indexes)
+			clear(st.constraints)
+		}
 		// Only a leading BEGIN (only SET/RESET before it) and a trailing
 		// COMMIT are modeled. Any other
 		// transaction control (COMMIT or ROLLBACK in the middle, AND CHAIN,
@@ -272,10 +283,10 @@ func BuildWith(f parse.File, o Options) Plan {
 		}
 		// Only a create the plan understands exempts its table: never a
 		// temporary table, an unresolved name or an unsupported form.
-		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" && !s.Unknown {
+		if !st.creationUnknown && ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" && !s.Unknown {
 			st.created[ps.Table] = true
 		}
-		if ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" &&
+		if !st.creationUnknown && ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" &&
 			!ps.Create.Temp && len(ps.Create.Refs) == 0 && st.stableUnqualified(ps) && !slices.Contains(s.Operations, Unknown) {
 			st.createdUnq[ps.Table] = true
 		}
@@ -344,6 +355,13 @@ func BuildWith(f parse.File, o Options) Plan {
 		p.Statements = append(p.Statements, s)
 	}
 	return p
+}
+
+// invalidatesTables covers statements whose relation removals/moves are not
+// enumerated by the parser. Later creates may recreate pre-migration tables.
+func invalidatesTables(ps parse.Statement) bool {
+	return ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown ||
+		(ps.Kind == parse.KindDrop && ps.Drop != nil && (ps.Drop.Object == "other" || ps.Drop.Cascade))
 }
 
 func constraintKey(table, name string) string { return table + "\x00" + name }
