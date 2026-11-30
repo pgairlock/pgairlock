@@ -21,8 +21,8 @@ func TestPG17ValidatedCheckSkipsScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Host != "127.0.0.1" || cfg.Port != 55432 {
-		t.Fatal("only lab 127.0.0.1:55432 allowed")
+	if cfg.Host != "127.0.0.1" && cfg.Host != "localhost" && cfg.Host != "::1" {
+		t.Fatal("only a local (loopback) lab is allowed")
 	}
 	var notices []string
 	cfg.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { notices = append(notices, n.Message) }
