@@ -101,6 +101,27 @@
         }
       },
       {
+        "op": "alter_column_nullability",
+        "object": "public.customers.email",
+        "sql": "ALTER TABLE public.customers ALTER COLUMN email SET NOT NULL",
+        "plan": {
+          "operation": "set_not_null",
+          "lock": "ACCESS EXCLUSIVE",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "rows_preserved",
+            "data_preserved"
+          ],
+          "unknown": false
+        }
+      },
+      {
         "op": "add_column",
         "object": "public.customers.created_at",
         "sql": "ALTER TABLE public.customers ADD COLUMN created_at timestamp with time zone",
@@ -273,12 +294,13 @@
         "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
       {
-        "rule": "PGA010",
-        "severity": "warning",
+        "rule": "PGA011",
+        "severity": "error",
         "file": "derived.sql",
         "statement": 6,
         "line": 6,
-        "message": "ADD COLUMN created_at and DROP COLUMN legacy_code on public.customers in one migration: if this is a rename, the data is lost; write ALTER TABLE public.customers RENAME COLUMN legacy_code TO created_at"
+        "message": "SET NOT NULL on public.customers.email takes ACCESS EXCLUSIVE and scans the whole table unless a validated CHECK proves non-nullness (PG 12+)",
+        "fix": "add the column nullable (or with a non-null constant default), backfill in batches, ADD CONSTRAINT CHECK (col IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT, then SET NOT NULL (PG 12+ skips the scan using the validated check), then DROP CONSTRAINT; use a short lock_timeout for ACCESS EXCLUSIVE steps"
       },
       {
         "rule": "PGA006",
@@ -286,6 +308,23 @@
         "file": "derived.sql",
         "statement": 7,
         "line": 7,
+        "message": "ACCESS EXCLUSIVE lock on public.customers without a lock_timeout in force",
+        "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA010",
+        "severity": "warning",
+        "file": "derived.sql",
+        "statement": 7,
+        "line": 7,
+        "message": "ADD COLUMN created_at and DROP COLUMN legacy_code on public.customers in one migration: if this is a rename, the data is lost; write ALTER TABLE public.customers RENAME COLUMN legacy_code TO created_at"
+      },
+      {
+        "rule": "PGA006",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 8,
+        "line": 8,
         "message": "ACCESS EXCLUSIVE lock on public.orders without a lock_timeout in force",
         "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
@@ -293,8 +332,8 @@
         "rule": "PGA001",
         "severity": "error",
         "file": "derived.sql",
-        "statement": 8,
-        "line": 8,
+        "statement": 9,
+        "line": 9,
         "message": "CREATE INDEX on public.customers without CONCURRENTLY blocks writes for the whole build",
         "fix": "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
       },
@@ -302,8 +341,8 @@
         "rule": "PGA006",
         "severity": "error",
         "file": "derived.sql",
-        "statement": 8,
-        "line": 8,
+        "statement": 9,
+        "line": 9,
         "message": "SHARE lock on public.customers without a lock_timeout in force",
         "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
@@ -311,8 +350,8 @@
         "rule": "PGA001",
         "severity": "error",
         "file": "derived.sql",
-        "statement": 9,
-        "line": 9,
+        "statement": 10,
+        "line": 10,
         "message": "CREATE INDEX on public.orders without CONCURRENTLY blocks writes for the whole build",
         "fix": "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
       },
@@ -320,8 +359,8 @@
         "rule": "PGA006",
         "severity": "error",
         "file": "derived.sql",
-        "statement": 9,
-        "line": 9,
+        "statement": 10,
+        "line": 10,
         "message": "SHARE lock on public.orders without a lock_timeout in force",
         "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       },
@@ -329,20 +368,13 @@
         "rule": "PGA006",
         "severity": "error",
         "file": "derived.sql",
-        "statement": 10,
-        "line": 10,
+        "statement": 11,
+        "line": 11,
         "message": "SHARE ROW EXCLUSIVE lock on public.orders, public.customers without a lock_timeout in force",
         "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
       }
     ],
     "unknown": [
-      {
-        "side": "both",
-        "line": 2,
-        "object": "public.customers.email",
-        "reason": "column definition changed (default, nullability, collation or inline constraint)",
-        "sql": "ALTER TABLE public.customers ADD COLUMN email text NOT NULL"
-      },
       {
         "side": "old",
         "line": 9,
@@ -363,7 +395,7 @@
   "next_action": "Save the statements as a migration file, fix the findings, then run pgairlock rehearse --file \u003cfile\u003e to measure the locks on a lab clone.",
   "recovery": [],
   "hints": [
-    "3 difference(s) are not derived (see unknown); write them by hand or confirm they do not matter."
+    "2 difference(s) are not derived (see unknown); write them by hand or confirm they do not matter."
   ],
   "diagnostics": {
     "request_id": "cli-X",

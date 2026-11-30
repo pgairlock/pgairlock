@@ -40,12 +40,14 @@ type SchemaTable struct {
 	Refs    []string // tables referenced by its inline foreign keys (qualified)
 }
 
-// SchemaColumn is a column. Def is its definition apart from the type;
+// SchemaColumn is a column. Def is its definition apart from the type and unnamed nullability;
 // AlterType changes its type to the one in this dump. Type is the type name
 // without typmod or pg_catalog, with [] for an array (int4, varchar, int4[]).
 type SchemaColumn struct {
 	SchemaObject
 	AlterType string
+	AlterNull string // SET or DROP NOT NULL, with identifiers deparsed
+	NotNull   bool
 	Type      string
 }
 
@@ -229,8 +231,26 @@ func (d *deparser) column(o SchemaObject, rv *pg.RangeVar, e *pg.Node) SchemaCol
 	if len(tn.GetArrayBounds()) > 0 {
 		c.Type += "[]"
 	}
+	// Separate only unnamed nullability; named constraints remain visible in Def.
+	constraints := col.Constraints
+	var rest []*pg.Node
+	for _, node := range constraints {
+		k := node.GetConstraint()
+		if k != nil && k.GetConname() == "" && (k.GetContype() == pg.ConstrType_CONSTR_NOTNULL || k.GetContype() == pg.ConstrType_CONSTR_NULL) {
+			c.NotNull = k.GetContype() == pg.ConstrType_CONSTR_NOTNULL
+		} else {
+			rest = append(rest, node)
+		}
+	}
+	subtype := pg.AlterTableType_AT_DropNotNull
+	if c.NotNull {
+		subtype = pg.AlterTableType_AT_SetNotNull
+	}
+	c.AlterNull = d.alter(rv, &pg.AlterTableCmd{Subtype: subtype, Name: col.GetColname()})
+	col.Constraints = rest
 	col.TypeName = &pg.TypeName{Names: []*pg.Node{pg.MakeStrNode("any")}}
 	c.Def = d.alter(rv, add)
 	col.TypeName = tn
+	col.Constraints = constraints
 	return c
 }

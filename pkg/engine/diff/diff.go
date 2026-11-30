@@ -1,6 +1,6 @@
 // Package diff derives the DDL that turns one schema dump into another for a
 // supported subset: add and drop table, column, index and constraint, and a
-// column type change. A changed index or constraint is dropped and re-added.
+// column type or nullability change. A changed index or constraint is dropped and re-added.
 // Every other difference is returned as Unknown; nothing is ignored.
 package diff
 
@@ -23,6 +23,7 @@ const (
 	AddColumn      Op = "add_column"
 	DropColumn     Op = "drop_column"
 	AlterType      Op = "alter_column_type"
+	AlterNull      Op = "alter_column_nullability"
 	CreateIndex    Op = "create_index"
 	DropIndex      Op = "drop_index"
 	AddConstraint  Op = "add_constraint"
@@ -214,6 +215,9 @@ func columns(o, n *parse.SchemaTable, emit func(Op, parse.SchemaObject, string),
 			unknown("both", c.SchemaObject, "type change from "+oc.Type+" to "+c.Type+" has no implicit or assignment cast; it needs USING")
 		case oc.AlterType != c.AlterType:
 			emit(AlterType, c.SchemaObject, c.AlterType)
+		}
+		if had && oc.NotNull != c.NotNull {
+			emit(AlterNull, c.SchemaObject, c.AlterNull)
 		}
 		if had && oc.Def != c.Def {
 			unknown("both", c.SchemaObject, "column definition changed (default, nullability, collation or inline constraint)")
