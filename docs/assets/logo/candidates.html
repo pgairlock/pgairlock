@@ -1,7 +1,8 @@
 <!doctype html>
 <!--
-  Source of docs/assets/logo/candidates.png: three candidate marks at 16, 32 and 128 px,
-  on the light and dark console backgrounds, plus the 16 px raster magnified 4x (nearest neighbour).
+  Source of docs/assets/logo/candidates.png: the three first-round candidates, then the chosen
+  candidate B as shipped (mark.svg / mark-dark.svg, favicon.svg, wordmark.svg / wordmark-dark.svg),
+  at 16, 32 and 128 px on the light and dark backgrounds, plus the 16 px raster magnified 4x (nearest neighbour).
   Render at device scale 1, for example with Playwright:
     page = browser.newPage({ viewport: { width: 1100, height: 760 } })
     page.goto("file://<repo>/docs/assets/logo/candidates.html"); page.screenshot({ path: "candidates.png", fullPage: true })
@@ -25,13 +26,23 @@
   .dark { background: #0b1220; border-color: #1e293b; }
   .cell { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: #475569; }
   .dark .cell { color: #94a3b8; }
+  h2 { font-size: 16px; font-weight: 600; margin: 20px 0 10px; }
+  .wm { display: grid; grid-template-columns: 220px 1fr 1fr; gap: 12px; }
+  .wm .panel { flex-direction: column; align-items: flex-start; gap: 12px; }
   canvas.zoom { width: 64px; height: 64px; image-rendering: pixelated; }
 </style>
 </head>
 <body>
-  <h1>pgairlock: logo candidates</h1>
+  <h1>pgairlock: logo candidates and the chosen mark (B)</h1>
   <p class="lead">16, 32 and 128 px at device scale 1, and the 16 px raster magnified 4x. Light and dark console backgrounds.</p>
   <div id="rows"></div>
+  <h2>Chosen: B, as shipped</h2>
+  <div id="final"></div>
+  <div class="wm">
+    <div class="name"><b>Wordmark</b><span>"pg" in primary, "airlock" in foreground (Inter SemiBold outlines).</span></div>
+    <div class="panel light"><img src="wordmark.svg" height="64" alt="pgairlock"><img src="wordmark.svg" height="32" alt=""></div>
+    <div class="panel dark"><img src="wordmark-dark.svg" height="64" alt="pgairlock"><img src="wordmark-dark.svg" height="32" alt=""></div>
+  </div>
 <script>
 const tokens = {
   light: { door: "#1d4ed8", chamber: "#166534" },
@@ -48,6 +59,35 @@ const candidates = [
 const svgString = (cand, theme, size) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="${size}" height="${size}">${cand.svg(tokens[theme])}</svg>`;
 const rows = document.getElementById("rows");
+const finals = [
+  { name: "B. Mark", note: "mark.svg / mark-dark.svg: thinner doors, a 4-unit check.", files: { light: "mark.svg", dark: "mark-dark.svg" } },
+  { name: "B. Favicon", note: "favicon.svg: doors and check snapped to the 16 px grid, on a dark tile.", files: { light: "favicon.svg", dark: "favicon.svg" } },
+];
+function row(title, note, srcFor, target) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<div class="name"><b>${title}</b><span>${note}</span></div>`;
+  for (const theme of ["light", "dark"]) {
+    const panel = document.createElement("div");
+    panel.className = "panel " + theme;
+    for (const size of [16, 32, 128]) {
+      panel.insertAdjacentHTML("beforeend", `<div class="cell"><img src="${srcFor(theme)}" width="${size}" height="${size}" alt=""><span>${size} px</span></div>`);
+    }
+    const zoom = document.createElement("div");
+    zoom.className = "cell";
+    const canvas = document.createElement("canvas");
+    canvas.width = 16; canvas.height = 16; canvas.className = "zoom";
+    const img = new Image();
+    img.onload = () => canvas.getContext("2d").drawImage(img, 0, 0, 16, 16);
+    img.src = srcFor(theme);
+    zoom.appendChild(canvas);
+    zoom.insertAdjacentHTML("beforeend", "<span>16 px, 4x</span>");
+    panel.appendChild(zoom);
+    row.appendChild(panel);
+  }
+  target.appendChild(row);
+}
+for (const f of finals) row(f.name, f.note, (t) => f.files[t], document.getElementById("final"));
 for (const cand of candidates) {
   const row = document.createElement("div");
   row.className = "row";
