@@ -2,6 +2,7 @@ package clone
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -71,6 +72,8 @@ type Config struct {
 
 // Hooks let tests pause the protocol at the points the spec names.
 type Hooks struct {
+	AfterCreate          func() error                   // after CREATE commits, before recording its OID
+	AfterStaleRead       func()                         // after observing an expired holder, before cancellation
 	AfterValidate        func()                         // inside Step, after validation, before the first heartbeat
 	BeforeHeartbeat      func()                         // before every periodic heartbeat (may block)
 	BeforeTakeoverUpdate func() error                   // after the advisory lock, before the conditional update; an error aborts the takeover
@@ -96,11 +99,8 @@ func (c *Config) defaults() {
 }
 
 func (c *Config) appName() string {
-	h := c.Holder
-	if len(h) > 40 {
-		h = h[:40]
-	}
-	return appNamePrefix + h
+	// Scope backend identity to the server as well as the run.
+	return fmt.Sprintf("%s%x", appNamePrefix, sha256.Sum256([]byte(c.Server+"\x00"+c.Holder)))[:63]
 }
 
 // Lease is a held clone lease. Its connections belong to it alone.
@@ -151,13 +151,20 @@ func (c *Config) open(ctx context.Context) (*pgx.Conn, error) {
 
 // Acquire waits for the lease (protocol "Acquire / takeover") and returns it
 // held. The caller must call Release on every exit path (see WithLease).
-func Acquire(ctx context.Context, cfg Config) (*Lease, error) {
+func Acquire(ctx context.Context, cfg Config) (lease *Lease, err error) {
 	cfg.defaults()
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, cfg.WaitTimeout)
+	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			err = ErrLeaseTimeout
+		}
+	}()
 	if cfg.Server == "" || cfg.Holder == "" || cfg.Connect == nil {
 		return nil, errors.New("clone: lease config needs Server, Holder and Connect")
 	}
 	l := &Lease{cfg: cfg}
-	var err error
 	if l.lock, err = cfg.open(ctx); err != nil {
 		return nil, err
 	}
@@ -182,9 +189,15 @@ func Acquire(ctx context.Context, cfg Config) (*Lease, error) {
 		if err == nil {
 			return l, nil
 		}
+		// A failed pending-cleanup Step may have a heartbeat finishing.
+		// Serialize teardown with it just as Release does.
+		l.conn.Lock()
 		l.unlockAdvisory()
 		if !retry {
 			l.closeConns()
+		}
+		l.conn.Unlock()
+		if !retry {
 			return nil, err
 		}
 		if time.Now().After(deadline) {
@@ -228,35 +241,42 @@ func (l *Lease) lockAdvisory(ctx context.Context, admin *pgx.Conn, deadline time
 // stopped heartbeating): it cancels, then terminates, the stale holder's lab
 // backends and its lock backend, and waits until they are gone.
 func (l *Lease) fenceStaleHolder(ctx context.Context, admin *pgx.Conn) error {
-	var holder, cloneName, pending *string
+	// Freeze backend identities in the same snapshot that observes expiry.
+	// Never re-query the advisory key after waiting: it may belong to a winner.
+	var holder *string
 	var expired bool
-	err := admin.QueryRow(ctx, `SELECT holder_run, clone_name, pending_drop, expires_at <= now()
-		FROM pgairlock_clone_leases WHERE server = $1`, l.cfg.Server).Scan(&holder, &cloneName, &pending, &expired)
+	var identities []string
+	err := admin.QueryRow(ctx, `SELECT holder_run, expires_at <= now()
+  FROM pgairlock_clone_leases WHERE server = $1`, l.cfg.Server).Scan(&holder, &expired)
+	// The holder name is needed to derive its application identity. Take a new
+	// snapshot guarded by that holder and the expiry predicate.
+	if err == nil && expired && holder != nil {
+		stale := Config{Server: l.cfg.Server, Holder: *holder}
+		err = admin.QueryRow(ctx, `SELECT ARRAY(SELECT a.pid::text || '/' || a.backend_start::text
+   FROM pg_stat_activity a WHERE a.pid <> pg_backend_pid() AND (a.application_name = $3
+    OR (left(clone_name, length($4)) = $4 AND a.datid::bigint = clone_oid)
+    OR (left(pending_drop, length($4)) = $4 AND a.datid::bigint = pending_oid)))
+   FROM pgairlock_clone_leases WHERE server=$1 AND holder_run=$2 AND expires_at <= now()`,
+			l.cfg.Server, *holder, stale.appName(), Prefix).Scan(&identities)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // no row yet: the lock holder is setting up; keep waiting
+		return nil
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-		return nil // table not created yet
+		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if !expired || holder == nil {
-		return nil // live holder (or released row): never fence a live holder
+		return nil
 	}
-	stale := Config{Holder: *holder}
-	victims := `SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND (application_name = $1
-		OR datname = ANY($2::text[]))
-		UNION SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1
-		AND ((classid::bigint << 32) | objid::bigint) = $3 AND pid <> pg_backend_pid()`
-	dbs := []string{}
-	for _, n := range []*string{cloneName, pending} {
-		if n != nil && strings.HasPrefix(*n, Prefix) {
-			dbs = append(dbs, *n)
-		}
+	if l.cfg.Hooks.AfterStaleRead != nil {
+		l.cfg.Hooks.AfterStaleRead()
 	}
-	args := []any{stale.appName(), dbs, l.cfg.Key}
+	victims := `SELECT pid FROM pg_stat_activity WHERE pid::text || '/' || backend_start::text = ANY($1::text[])`
+	args := []any{identities}
 	// Cancel running statements first; after the grace period terminate whatever
 	// remains (an idle lock connection does not end on cancel).
 	if _, err := admin.Exec(ctx, "SELECT pg_cancel_backend(pid) FROM ("+victims+") v", args...); err != nil {
@@ -317,15 +337,25 @@ func (l *Lease) claim(ctx context.Context) (retry bool, err error) {
 		return false, err
 	}
 	l.token = token
-	if l.cfg.Hooks.AfterTakeoverUpdate != nil {
-		if err := l.cfg.Hooks.AfterTakeoverUpdate(pending.name); err != nil {
-			return false, err
+	cleanup := func(ctx context.Context, _ *pgx.Conn) error {
+		if l.cfg.Hooks.AfterTakeoverUpdate != nil {
+			if err := l.cfg.Hooks.AfterTakeoverUpdate(pending.name); err != nil {
+				return err
+			}
 		}
+		if pending.name != "" {
+			return l.dropPending(ctx, pending)
+		}
+		return nil
 	}
 	if pending.name != "" {
-		if err := l.dropPending(ctx, pending); err != nil {
+		// Pending cleanup is a lab operation, with the same heartbeat and final
+		// fencing check as CREATE, migration work and ordinary cleanup.
+		if err := l.Step(ctx, cleanup); err != nil {
 			return false, err
 		}
+	} else if err := cleanup(ctx, l.lab); err != nil {
+		return false, err
 	}
 	return false, nil
 }
@@ -357,7 +387,8 @@ func takeoverUpdate(ctx context.Context, conn *pgx.Conn, server, holder string, 
 }
 
 // pendingClone is the previous holder's recorded clone: its name and the OID
-// that holder created it with (nil for a row recorded without one).
+// that holder created it with (nil for an unowned legacy row, zero for a
+// reserved creation intent protected by the database-name advisory lock).
 type pendingClone struct {
 	name string
 	oid  *int64
@@ -379,7 +410,7 @@ func currentOID(ctx context.Context, c *pgx.Conn, name string) (*int64, error) {
 // dropPending drops the previous holder's recorded clone under our token and
 // clears pending_drop. It drops only a name that still has the OID the previous
 // holder created: a database recreated under that name by anyone else, or a
-// record without an OID, is left alone (reported by Leftovers) and the record
+// legacy record without an OID, is left alone (reported by Leftovers) and the record
 // is cleared.
 func (l *Lease) dropPending(ctx context.Context, pc pendingClone) error {
 	const clear = `UPDATE pgairlock_clone_leases SET pending_drop = NULL, pending_oid = NULL WHERE server = $1 AND fencing_token = $2`
@@ -387,11 +418,16 @@ func (l *Lease) dropPending(ctx context.Context, pc pendingClone) error {
 	if !strings.HasPrefix(name, Prefix) || pc.oid == nil {
 		return l.fenced(ctx, clear)
 	}
+	unlock, err := lockDatabaseName(ctx, l.lab, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	cur, err := currentOID(ctx, l.lab, name)
 	if err != nil {
 		return err
 	}
-	if cur == nil || *cur != *pc.oid {
+	if cur == nil || (*pc.oid != 0 && *cur != *pc.oid) {
 		return l.fenced(ctx, clear) // gone, or not the database the lease created
 	}
 	if _, err := l.lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
@@ -454,6 +490,16 @@ func (l *Lease) validate(ctx context.Context) error {
 func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.Conn) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	defer func() {
+		if p := recover(); p != nil {
+			l.lost = true
+			l.conn.Lock()
+			l.unlockAdvisory()
+			l.closeConns()
+			l.conn.Unlock()
+			panic(p)
+		}
+	}()
 	if l.lost {
 		return ErrLeaseLost
 	}
@@ -490,6 +536,7 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 	defer cancel()
 	lostc := make(chan struct{})
 	done := make(chan struct{})
+	defer close(done)
 	// The heartbeat goroutine is not waited for: it may be blocked (a stalled
 	// heartbeat is exactly what lets a waiter take over). Every use of the lock
 	// connection is serialized by l.conn, and it re-checks done before beating.
@@ -518,7 +565,6 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 		}
 	}()
 	err := fn(stepCtx, l.lab)
-	close(done)
 	select {
 	case <-lostc:
 		l.lost = true
@@ -539,8 +585,13 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 	}
 	var c Clone
 	err := l.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
+		unlock, err := lockDatabaseName(ctx, lab, name)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		var isTemplate bool
-		err := lab.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
+		err = lab.QueryRow(ctx, `SELECT datistemplate AND NOT datallowconn FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isTemplate) {
 			return fmt.Errorf("%w: %q", ErrNotLabTemplate, template)
 		}
@@ -552,27 +603,44 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 		} else if rec != nil {
 			return fmt.Errorf("%w: %q", ErrCloneRecorded, *rec)
 		}
-		// Create first, record after: the lease records only a database this
-		// call created. duplicate_database means the name is someone else's.
+		// Reserve the absent name durably while holding its name lock. OID 0
+		// is an explicit creation intent (NULL remains an unowned legacy row).
+		// A sweeper taking this same lock can recover a committed CREATE even
+		// if this worker never got to read its OID.
+		if existing, err := currentOID(ctx, lab, name); err != nil {
+			return err
+		} else if existing != nil {
+			return fmt.Errorf("%w: %q", ErrCloneExists, name)
+		}
+		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name=$3, clone_oid=0
+            WHERE server=$1 AND fencing_token=$2 AND clone_name IS NULL`, name); err != nil {
+			return err
+		}
 		start := time.Now()
 		if _, err := lab.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+
 			pgx.Identifier{template}.Sanitize()+" STRATEGY FILE_COPY"); err != nil {
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "42P04" {
-				return fmt.Errorf("%w: %q", ErrCloneExists, name)
+				// A non-cooperating creator won: relinquish the intent, never
+				// treat its database as ours.
+				clearErr := l.fenced(context.WithoutCancel(ctx), `UPDATE pgairlock_clone_leases
+                    SET clone_name=NULL, clone_oid=NULL WHERE server=$1 AND fencing_token=$2`)
+				return errors.Join(fmt.Errorf("%w: %q", ErrCloneExists, name), clearErr)
 			}
 			return fmt.Errorf("clone: create %s: %w", name, err)
+		}
+		if l.cfg.Hooks.AfterCreate != nil {
+			if err := l.cfg.Hooks.AfterCreate(); err != nil {
+				return err
+			}
 		}
 		c = Clone{Name: name, Template: template, Duration: time.Since(start)}
 		if err := lab.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, name).Scan(&c.OID); err != nil {
 			return err
 		}
-		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = $3, clone_oid = $4
-			WHERE server = $1 AND fencing_token = $2 AND clone_name IS NULL`, name, int64(c.OID)); err != nil {
-			// Not recorded (lease lost): drop the database this call created, by OID.
-			if cur, cerr := currentOID(ctx, lab, name); cerr == nil && cur != nil && *cur == int64(c.OID) {
-				_, _ = lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
-			}
+		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_oid = $4
+            WHERE server = $1 AND fencing_token = $2 AND clone_name = $3 AND clone_oid = 0`, name, int64(c.OID)); err != nil {
+			// Keep durable intent for the sweeper; never perform unfenced DDL.
 			return err
 		}
 		return nil
@@ -607,6 +675,11 @@ func (l *Lease) DropClone(ctx context.Context, name string) error {
 		if recorded == nil || *recorded != name || oid == nil {
 			return fmt.Errorf("%w: %q is not the clone recorded under this lease", ErrNotLeaseHolder, name)
 		}
+		unlock, err := lockDatabaseName(ctx, lab, name)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 		cur, err := currentOID(ctx, lab, name)
 		if err != nil {
 			return err
@@ -646,6 +719,10 @@ func (l *Lease) closeConns() {
 // Release gives the lease up: marks the row free (only under our token), releases
 // the advisory lock and closes the connections. It is safe on every exit path.
 func (l *Lease) Release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.conn.Lock()
+	defer l.conn.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if !l.lock.IsClosed() {

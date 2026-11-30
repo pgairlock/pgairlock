@@ -46,13 +46,14 @@ type Clone struct {
 // from template with STRATEGY FILE_COPY. admin must be connected to the
 // maintenance database (postgres). The lease stays held by the admin session,
 // bound to name, until Drop(name) on the same session. The template must be
-// marked datistemplate.
+// marked datistemplate and disallow connections. Connection registration must
+// be validated by the caller against its application registry.
 func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name string) (Clone, error) {
 	if err := checkName(name); err != nil {
 		return Clone{}, err
 	}
 	var isTemplate bool
-	err := admin.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
+	err := admin.QueryRow(ctx, `SELECT datistemplate AND NOT datallowconn FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isTemplate) {
 		return Clone{}, fmt.Errorf("%w: %q", ErrNotLabTemplate, template)
 	}
@@ -62,6 +63,11 @@ func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name str
 	if err := acquireLease(ctx, admin); err != nil {
 		return Clone{}, err
 	}
+	unlock, err := lockDatabaseName(ctx, admin, name)
+	if err != nil {
+		return Clone{}, errors.Join(err, releaseLease(ctx, admin))
+	}
+	defer unlock()
 	start := time.Now()
 	sql := fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
 		pgx.Identifier{name}.Sanitize(), pgx.Identifier{template}.Sanitize())
@@ -78,6 +84,21 @@ func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name str
 		return Clone{}, fmt.Errorf("clone: record ownership of %s: %w", name, err)
 	}
 	return Clone{Name: name, OID: oid, Template: template, Duration: d}, nil
+}
+
+// lockDatabaseName serializes identity checks and DDL across both clone APIs.
+// Other maintenance tools must use the same lock before reusing a clone name.
+func lockDatabaseName(ctx context.Context, c *pgx.Conn, name string) (func(), error) {
+	if _, err := c.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1, 102))", name); err != nil {
+		return nil, err
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := c.Exec(ctx, "SELECT pg_advisory_unlock(hashtextextended($1, 102))", name); err != nil {
+			_ = c.Close(context.Background())
+		}
+	}, nil
 }
 
 // owner returns the clone name and OID this session holds the lease for, or "" and 0.
@@ -121,6 +142,11 @@ func Drop(ctx context.Context, admin *pgx.Conn, name string) error {
 	if !held || ownName != name || ownOID == 0 {
 		return fmt.Errorf("%w: this session did not create %q", ErrNotLeaseHolder, name)
 	}
+	unlock, err := lockDatabaseName(ctx, admin, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var cur uint32
 	switch err := admin.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, name).Scan(&cur); {
 	case errors.Is(err, pgx.ErrNoRows):
