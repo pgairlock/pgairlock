@@ -24,7 +24,9 @@ type Config struct {
 }
 
 // Query declares a template and its percentage of the offered queries.
-// Params are ordered to match SQL placeholders; SQL semantics are not validated.
+// Params are ordered to match SQL placeholders. SQL must be one statement
+// that does not control transactions (checked lexically); its semantics are
+// not validated.
 type Query struct {
 	Name   string      `yaml:"name" json:"name"`
 	SQL    string      `yaml:"sql" json:"sql"`
@@ -154,6 +156,9 @@ func (c Config) validate() error {
 			return fmt.Errorf("workload: empty SQL or empty/duplicate query name")
 		}
 		names[q.Name] = true
+		if err := checkStatement(q.SQL); err != nil {
+			return fmt.Errorf("workload: query %s: %w", q.Name, err)
+		}
 		if q.Weight < 1 || q.Weight > 100 || total > 100-q.Weight {
 			return fmt.Errorf("workload: invalid mix weights")
 		}
