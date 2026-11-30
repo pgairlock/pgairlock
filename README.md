@@ -192,6 +192,8 @@ Screens from a local `pgairlock serve` with the real rehearsal engine (5,000,000
 
 ## Components
 
+![Architecture: entry points (CLI, console and REST API, MCP for agents, GitHub Action) feed the application and policy layer, which drives the engine (plan and lint, clone of the lab template, rehearsal with probes, attack catalog, correctness trial); the engine produces a Change Proof that is rendered as JSON, Markdown and SARIF and approved by a DBA. Only the lab Postgres is ever connected.](docs/assets/architecture.svg)
+
 | Part | Path | What it does |
 |---|---|---|
 | CLI | [`cmd/pgairlock`](cmd/pgairlock), [`internal/cli`](internal/cli) | `lint`, `plan`, `rehearse`, `prove`, `diff`, `lab init`, `serve`, `mcp`, `admin`; `--json` uses one shared envelope |
