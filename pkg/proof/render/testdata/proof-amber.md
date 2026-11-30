@@ -15,10 +15,10 @@ _evidence from this workload on this clone_
 
 **Invariants**
 
-| Status | Invariant | Budget | Evidence |
-|---|---|---|---|
-| UNOBSERVED | ` read_stall_budget.public.orders ` | 200 ms | O-1 |
-| HELD | ` write_stall_budget.public.orders ` | 200 ms | O-2, O-3 |
+| Status | Invariant | Budget | Measured | Evidence |
+|---|---|---|---|---|
+| UNOBSERVED | ` read_stall_budget.public.orders ` | 200 ms | ≥ 150 ms (O-1) | O-1 |
+| HELD | ` write_stall_budget.public.orders ` | 200 ms | 12 ms (O-2) | O-2, O-3 |
 
 **Attacks**
 

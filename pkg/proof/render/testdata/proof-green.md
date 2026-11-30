@@ -11,10 +11,10 @@ _evidence from this workload on this clone_
 
 **Invariants**
 
-| Status | Invariant | Budget | Evidence |
-|---|---|---|---|
-| HELD | ` write_stall_budget.public.customer_interactions ` | 200 ms | O-1 |
-| HELD | ` no_invalid_index.public.customer_interactions ` | — | O-2 |
+| Status | Invariant | Budget | Measured | Evidence |
+|---|---|---|---|---|
+| HELD | ` write_stall_budget.public.customer_interactions ` | 200 ms | 18 ms (O-1) | O-1 |
+| HELD | ` no_invalid_index.public.customer_interactions ` | — | — | O-2 |
 
 **Attacks**
 
