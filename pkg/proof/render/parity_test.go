@@ -11,9 +11,12 @@ package render
 //     SARIF carries the verdict in runs[0].properties.verdict and only what broke as
 //     results: its proof results name exactly the broken invariants and the attacks that
 //     broke, and it has results if and only if the verdict is red;
-//   - every "<label> [≥ ]<n> ms vs budget <m> ms" a surface shows matches a summary entry,
-//     and every entry of an invariant that is not held is shown. Measurements of held
-//     invariants may be omitted (Markdown omits them; the console shows them on green).
+//   - every measured stall a surface shows ("<label> [≥ ]<n> ms vs budget <m> ms" in the
+//     concerns and verdict reasons, or the Measured column of the invariants table) matches a
+//     summary entry. Every entry is shown, held invariants included, so a reviewer sees the
+//     margin and not only failures: Markdown shows every entry; the console shows, per
+//     invariant, the largest entry (the observations of that invariant's probe and subject);
+//     SARIF carries only what broke, so it must show every entry of a broken invariant.
 
 import (
 	"bytes"
@@ -163,9 +166,11 @@ func statusOf(s paritySummary, invariant string) string {
 
 var (
 	mdVerdict   = regexp.MustCompile(`(?m)^### pgairlock \S+: (RED|AMBER|GREEN|UNKNOWN)\b`)
-	mdInvariant = regexp.MustCompile("(?m)^\\| (HELD|BROKEN|UNOBSERVED) \\| `+ (\\S+) `+(?: \\(optional\\))? \\| (—|[0-9,]+ ms) \\| ")
-	mdAttack    = regexp.MustCompile(`(?m)^- \*\*(.+?)\*\* \((?:catalog|adversary)\): (HELD|BROKE|INCONCLUSIVE), checks `)
-	mdProbeErr  = regexp.MustCompile(`(?m)^- (?:\S+ )?probe error: .* \((O-[^)\s]+)\)$`)
+	mdInvariant = regexp.MustCompile("(?m)^\\| (HELD|BROKEN|UNOBSERVED) \\| `+ (\\S+) `+(?: \\(optional\\))? \\| (—|[0-9,]+ ms) \\| (—|[^|]+?) \\| ")
+	// mdMeasuredCell is one "[≥ ]<n> ms (<observation>)" of the invariants table's Measured column.
+	mdMeasuredCell = regexp.MustCompile(`^(≥ )?([0-9][0-9,.]*) ms \((O-[^)\s]+)\)$`)
+	mdAttack       = regexp.MustCompile(`(?m)^- \*\*(.+?)\*\* \((?:catalog|adversary)\): (HELD|BROKE|INCONCLUSIVE), checks `)
+	mdProbeErr     = regexp.MustCompile(`(?m)^- (?:\S+ )?probe error: .* \((O-[^)\s]+)\)$`)
 	// measured is "<label> [≥ ]<n> ms vs budget <m> ms (<observation>)", as Concerns writes it.
 	measured = regexp.MustCompile(`([a-z][a-z ]*?) (≥ )?([0-9][0-9,.]*) ms vs budget ([0-9][0-9,]*) ms \((O-[^)\s]+)\)`)
 )
@@ -197,6 +202,7 @@ func TestParityMarkdown(t *testing.T) {
 			}
 
 			var invs []parityInvariant
+			var shown []shownMeasure
 			for _, m := range mdInvariant.FindAllStringSubmatch(md, -1) {
 				inv := parityInvariant{ID: m[2], Status: strings.ToLower(m[1])}
 				if m[3] != "—" {
@@ -204,6 +210,22 @@ func TestParityMarkdown(t *testing.T) {
 					inv.BudgetMS = &b
 				}
 				invs = append(invs, inv)
+				if m[4] == "—" {
+					continue
+				}
+				if inv.BudgetMS == nil {
+					mismatch(t, surface, s.Proof, "invariants["+inv.ID+"].measured", m[4], "— (no budget)")
+					continue
+				}
+				kind, _ := proof.SplitInvariantID(inv.ID)
+				for _, cell := range strings.Split(m[4], ", ") {
+					c := mdMeasuredCell.FindStringSubmatch(cell)
+					if c == nil {
+						mismatch(t, surface, s.Proof, "invariants["+inv.ID+"].measured", cell, "[≥ ]<n> ms (<observation>)")
+						continue
+					}
+					shown = append(shown, shownMeasure{Invariant: inv.ID, Observation: c[3], Label: budgetLabel(kind), Value: parseNum(t, c[2]), LowerBound: c[1] != "", BudgetMS: *inv.BudgetMS})
+				}
 			}
 			if got, want := invariantList(invs), invariantList(s.Invariants); !slices.Equal(got, want) {
 				mismatch(t, surface, s.Proof, "invariants", got, want)
@@ -218,11 +240,10 @@ func TestParityMarkdown(t *testing.T) {
 			}
 
 			concerns := markdownSection(md, "Broken") + "\n" + markdownSection(md, "At risk")
-			var shown []shownMeasure
 			for _, m := range measured.FindAllStringSubmatch(concerns, -1) {
 				shown = append(shown, shownMeasure{Observation: m[5], Label: m[1], Value: parseNum(t, m[3]), LowerBound: m[2] != "", BudgetMS: int64(parseNum(t, m[4]))})
 			}
-			checkMeasured(t, surface, s, shown, func(e parityMeasure) bool { return statusOf(s, e.Invariant) != "held" })
+			checkMeasured(t, surface, s, shown, func(parityMeasure) bool { return true })
 
 			var errs []string
 			for _, m := range mdProbeErr.FindAllStringSubmatch(concerns, -1) {

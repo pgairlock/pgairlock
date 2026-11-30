@@ -361,3 +361,25 @@ func TestHostileAINotesAndRejectionReasonsRenderInert(t *testing.T) {
 		}
 	}
 }
+
+// An invariant without a subject suffix compares observations on any table (proof.checkBudget),
+// so the renderers must show them too; the probe direction still has to match.
+func TestMeasuredEmptySubjectMatchesAnyTable(t *testing.T) {
+	p := loadExample(t, "red")
+	p.Invariants[0].ID = "write_stall_budget"
+	p.Invariants[0].Evidence = []string{"O-1", "O-7"} // O-1 is a read probe: never a write stall
+	obs := map[string]proof.Observation{}
+	for _, o := range p.Observations {
+		obs[o.ID] = o
+	}
+	if got, want := measuredCell(p.Invariants[0], obs), "1,580 ms (O-7)"; got != want {
+		t.Errorf("measured cell = %q, want %q", got, want)
+	}
+	if md := Markdown(p); !strings.Contains(md, "write stall 1,580 ms vs budget 200 ms (O-7)") {
+		t.Errorf("verdict reasons must cite the measured value:\n%s", md)
+	}
+	p.Invariants[0].ID = "write_stall_budget.public.other"
+	if got := measuredCell(p.Invariants[0], obs); got != "—" {
+		t.Errorf("named subject must require the same table, got %q", got)
+	}
+}

@@ -14,9 +14,9 @@ _evidence from this workload on this clone_
 
 **Invariants**
 
-| Status | Invariant | Budget | Evidence |
-|---|---|---|---|
-| BROKEN | ` write_stall_budget.public.customer_interactions ` | 200 ms | O-7 |
+| Status | Invariant | Budget | Measured | Evidence |
+|---|---|---|---|---|
+| BROKEN | ` write_stall_budget.public.customer_interactions ` | 200 ms | 1,580 ms (O-7) | O-7 |
 
 **Attacks**
 
