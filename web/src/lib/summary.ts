@@ -1,4 +1,4 @@
-import type { Invariant, Proof } from "@/schema";
+import type { Invariant, Observation, Proof } from "@/schema";
 
 export interface SummaryLine {
   /** headline: from the verdict; reason: why it is not green; not_verified: required check absent; warning: informational. */
@@ -28,17 +28,55 @@ function requiredChecks(proof: Proof): { invariants: string[]; attacks: string[]
   return { invariants: [...invariants], attacks: [...attacks] };
 }
 
-/** "write stall 1,580 ms vs budget 200 ms" from the largest cited _ms observation, or null when there is none. */
-export function measuredVsBudget(proof: Proof, inv: Invariant): string | null {
-  if (inv.budget_ms === undefined) return null;
-  const obs = proof.observations.filter(
-    (o) => inv.evidence.includes(o.id) && o.type.endsWith("_ms") && o.value !== null && !o.error,
+/** True when observation o is compared to the budget of invariant kind on subject (pkg/proof/render applicable). */
+function applies(kind: string, subject: string, o: Observation): boolean {
+  if (o.subject !== subject) return false;
+  if (kind === "read_stall_budget") return o.type === "probe_stall_ms" && o.probe === "read";
+  if (kind === "write_stall_budget") return o.type === "probe_stall_ms" && o.probe === "write";
+  return o.type.endsWith("_ms");
+}
+
+export interface Measure {
+  /** "write stall" from write_stall_budget. */
+  label: string;
+  value: number;
+  lower_bound: boolean;
+  budget_ms: number;
+  observation: string;
+}
+
+/**
+ * The largest measured value the invariant's budget is compared to: cited observations of the
+ * invariant's own subject and, for stall budgets, its own probe (read or write), without errors.
+ * Null when the invariant has no budget or no such value.
+ */
+export function largestMeasure(observations: Observation[], inv: Invariant): Measure | null {
+  const dot = inv.id.indexOf(".");
+  const kind = dot < 0 ? inv.id : inv.id.slice(0, dot);
+  const subject = dot < 0 ? "" : inv.id.slice(dot + 1);
+  if (inv.budget_ms === undefined || !kind.endsWith("_budget")) return null;
+  const obs = observations.filter(
+    (o) => inv.evidence.includes(o.id) && applies(kind, subject, o) && typeof o.value === "number" && !o.error,
   );
   if (obs.length === 0) return null;
-  const worst = obs.reduce((a, b) => ((b.value ?? 0) > (a.value ?? 0) ? b : a));
-  const what = inv.id.split(".")[0]!.replace(/_budget$/, "").replace(/_/g, " ");
-  const n = (v: number) => v.toLocaleString("en-US");
-  return `${what} ${worst.lower_bound ? "≥ " : ""}${n(worst.value!)} ms vs budget ${n(inv.budget_ms)} ms`;
+  const worst = obs.reduce((a, b) => ((b.value as number) > (a.value as number) ? b : a));
+  return {
+    label: kind.replace(/_budget$/, "").replace(/_/g, " "),
+    value: worst.value as number,
+    lower_bound: worst.lower_bound,
+    budget_ms: inv.budget_ms,
+    observation: worst.id,
+  };
+}
+
+/** "1,580 ms", with "≥ " for a lower bound. */
+export const formatMs = (m: Pick<Measure, "value" | "lower_bound">) =>
+  `${m.lower_bound ? "≥ " : ""}${m.value.toLocaleString("en-US")} ms`;
+
+/** "write stall 1,580 ms vs budget 200 ms" from largestMeasure, or null when there is none. */
+export function measuredVsBudget(proof: Proof, inv: Invariant): string | null {
+  const m = largestMeasure(proof.observations, inv);
+  return m ? `${m.label} ${formatMs(m)} vs budget ${m.budget_ms.toLocaleString("en-US")} ms` : null;
 }
 
 /**

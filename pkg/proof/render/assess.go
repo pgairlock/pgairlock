@@ -133,6 +133,35 @@ func Concerns(p proof.Proof) []Concern {
 	return out
 }
 
+// measuredCell lists every measured value an invariant's budget is compared to, held or not,
+// as "[≥ ]<n> ms (<observation>)": the cited observations of the invariant's probe and subject.
+// Failed probes are left out (Concerns lists them); "—" when there is no budget or no value.
+func measuredCell(inv proof.Invariant, obs map[string]proof.Observation) string {
+	kind, subject := proof.SplitInvariantID(inv.ID)
+	if inv.BudgetMS == nil || !strings.HasSuffix(kind, "_budget") {
+		return "—"
+	}
+	var cells []string
+	for _, id := range inv.Evidence {
+		o, ok := obs[id]
+		if !ok || !applicable(kind, subject, o) || o.Error != "" {
+			continue
+		}
+		if _, ok := rat(o.Value); !ok {
+			continue
+		}
+		prefix := ""
+		if o.LowerBound {
+			prefix = "≥ "
+		}
+		cells = append(cells, fmt.Sprintf("%s%s ms (%s)", prefix, formatNumber(*o.Value), o.ID))
+	}
+	if len(cells) == 0 {
+		return "—"
+	}
+	return strings.Join(cells, ", ")
+}
+
 func joinIDs(ids []string) string {
 	if len(ids) == 0 {
 		return "no evidence"

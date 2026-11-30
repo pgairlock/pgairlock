@@ -104,7 +104,11 @@ func Markdown(p proof.Proof) string {
 	w("\n")
 
 	if len(p.Invariants) > 0 {
-		w("**Invariants**\n\n| Status | Invariant | Budget | Evidence |\n|---|---|---|---|\n")
+		obs := map[string]proof.Observation{}
+		for _, o := range p.Observations {
+			obs[o.ID] = o
+		}
+		w("**Invariants**\n\n| Status | Invariant | Budget | Measured | Evidence |\n|---|---|---|---|---|\n")
 		for _, inv := range p.Invariants {
 			budget := "—"
 			if inv.BudgetMS != nil {
@@ -114,7 +118,7 @@ func Markdown(p proof.Proof) string {
 			if !inv.Required {
 				req = " (optional)"
 			}
-			w("| %s | %s%s | %s | %s |\n", strings.ToUpper(string(inv.Status)), code(inv.ID), req, budget, strings.Join(inv.Evidence, ", "))
+			w("| %s | %s%s | %s | %s | %s |\n", strings.ToUpper(string(inv.Status)), code(inv.ID), req, budget, measuredCell(inv, obs), strings.Join(inv.Evidence, ", "))
 		}
 		w("\n")
 	}

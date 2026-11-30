@@ -2,7 +2,7 @@ import type { Proof } from "@/schema";
 import red from "@/fixtures/proof-red.json";
 import amber from "@/fixtures/proof-amber.json";
 import green from "@/fixtures/proof-green.json";
-import { verdictReasons } from "./summary";
+import { measuredVsBudget, verdictReasons } from "./summary";
 
 const P = { red: red as unknown as Proof, amber: amber as unknown as Proof, green: green as unknown as Proof };
 const allClear = /all .*held|evidence holds/i;
@@ -59,6 +59,21 @@ describe("verdictReasons headline comes from the verdict", () => {
 
   it("amber lower bound is shown as at least the measured value", () => {
     expect(texts(P.amber)).toContain("Unobserved: read_stall_budget.public.orders (read stall ≥ 150 ms vs budget 200 ms)");
+  });
+
+  it("measures an invariant only by its own probe and subject, taking the largest of those", () => {
+    const p = structuredClone(P.red);
+    const base = p.observations.find((o) => o.id === "O-7")!;
+    p.observations.push(
+      { ...base, id: "O-20", probe: "read", value: 9000 }, // read probe: belongs to read_stall_budget
+      { ...base, id: "O-21", subject: "public.other", value: 8000 }, // another table
+      { ...base, id: "O-22", value: 1700 }, // same probe and table: the largest that applies
+      { ...base, id: "O-23", type: "lock_wait_ms", value: 7000 }, // not a probe stall
+    );
+    p.invariants[0]!.evidence = ["O-7", "O-20", "O-21", "O-22", "O-23"];
+    expect(measuredVsBudget(p, p.invariants[0]!)).toBe("write stall 1,700 ms vs budget 200 ms");
+    p.invariants[0]!.evidence = ["O-20", "O-21", "O-23"];
+    expect(measuredVsBudget(p, p.invariants[0]!)).toBeNull();
   });
 
   it("an optional broken invariant is shown as a warning", () => {

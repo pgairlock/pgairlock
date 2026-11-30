@@ -232,7 +232,7 @@ export function ProofView({ detail, viewer: signedIn, onDeleted = openProject }:
             <PlanTable proof={proof} />
           </Section>
           <Section title="Invariants">
-            <InvariantTable invariants={proof.invariants} />
+            <InvariantTable invariants={proof.invariants} observations={proof.observations} />
           </Section>
           <Section title="Attacks">
             {proof.attacks.length === 0 ? (

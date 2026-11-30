@@ -38,6 +38,8 @@ const loadSummary = (verdict: string): Summary =>
 const num = (s: string) => Number(s.replace(/,/g, ""));
 const measuredRe = /([a-z][a-z ]*?) (≥ )?([0-9][0-9,.]*) ms vs budget ([0-9][0-9,]*) ms/g;
 const namedRe = /^(?:Broken|Unobserved): (\S+)/;
+// The Measured cell: "[≥ ]<n> ms", then (for a lower bound) the screen-reader text.
+const measuredCellRe = /^(≥ )?([0-9][0-9,.]*) ms(?:at least |$)/;
 
 const cases = [
   ["red", "CR-1"],
@@ -72,7 +74,9 @@ describe("console parity with the Markdown and SARIF renders", () => {
     );
     expect([...verdicts], field(s, "verdict")).toEqual([s.verdict]);
 
-    // Invariants table: status, id and budget per row, in proof order.
+    // Invariants table: status, id and budget per row, in proof order; the Measured column shows the
+    // largest value of the invariant's own probe and subject, held or not.
+    const shown: Shown[] = [];
     const invTable = screen.getByRole("table", { name: "Invariants" });
     const invRows = within(invTable)
       .getAllByRole("row")
@@ -80,6 +84,18 @@ describe("console parity with the Markdown and SARIF renders", () => {
       .map((row) => {
         const cells = within(row).getAllByRole("cell").map((c) => c.textContent ?? "");
         const budget = cells[3] === "—" ? "none" : String(num(cells[3]!.replace(/ ms$/, "")));
+        const measured = cells[4] ?? "";
+        if (measured !== "—") {
+          const m = measuredCellRe.exec(measured);
+          expect(m && budget !== "none", `${field(s, `invariants[${cells[1]}].measured`)}: ${JSON.stringify(measured)}`).toBeTruthy();
+          shown.push({
+            invariant: cells[1]!,
+            label: cells[1]!.split(".")[0]!.replace(/_budget$/, "").replace(/_/g, " "),
+            value: num(m![2]!),
+            lower_bound: m![1] !== undefined,
+            budget_ms: Number(budget),
+          });
+        }
         return `${cells[1]}=${cells[0]!.toLowerCase()}/budget:${budget}`;
       });
     expect(invRows, field(s, "invariants")).toEqual(s.invariants.map((i) => `${i.id}=${i.status}/budget:${i.budget_ms ?? "none"}`));
@@ -97,7 +113,6 @@ describe("console parity with the Markdown and SARIF renders", () => {
     // Measured numbers and probe errors from the verdict reasons.
     const box = screen.getAllByLabelText(/^Verdict: /)[0]!.closest("div")!;
     const reasons = within(box).getAllByRole("listitem");
-    const shown: Shown[] = [];
     const probeErrors: string[] = [];
     for (const li of reasons) {
       const text = li.textContent ?? "";
@@ -118,8 +133,9 @@ describe("console parity with the Markdown and SARIF renders", () => {
     for (const m of shown) {
       expect(s.measured.some((e) => same(m, e)), `${field(s, "measured")}: shows ${JSON.stringify(m)}, not in summary.measured`).toBe(true);
     }
-    const statusOf = (inv: string) => s.invariants.find((i) => i.id === inv)?.status;
-    for (const e of s.measured.filter((e) => statusOf(e.invariant) !== "held")) {
+    // Every invariant's largest entry is shown, held ones included.
+    const largest = s.measured.filter((e) => !s.measured.some((o) => o.invariant === e.invariant && o.value > e.value));
+    for (const e of largest) {
       expect(shown.some((m) => same(m, e)), `${field(s, `measured[${e.observation}]`)}: not shown, want ${JSON.stringify(e)}`).toBe(true);
     }
     expect(probeErrors, field(s, "probe_errors")).toEqual(s.probe_errors);
