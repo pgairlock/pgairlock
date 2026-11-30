@@ -218,6 +218,103 @@ if bash "$root/scripts/ai-review-gate.sh" merge-group >/dev/null 2>&1; then echo
 # The merge_group step in the workflow feeds the gate from the base commit, never calls the model.
 if grep -q '"$gate" merge-group "$t/group.json"' "$wf" && ! grep -q 'merge queue not enabled' "$root/scripts/ai-review-gate.sh"; then echo "ok   merge_group is wired to the merge-group gate"; else echo "FAIL merge_group is not wired to the merge-group gate"; fail=1; fi
 
+# Round limit (W10): rounds 1-3 behave as before; from round 4 on, P0/P1 still fail with "round N of 3: escalate to the
+# maintainer", and only P1 passes, only with ai-review:round-limit whose latest event is "labeled" by a listed resolver
+# at or after the first ai-review run on the head. S1..S4 are earlier heads; $H is the current head.
+S1=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1; S2=a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2
+S3=a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3
+T0=2026-11-30T08:00:00Z; TH=2026-11-30T09:00:00Z; TL=2026-11-30T10:00:00Z
+# hrun <id> <sha> <created_at> [event]: an ai-review.yml run for PR 42 (check suite id = 1000 + id)
+hrun() { jq -cn --argjson id "$1" --arg sha "$2" --arg t "$3" --arg e "${4:-pull_request}" '{id: $id, check_suite_id: (1000 + $id),
+  name: "ai-review", path: ".github/workflows/ai-review.yml", event: $e, head_sha: $sha, created_at: $t, pull_requests: [{number: 42}],
+  head_branch: "feat/x", head_repository: {full_name: "o/r"}}'; }
+# hcr <run id> <sha> [conclusion]: the claude-review check run of that run
+hcr() { jq -cn --argjson id "$1" --arg sha "$2" --arg c "${3:-success}" '{id: (5000 + $id), name: "claude-review", head_sha: $sha,
+  status: "completed", conclusion: $c, app: {slug: "github-actions"}, check_suite: {id: (1000 + $id)}}'; }
+# lev <labeled|unlabeled> <login> <created_at> [id] [label]
+lev() { jq -cn --arg e "$1" --arg a "$2" --arg t "$3" --argjson id "${4:-1}" --arg l "${5:-ai-review:round-limit}" \
+  '{id: $id, event: $e, actor: {login: $a}, created_at: $t, label: {name: $l}}'; }
+# hist <n earlier reviewed heads 0..3> <events json array>: history for PR 42 whose current head $H was first seen at TH
+hist() { local shas=("$S1" "$S2" "$S3") w=() c=() i
+  for ((i = 0; i < $1; i++)); do w+=("$(hrun $((i + 1)) "${shas[$i]}" $T0)"); c+=("$(hcr $((i + 1)) "${shas[$i]}")"); done
+  w+=("$(hrun 9 $H $TH)")
+  fixture jq -cn --argjson e "$2" --args '{pr: 42, head_repo: "o/r", head_ref: "feat/x",
+    workflow_runs: [$ARGS.positional[0:'"${#w[@]}"'][] | fromjson], check_runs: [$ARGS.positional['"${#w[@]}"':][] | fromjson], events: $e}' \
+    "${w[@]}" "${c[@]+"${c[@]}"}"; }
+pf() { printf '{"id":"f1","rule":"8","severity":"blocker","priority":"%s","file":"a.go","line_start":3,"problem":"p","scenario":"s","fix":"x"}' "$1"; }
+ok_label="[$(lev labeled boss $TL)]"
+# rc_ <pass|fail> <name> <review output> <history> [resolvers] [expected text]
+rc_() { printf '%s' "$4" > "$tmp/hist"; case_ "$1" "$2" "$3" review "$tmp/in" $H "$tmp/hist" "${5-boss}"
+  if [[ -n "${6:-}" ]]; then if grep -qF -- "$6" "$tmp/out"; then echo "ok   $2: says '$6'"; else echo "FAIL $2: missing '$6'"; cat "$tmp/out"; fail=1; fi; fi; }
+for n in 0 1 2; do
+  rc_ fail "claude round $((n + 1)): P1 blocker fails as usual" "$(out $H "$(pf P1)")" "$(hist $n "$ok_label")" boss "(round $((n + 1)) of 3)"
+done
+rc_ pass "claude round 1: no blocker passes" "$(out $H "$(f major '"a.go"' 3)")" "$(hist 0 '[]')"
+rc_ fail "claude round 4: P1 without the label escalates" "$(out $H "$(pf P1)")" "$(hist 3 '[]')" boss "round 4 of 3: escalate to the maintainer"
+rc_ pass "claude round 4: P1 with a resolver's label passes" "$(out $H "$(pf P1)")" "$(hist 3 "$ok_label")" boss "accepted by boss"
+rc_ fail "claude round 4: P0 with a resolver's label still fails" "$(out $H "$(pf P0)")" "$(hist 3 "$ok_label")" boss "P0 findings are never accepted"
+rc_ fail "claude round 4: blocker without a priority is P0" "$(out $H "$(f blocker '"a.go"' 3)")" "$(hist 3 "$ok_label")" boss "never accepted"
+rc_ fail "claude round 4: P1 and P0 with the label fail" "$(out $H "$(pf P1),$(pf P0)")" "$(hist 3 "$ok_label")"
+rc_ fail "claude round 4: label from a non-resolver is ignored" "$(out $H "$(pf P1)")" "$(hist 3 "[$(lev labeled mallory $TL)]")" boss "not in AI_REVIEW_RESOLVERS"
+rc_ fail "claude round 4: empty resolver list trusts nobody" "$(out $H "$(pf P1)")" "$(hist 3 "$ok_label")" ''
+rc_ fail "claude round 4: label removed after it was added" "$(out $H "$(pf P1)")" "$(hist 3 "[$(lev labeled boss $TL 1),$(lev unlabeled boss 2026-11-30T11:00:00Z 2)]")"
+rc_ fail "claude round 4: resolver's label older than the head is stale" "$(out $H "$(pf P1)")" "$(hist 3 "[$(lev labeled boss $T0)]")" boss "stale"
+rc_ fail "claude round 4: another label by a resolver does not count" "$(out $H "$(pf P1)")" "$(hist 3 "[$(lev labeled boss $TL 1 ai-review:passed)]")"
+rc_ fail "claude round 4: resolver re-labels after a non-resolver" "$(out $H "$(pf P1)")" "$(hist 3 "[$(lev labeled boss $TL 1),$(lev unlabeled boss 2026-11-30T10:30:00Z 2),$(lev labeled mallory 2026-11-30T11:00:00Z 3)]")"
+# Rounds count only successful claude-review jobs of trusted ai-review runs of this PR, on distinct heads.
+h3red="$(hist 3 "$ok_label" | jq -c '.check_runs[2].conclusion = "failure"')"
+rc_ fail "claude: a failed claude-review job is not a round" "$(out $H "$(pf P1)")" "$h3red" boss "(round 3 of 3)"
+h3dup="$(hist 3 "$ok_label" | jq -c '.workflow_runs[2].head_sha = "'$S2'" | .check_runs[2].head_sha = "'$S2'"')"
+rc_ fail "claude: two reviews of one head are one round" "$(out $H "$(pf P1)")" "$h3dup" boss "(round 3 of 3)"
+h3other="$(hist 3 "$ok_label" | jq -c '.workflow_runs[2].pull_requests = [{number: 7}] | .workflow_runs[2].head_repository.full_name = "fork/r"')"
+rc_ fail "claude: a run of another PR is not a round" "$(out $H "$(pf P1)")" "$h3other" boss "(round 3 of 3)"
+h3wf="$(hist 3 "$ok_label" | jq -c '.workflow_runs[2].path = ".github/workflows/sneaky.yml"')"
+rc_ fail "claude: a run of another workflow is not a round" "$(out $H "$(pf P1)")" "$h3wf" boss "(round 3 of 3)"
+rc_ fail "claude: history not JSON" "$(out $H "$(pf P1)")" 'oops'
+rc_ fail "claude: history malformed" "$(out $H "$(pf P1)")" '{"pr":42}'
+case_ fail "unknown priority" "$(out $H "$(pf P2)")" review "$tmp/in" $H
+case_ fail "P1 blocker without history fails" "$(out $H "$(pf P1)")" review "$tmp/in" $H
+case_ pass "P1 on a major is ignored" "$(out $H '{"id":"f1","rule":"8","severity":"major","priority":"P1","file":"a.go","line_start":3,"problem":"p","scenario":"s","fix":"x"}')" review "$tmp/in" $H
+# Codex path: rounds are distinct heads with a connector review or a completed state comment, plus the head.
+# cxr <n earlier heads reviewed> <head inline badge comment>: Codex reviews of S1..Sn (P2) and of the head
+cxr() { local shas=("$S1" "$S2" "$S3") a=() i; for ((i = 0; i < $1; i++)); do a+=("$(ri $((i + 1)) "${shas[$i]}" 'Codex Review' "$(jq -cn --arg a "$p2i" '[$a]')")"); done
+  a+=("$(ri 9 $H 'Codex Review' "$(jq -cn --arg a "$2" '[$a]')")"); local IFS=,; printf '[%s]' "${a[*]}"; }
+# xc_ <pass|fail> <name> <reviews> <history> [resolvers] [expected text]
+xc_() { printf '%s' "$4" > "$tmp/hist"; echo '[]' > "$tmp/ic"; case_ "$1" "$2" "$3" codex "$tmp/in" $H "$tmp/ic" "$tmp/hist" "${5-boss}"
+  if [[ -n "${6:-}" ]]; then if grep -qF -- "$6" "$tmp/out"; then echo "ok   $2: says '$6'"; else echo "FAIL $2: missing '$6'"; cat "$tmp/out"; fail=1; fi; fi; }
+p0i='![P0 Badge](https://img.shields.io/badge/P0-red?style=flat) data loss'
+for n in 0 1 2; do
+  xc_ fail "codex round $((n + 1)): P1 fails as usual, even with the label" "$(cxr $n "$p1i")" "$(hist 0 "$ok_label")" boss "(round $((n + 1)) of 3)"
+done
+xc_ fail "codex round 4: P1 without the label escalates" "$(cxr 3 "$p1i")" "$(hist 0 '[]')" boss "round 4 of 3: escalate to the maintainer"
+xc_ pass "codex round 4: P1 with a resolver's label passes" "$(cxr 3 "$p1i")" "$(hist 0 "$ok_label")" boss "accepted by boss"
+xc_ fail "codex round 4: P0 with a resolver's label still fails" "$(cxr 3 "$p0i")" "$(hist 0 "$ok_label")" boss "P0 findings are never accepted"
+xc_ fail "codex round 4: label from a non-resolver is ignored" "$(cxr 3 "$p1i")" "$(hist 0 "[$(lev labeled mallory $TL)]")" boss "not in AI_REVIEW_RESOLVERS"
+xc_ fail "codex round 4: stale label" "$(cxr 3 "$p1i")" "$(hist 0 "[$(lev labeled boss $T0)]")" boss "stale"
+printf '%s' "$(hist 0 "$ok_label")" > "$tmp/hist"; printf '[%s]' "$(ic 1 "$cx" $TL "$(sb "$(st $H completed true)")")" > "$tmp/ic"
+case_ fail "codex round 4: P1 on the head accepted, an unresolved P0 on an older head still fails" \
+  "$(cxr 3 "$p1i" | jq -c --arg a "$p0i" '.[0].inline = [$a] | .[0].body = $a')" codex "$tmp/in" $H "$tmp/ic" "$tmp/hist" boss
+# Unresolved P1 via the state comment, rounds from the state comments.
+sc() { ic "$1" "$cx" "$2" "$(sb "$(st "$3" completed "$4")")"; }
+printf '%s' "$(hist 0 "$ok_label")" > "$tmp/hist"
+printf '[%s,%s,%s,%s]' "$(sc 1 $T0 $S1 false)" "$(sc 2 $T0 $S2 false)" "$(sc 3 $T0 $S3 false)" "$(sc 4 $TL $H true)" > "$tmp/ic"
+case_ pass "codex round 4 from state comments: unresolved P1 with the label passes" "[$(ri 1 $S3 'Codex Review' "$(jq -cn --arg a "$p1i" '[$a]')")]" codex "$tmp/in" $H "$tmp/ic" "$tmp/hist" boss
+printf '[%s,%s,%s]' "$(sc 2 $T0 $S2 false)" "$(sc 3 $T0 $S3 false)" "$(sc 4 $TL $H true)" > "$tmp/ic"
+case_ fail "codex round 3 from state comments: unresolved P1 with the label fails" "[$(ri 1 $S3 'Codex Review' "$(jq -cn --arg a "$p1i" '[$a]')")]" codex "$tmp/in" $H "$tmp/ic" "$tmp/hist" boss
+# Workflow wiring (static): blind review inputs and round-limit history.
+pr_prompt="$(awk '/^          prompt: \|/{p=1; next} p && /^  [a-z]/{p=0} p' "$wf")"
+if [[ -n "$pr_prompt" ]] && ! grep -qE 'pull_request\.(title|body)|PR_BODY' <<<"$pr_prompt" && grep -q 'untrusted' <<<"$pr_prompt" \
+  && grep -q 'not given the pull request title, description, comments or commit messages' <<<"$pr_prompt"; then
+  echo "ok   reviewer prompt carries no PR title/body and calls PR metadata untrusted"; else echo "FAIL reviewer prompt: PR metadata"; fail=1; fi
+if ! grep -q 'pull_request\.title' "$wf" && [[ "$(grep -c 'pull_request\.body' "$wf")" == 1 ]] && grep -q 'PR_BODY: ${{ github.event.pull_request.body }}' "$wf" \
+  && [[ "$(grep 'PR_BODY' "$wf" | grep -v 'PR_BODY: ' | grep -cvE 'grep -oi?E .*<<<"\$PR_BODY"')" == 0 ]] && ! grep -q 'PR_BODY.*review-input' "$wf"; then
+  echo "ok   PR body is used only to extract spec paths"; else echo "FAIL PR body reaches the reviewer"; fail=1; fi
+if grep -qF 'Read(/${{ runner.temp }}/**)' "$wf" && grep -qF 'Read(/${{ github.workspace }}/.git/**)' "$wf"; then
+  echo "ok   reviewer cannot read the event payload or git objects"; else echo "FAIL reviewer can read the event payload or git objects"; fail=1; fi
+if grep -qF '"$gate" review "$t/review.json" "$HEAD_SHA" "${hist[@]}"' "$wf" && grep -qF '"$gate" codex "$t/reviews.json" "$HEAD_SHA" "$t/ic.json" "${hist[@]}"' "$wf" \
+  && grep -qF 'hist=("$t/history.json" "$RESOLVERS")' "$wf"; then
+  echo "ok   review and codex gates get the round history"; else echo "FAIL round history not wired"; fail=1; fi
+
 # Diff and author family.
 case_ fail "empty diff" $'\n \n' diff "$tmp/in"
 case_ pass "non-empty diff" $'diff --git a/x b/x\n+y\n' diff "$tmp/in"

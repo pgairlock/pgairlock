@@ -17,6 +17,7 @@
           "id": { "type": "string", "description": "Short stable identifier, e.g. F1." },
           "rule": { "type": "string", "description": "The review checklist item number or name." },
           "severity": { "enum": ["blocker", "major", "minor", "nit"] },
+          "priority": { "enum": ["P0", "P1"], "description": "Blockers only. P1: an edge case of behaviour the PR already handles; P0 otherwise. Missing means P0." },
           "file": { "type": ["string", "null"], "description": "Path in the diff, or null." },
           "line_start": { "type": ["integer", "null"], "minimum": 1, "description": "Line in the new file, or null." },
           "problem": { "type": "string" },
