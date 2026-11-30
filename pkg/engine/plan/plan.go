@@ -472,6 +472,19 @@ func classify(ps parse.Statement, st *state) Statement {
 			}
 		}
 	}
+	// Index rename changes the registry key, not the owning table. Keep
+	// unsupported rename locking unknown, but transfer only resolved facts.
+	if ps.Kind == parse.KindRename && ps.Rename.Object == "index" {
+		schema, _, _ := strings.Cut(ps.Table, ".")
+		to := schema + "." + ps.Rename.To
+		owner, known := st.indexes[ps.Table]
+		_, collision := st.indexes[to]
+		delete(st.indexes, ps.Table)
+		delete(st.indexes, to)
+		if known && !unresolved && !collision && !strings.Contains(ps.Rename.To, ".") {
+			st.indexes[to] = owner
+		}
+	}
 	var names []string
 	for _, op := range s.Operations {
 		names = append(names, string(op))
