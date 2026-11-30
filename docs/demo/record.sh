@@ -5,6 +5,8 @@
 # lab container's network namespace, so pgairlock connects to the lab on 127.0.0.1:5432.
 # Usage: docs/demo/record.sh            (keeps the lab container for reruns)
 #        DEMO_ROWS=5000000 docs/demo/record.sh
+#        docs/demo/record.sh lint-diff  (docs/assets/lint-diff.gif from lint-diff.tape; no database,
+#                                        VHS runs with --network none)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 lab=pgairlock-demo-lab
@@ -16,6 +18,17 @@ mkdir -p "$bin" "$root/docs/assets"
 arch="$(docker version --format '{{.Server.Arch}}')"
 echo "record: building pgairlock for linux/$arch"
 (cd "$root" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "$bin/pgairlock" ./cmd/pgairlock)
+
+if [ "${1:-}" = "lint-diff" ]; then
+  echo "record: running VHS (lint-diff, no network)"
+  docker run --rm --network none \
+    -v "$root:/work" -w /work \
+    -e PATH="/work/docs/demo/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+    "$vhs_image" docs/demo/lint-diff.tape
+  ls -la "$root/docs/assets/lint-diff.gif"
+  exit 0
+fi
+
 (cd "$root" && go build -o "$bin/pgairlock-host" ./cmd/pgairlock)
 
 if ! docker inspect "$lab" > /dev/null 2>&1; then
