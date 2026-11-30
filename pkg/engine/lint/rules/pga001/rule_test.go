@@ -36,12 +36,11 @@ func TestNewTableExempt(t *testing.T) {
 }
 
 // pgairlock lint plans without a confirmed search_path: unqualified names
-// are unresolved. An index on a table an unqualified CREATE TABLE made
-// earlier in the same file is still on the new, empty table.
-func TestNewTableExemptUnconfirmedSearchPath(t *testing.T) {
+// are unresolved and cannot receive a new-table exemption.
+func TestNewTableUnconfirmedSearchPathWarns(t *testing.T) {
 	p := plan.Build(parse.ParseFile("V1__t.sql", "CREATE TABLE notes (id bigint primary key, body text);\nCREATE INDEX ON notes (body);"))
-	if f := (rule{}).Check(p); len(f) != 0 {
-		t.Fatalf("index on a table created in the same file: %+v", f)
+	if f := (rule{}).Check(p); len(f) != 1 {
+		t.Fatalf("unresolved index: want one finding, got %+v", f)
 	}
 	p = plan.Build(parse.ParseFile("V1__t.sql", "CREATE INDEX ON notes (body);"))
 	if f := (rule{}).Check(p); len(f) != 1 {

@@ -63,7 +63,9 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 						c.Name, strings.Join(old, ", "), s.Table, s.Table, old[0], c.Name)))
 				}
 			}
-		case s.Kind == parse.KindCreateTable && !s.Unknown:
+		// Qualification can be unresolved without making the CREATE form
+		// unsupported: a possible-rename warning does not assert identity.
+		case s.Kind == parse.KindCreateTable && s.Create != nil && s.Create.Unsupported == "" && !s.Create.Temp && s.Ambiguous == "":
 			schema, name, _ := strings.Cut(s.Table, ".")
 			if old := droppedTables[schema]; len(old) > 0 {
 				out = append(out, lint.At(ID, lint.Warning, s, fmt.Sprintf(

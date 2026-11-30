@@ -6,18 +6,15 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 )
 
-// Lint plans without a confirmed search_path (Build), so unqualified names are
-// unresolved. A table created by an unqualified CREATE TABLE and indexed by an
-// unqualified name in the same file, with search_path untouched in between,
-// is still the new, empty table: the index build has nothing to protect.
+// Only a confirmed public search path permits unqualified new-table exemptions.
 func TestPlan_UnqualifiedCreatedTableIsNew(t *testing.T) {
-	p := Build(parse.ParseFile("V1__t.sql", "CREATE TABLE notes (id bigint primary key, body text);\nCREATE INDEX ON notes (body);\nALTER TABLE notes ADD COLUMN x int;"))
+	p := BuildWith(parse.ParseFile("V1__t.sql", "CREATE TABLE notes (id bigint primary key, body text);\nCREATE INDEX ON notes (body);\nALTER TABLE notes ADD COLUMN x int;"), Options{PublicSearchPath: true})
 	for _, s := range p.Statements[1:] {
 		if !s.NewTable {
 			t.Errorf("statement %d (%s): want NewTable, got subjects=%v unknown=%v", s.N, s.Operation, s.Subjects, s.Unknown)
 		}
-		if !s.Unknown {
-			t.Errorf("statement %d: an unresolved name must stay unknown for the proof", s.N)
+		if s.Unknown {
+			t.Errorf("statement %d: a confirmed public name should resolve", s.N)
 		}
 	}
 }
