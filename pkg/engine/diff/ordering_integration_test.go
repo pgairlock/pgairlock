@@ -14,6 +14,9 @@ import (
 
 func TestInlineForeignKeysApply(t *testing.T) {
 	for _, tc := range []struct{ name, old, target string }{
+		{"set_not_null", "CREATE TABLE public.t(a int);", "CREATE TABLE public.t(a int NOT NULL);"},
+		{"drop_not_null", "CREATE TABLE public.t(a int NOT NULL);", "CREATE TABLE public.t(a int);"},
+		{"type_and_not_null", `CREATE TABLE public."T"("A" int);`, `CREATE TABLE public."T"("A" bigint NOT NULL);`},
 		{"added_column_index", `CREATE TABLE public.parent(id int PRIMARY KEY); CREATE TABLE public.child(id int);`, `CREATE TABLE public.parent(id int PRIMARY KEY); CREATE TABLE public.child(id int, pid int REFERENCES public.parent(id)); CREATE INDEX child_pid ON public.child(pid);`},
 		{"added_column_check", `CREATE TABLE public.parent(id int PRIMARY KEY); CREATE TABLE public.child(id int);`, `CREATE TABLE public.parent(id int PRIMARY KEY); CREATE TABLE public.child(id int, pid int REFERENCES public.parent(id), CONSTRAINT positive CHECK(pid > 0));`},
 		{"added_column_unique", `CREATE TABLE public.parent(id int PRIMARY KEY); CREATE TABLE public.child(id int);`, `CREATE TABLE public.parent(id int PRIMARY KEY); CREATE TABLE public.child(id int, pid int REFERENCES public.parent(id), CONSTRAINT unique_pid UNIQUE(pid));`},
@@ -80,6 +83,11 @@ func TestInlineForeignKeysApply(t *testing.T) {
 			}
 			if _, err := target.Exec(ctx, tc.target); err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "set_not_null" || tc.name == "drop_not_null" {
+				if _, err := actual.Exec(ctx, "INSERT INTO public.t VALUES (1)"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			r := run(tc.old, tc.target)
 			if len(r.Unknown) != 0 {

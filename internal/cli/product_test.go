@@ -424,7 +424,8 @@ func TestDiffTextPrintsStatementsAndUnknowns(t *testing.T) {
 	for _, want := range []string{
 		"ALTER TABLE public.orders ALTER COLUMN amount TYPE numeric(12, 2);\n",
 		"DROP TABLE public.audit_log;\n",
-		"-- unknown (new line 2): public.customers.email: column definition changed",
+		"ALTER TABLE public.customers ALTER COLUMN email SET NOT NULL;\n",
+		"-- PGA011 error: SET NOT NULL on public.customers.email",
 		"-- unknown (old line 9): not modeled by diff; only in the old dump: CREATE SEQUENCE public.orders_id_seq\n",
 	} {
 		if !strings.Contains(out, want) {

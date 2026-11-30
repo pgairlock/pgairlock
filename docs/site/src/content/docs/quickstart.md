@@ -58,6 +58,8 @@ Exit codes: `0` green, `1` red or lint findings, `2` usage, `3` amber, `4` refus
 
 A plain index build is flagged by lint (PGA001, PGA006) and, on a table large enough for the build to overlap the probes, rehearses red: writers wait for the whole build.
 
+PGA011 flags adding a NOT NULL column without a default to an existing table, and setting NOT NULL on an existing column (including DDL derived by `pgairlock diff`). Add nullable, backfill in batches, add a CHECK (column IS NOT NULL) NOT VALID, validate it, then SET NOT NULL and drop the check. PostgreSQL 12+ can use the validated check to skip the SET NOT NULL scan; the short ACCESS EXCLUSIVE lock still needs a lock timeout. PGA011 is conservative: suppress the final SET with a reason documenting the validated check and server version.
+
 ```sql
 CREATE INDEX customer_interactions_customer_idx ON customer_interactions (customer_id);
 ```
