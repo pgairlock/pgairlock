@@ -182,6 +182,30 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		return report("expected an invalid index after the cancel in phase %q, got none.", phase)
 	}
 
+	// A real re-run of the file: with IF NOT EXISTS the statement sees the invalid
+	// index as existing and skips it, so the index stays invalid. The documented
+	// repair below drops it first; this observation records what a plain re-run
+	// would leave (a no-op for IF NOT EXISTS, so it does not change the repair).
+	var rerunWarning string
+	if target.Index != nil && target.Index.IfNotExists {
+		rerunErr := exec(ctx, ctl, target.SQL)
+		left, err := invalidIndexes(ctx, ctl, table)
+		if err != nil {
+			return report("got %v while checking a re-run of the file.", err)
+		}
+		if rerunErr == nil {
+			now := time.Now()
+			rerunObs := env.Add(proof.Observation{Type: "invalid_indexes_after_rerun", Subject: table, Value: attack.Num(float64(len(left))),
+				ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{left})})
+			res.Evidence = append(res.Evidence, rerunObs)
+			if len(left) > 0 {
+				rerunWarning = fmt.Sprintf(" Warning: a re-run of the file as authored (IF NOT EXISTS) skipped the invalid index and left %v invalid (%s); recovery needs DROP INDEX CONCURRENTLY before the re-run.", left, rerunObs)
+			}
+		} else {
+			rerunWarning = fmt.Sprintf(" Warning: a re-run of the file as authored (IF NOT EXISTS) failed: %s %v.", sqlstate(rerunErr), rerunErr)
+		}
+	}
+
 	// Repair: drop each invalid index concurrently, then retry the statement as authored.
 	var repairErr error
 	for _, idx := range invalid {
@@ -203,11 +227,11 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	switch {
 	case repairErr != nil:
 		res.Status = proof.AttackBroke
-		return report("cancelled in phase %q (57014) leaving %d invalid index(es), expected DROP INDEX CONCURRENTLY + retry to succeed, got %s %v.", phase, len(invalid), sqlstate(repairErr), repairErr)
+		return report("cancelled in phase %q (57014) leaving %d invalid index(es), expected DROP INDEX CONCURRENTLY + retry to succeed, got %s %v.%s", phase, len(invalid), sqlstate(repairErr), repairErr, rerunWarning)
 	case len(after) > 0:
 		res.Status = proof.AttackBroke
-		return report("expected no invalid index after the repair, got %v.", after)
+		return report("expected no invalid index after the repair, got %v.%s", after, rerunWarning)
 	}
 	res.Status = proof.AttackHeld
-	return report("cancelled in phase %q (57014) leaving %v invalid, expected DROP INDEX CONCURRENTLY + retry to leave every index valid, got 0 invalid indexes.", phase, invalid)
+	return report("cancelled in phase %q (57014) leaving %v invalid, expected DROP INDEX CONCURRENTLY + retry to leave every index valid, got 0 invalid indexes.%s", phase, invalid, rerunWarning)
 }
