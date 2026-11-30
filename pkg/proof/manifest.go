@@ -10,15 +10,20 @@ import (
 // rehearsal's outcome. Clone names and timestamps are deliberately absent, so
 // the same inputs on another clone or another day give the same sha.
 type Manifest struct {
-	Schema           string                  `json:"schema"`
-	Files            []ManifestFile          `json:"files"`
-	GoldenSchemaSHA  string                  `json:"golden_schema_sha"`
-	FixtureSeed      int64                   `json:"fixture_seed"`
-	WorkloadSHA      string                  `json:"workload_sha"`
-	QPS              int                     `json:"qps"`
-	Concurrency      int                     `json:"concurrency"`
-	Rules            []ComponentRef          `json:"rules"`
-	Attacks          []ComponentRef          `json:"attacks"`
+	Schema          string         `json:"schema"`
+	Files           []ManifestFile `json:"files"`
+	GoldenSchemaSHA string         `json:"golden_schema_sha"`
+	FixtureSeed     int64          `json:"fixture_seed"`
+	WorkloadSHA     string         `json:"workload_sha"`
+	QPS             int            `json:"qps"`
+	Concurrency     int            `json:"concurrency"`
+	Rules           []ComponentRef `json:"rules"`
+	Attacks         []ComponentRef `json:"attacks"`
+	// AttackRegistry fingerprints every registered attack and its version,
+	// selected for this change or not, so a catalog change makes earlier
+	// proofs stale (P-AC26). Attacks above stay the attacks that ran. Rules
+	// already list the whole rule registry. Omitted when empty.
+	AttackRegistry   []ComponentRef          `json:"attack_registry,omitempty"`
 	AttackParams     map[string]AttackParams `json:"attack_params"`
 	Budgets          map[string]int64        `json:"budgets"`
 	ServerVersionNum int                     `json:"server_version_num"`
@@ -132,6 +137,9 @@ func (m Manifest) normalized() Manifest {
 	m.Files = orEmpty(m.Files)
 	m.Rules = sortRefs(m.Rules)
 	m.Attacks = sortRefs(m.Attacks)
+	if len(m.AttackRegistry) > 0 {
+		m.AttackRegistry = sortRefs(m.AttackRegistry)
+	}
 	m.ExpectedTransformations = SortTransformations(m.ExpectedTransformations)
 	if m.AttackParams == nil {
 		m.AttackParams = map[string]AttackParams{}

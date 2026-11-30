@@ -40,6 +40,9 @@ func (s *Store) ListChanges(ctx context.Context, projectID int64) ([]Change, err
 
 // ChangeFiles returns the migration files of a change, V first.
 func (s *Store) ChangeFiles(ctx context.Context, crID int64) ([]File, error) {
+	if _, err := getChange(ctx, s.pool, crID, false); err != nil {
+		return nil, err
+	}
 	rows, err := s.pool.Query(ctx, `SELECT kind, name, body, transactional FROM migration_files WHERE cr_id = $1
 		ORDER BY CASE kind WHEN 'V' THEN 0 ELSE 1 END`, crID)
 	if err != nil {

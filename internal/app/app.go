@@ -39,6 +39,9 @@ func New(st *store.Store, eng Engine) *App {
 	if eng == nil {
 		eng = UnavailableEngine{}
 	}
+	if overlay, ok := eng.(interface{ OverlayManifest(*proof.Manifest) }); ok {
+		st.SetEngineOverlay(overlay.OverlayManifest)
+	}
 	return &App{st: st, eng: eng, Now: time.Now, SessionIdle: auth.DefaultSessionIdle, RunLimits: policy.DefaultRunLimits}
 }
 

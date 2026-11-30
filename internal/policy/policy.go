@@ -279,3 +279,28 @@ func ConnectionEditRevokesApprovals(envChanged, dsnChanged, systemIdentifierChan
 func ApprovalRevocable(s Status) bool {
 	return s == Approved || s == ApprovedWithException
 }
+
+// CheckDraftActor enforces R08/R09 after visibility and before state/version checks.
+func CheckDraftActor(visible, agent, author, dba, deleting bool) error {
+	if !visible {
+		return Refuse(CodeNotFound)
+	}
+	if agent && deleting {
+		return Refuse(CodeScopeDenied)
+	}
+	return AuthorOrDBA(author, dba && !agent)
+}
+
+// CheckConnectionActor applies visibility, agent scope, then DBA membership.
+func CheckConnectionActor(visible, agent, dba bool) error {
+	if !visible {
+		return Refuse(CodeNotFound)
+	}
+	if agent {
+		return Refuse(CodeScopeDenied)
+	}
+	if !dba {
+		return Refuse(CodeRoleRequiredDBA)
+	}
+	return nil
+}
