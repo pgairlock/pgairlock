@@ -16,7 +16,7 @@ const ID = "PGA001"
 const Fix = "use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction"
 
 // FixUnique is the safe alternative for ADD CONSTRAINT … UNIQUE / PRIMARY KEY.
-const FixUnique = "build the index first with CREATE UNIQUE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction, then ADD CONSTRAINT … UNIQUE USING INDEX (PRIMARY KEY USING INDEX for a key) with a lock_timeout"
+const FixUnique = "build the index first with CREATE UNIQUE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction; for a primary key with nullable columns, first backfill nulls and for each column ADD CONSTRAINT CHECK (col IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT, then SET NOT NULL using the validated check (PG 12+); then ADD CONSTRAINT … UNIQUE USING INDEX (PRIMARY KEY USING INDEX for a key); use a short lock_timeout for ACCESS EXCLUSIVE steps"
 
 //go:embed doc.md bad.sql good.sql
 var files embed.FS

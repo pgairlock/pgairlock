@@ -69,3 +69,19 @@ func TestAddUniqueBuildsIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestPrimaryKeyFixEstablishesNotNullBeforeAttach(t *testing.T) {
+	f := check("ALTER TABLE public.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id);")
+	if len(f) != 1 {
+		t.Fatalf("want one finding, got %+v", f)
+	}
+	fix := f[0].Fix
+	last := -1
+	for _, step := range []string{"CHECK (col IS NOT NULL) NOT VALID", "VALIDATE CONSTRAINT", "SET NOT NULL", "PRIMARY KEY USING INDEX"} {
+		i := strings.Index(fix, step)
+		if i <= last {
+			t.Fatalf("fix must establish non-nullness before attaching the primary key; missing or misordered %q: %s", step, fix)
+		}
+		last = i
+	}
+}
