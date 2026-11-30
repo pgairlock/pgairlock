@@ -20,4 +20,4 @@ Issue: #N   Spec: .ai/specs/…   Branch: <type>/<N>-<slug>
 ## Decisions / open questions
 
 ## Friction log
-<!-- what was missing or awkward; feeds .ai/lessons -->
+<!-- what was missing or awkward; feeds the inbox in .ai/lessons.md -->

@@ -186,6 +186,44 @@ done
 git_tests_status=$?
 if (( git_tests_status != 0 )); then echo "FAIL Git hook tests (exit $git_tests_status)"; fail=1; fi
 
+# pre-push: a failing unit test blocks the push, a passing one and the documented bypass let it through.
+if command -v go >/dev/null; then
+(
+  set -e
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  git init -q --bare "$tmp/remote.git"
+  mkdir "$tmp/repo"; cd "$tmp/repo"
+  git init -q
+  git config user.name 'Hook Test'; git config user.email 'hook-test@example.invalid'; git config commit.gpgsign false
+  git remote add origin "$tmp/remote.git"
+  printf 'module example.invalid/prepush\n\ngo 1.22\n' > go.mod
+  printf 'package p\n\nfunc One() int { return 2 }\n' > p.go
+  printf 'package p\n\nimport "testing"\n\nfunc TestOne(t *testing.T) {\n\tif One() != 1 {\n\t\tt.Fatal("want 1")\n\t}\n}\n' > p_test.go
+  git add -A; git -c core.hooksPath=/dev/null commit -q -m 'test: red'
+  git config core.hooksPath "$root/.githooks"
+  export GOFLAGS=-mod=mod GOTOOLCHAIN=local
+  if git push -q origin HEAD:refs/heads/main > "$tmp/output" 2>&1; then
+    echo "FAIL pre-push accepted a failing unit test"; exit 1
+  fi
+  grep -Fq "pre-push: 'go test -short ./...' failed" "$tmp/output" || { echo "FAIL pre-push refused for an unexpected reason"; cat "$tmp/output"; exit 1; }
+  ! git --git-dir="$tmp/remote.git" rev-parse --verify -q refs/heads/main >/dev/null || { echo "FAIL refused push reached the remote"; exit 1; }
+  echo "ok   pre-push blocks a failing unit test"
+  PGAIRLOCK_SKIP_PREPUSH=1 git push -q origin HEAD:refs/heads/bypass > "$tmp/output" 2>&1
+  grep -Fq 'pre-push: skipped' "$tmp/output"
+  echo "ok   pre-push bypass is explicit"
+  printf 'package p\n\nfunc One() int { return 1 }\n' > p.go
+  git add -A; git -c core.hooksPath=/dev/null commit -q -m 'fix: green'
+  git push -q origin HEAD:refs/heads/main 2>/dev/null
+  echo "ok   pre-push accepts passing build and tests"
+)
+prepush_status=$?
+if (( prepush_status != 0 )); then echo "FAIL pre-push tests (exit $prepush_status)"; fail=1; fi
+else
+  echo "skip pre-push tests (go not installed)"
+fi
+
 # Registration check: the hook must be wired in .claude/settings.json for these tools.
 for t in Write Edit MultiEdit Bash; do
   if jq -e --arg t "$t" '.hooks.PreToolUse[] | select(.matcher | test($t)) | .hooks[] | select(.command | test("guard.sh"))' "$root/.claude/settings.json" >/dev/null; then echo "ok   registered for $t"; else echo "FAIL not registered for $t"; fail=1; fi

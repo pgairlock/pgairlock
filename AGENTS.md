@@ -4,6 +4,8 @@ pgairlock: a Go tool that rehearses every Postgres migration on a clone, attacks
 
 ## Always
 - Read the spec in `.ai/specs/` for your task before writing code. Agree on scope, out-of-scope, success criteria and proof (fill the template `.ai/runs/_template/PLAN.md`) first.
+- Read the entries in `.ai/lessons.md` whose paths you touch.
+- On a long task, keep `.ai/runs/<dir>/HANDOFF.md` (template `.ai/runs/_template/HANDOFF.md`) current so another session can resume.
 - Write the failing test first (RED), then make it pass (GREEN). For a bug fix, the new test must fail on the old code.
 - Keep `pkg/` free of HTTP, CLI and LLM SDK imports. Adapters live in `internal/`. Parser and LLM SDKs are imported only inside their adapter packages.
 - Every rule and attack is a registry package with a `bad` and a `good` fixture. A rule or attack without both fixtures fails CI.
