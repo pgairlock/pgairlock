@@ -72,6 +72,7 @@ type Config struct {
 
 // Hooks let tests pause the protocol at the points the spec names.
 type Hooks struct {
+	AfterCreate          func() error                   // after CREATE commits, before recording its OID
 	AfterStaleRead       func()                         // after observing an expired holder, before cancellation
 	AfterValidate        func()                         // inside Step, after validation, before the first heartbeat
 	BeforeHeartbeat      func()                         // before every periodic heartbeat (may block)
@@ -363,7 +364,8 @@ func takeoverUpdate(ctx context.Context, conn *pgx.Conn, server, holder string, 
 }
 
 // pendingClone is the previous holder's recorded clone: its name and the OID
-// that holder created it with (nil for a row recorded without one).
+// that holder created it with (nil for an unowned legacy row, zero for a
+// reserved creation intent protected by the database-name advisory lock).
 type pendingClone struct {
 	name string
 	oid  *int64
@@ -385,7 +387,7 @@ func currentOID(ctx context.Context, c *pgx.Conn, name string) (*int64, error) {
 // dropPending drops the previous holder's recorded clone under our token and
 // clears pending_drop. It drops only a name that still has the OID the previous
 // holder created: a database recreated under that name by anyone else, or a
-// record without an OID, is left alone (reported by Leftovers) and the record
+// legacy record without an OID, is left alone (reported by Leftovers) and the record
 // is cleared.
 func (l *Lease) dropPending(ctx context.Context, pc pendingClone) error {
 	const clear = `UPDATE pgairlock_clone_leases SET pending_drop = NULL, pending_oid = NULL WHERE server = $1 AND fencing_token = $2`
@@ -402,7 +404,7 @@ func (l *Lease) dropPending(ctx context.Context, pc pendingClone) error {
 	if err != nil {
 		return err
 	}
-	if cur == nil || *cur != *pc.oid {
+	if cur == nil || (*pc.oid != 0 && *cur != *pc.oid) {
 		return l.fenced(ctx, clear) // gone, or not the database the lease created
 	}
 	if _, err := l.lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
@@ -568,27 +570,44 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 		} else if rec != nil {
 			return fmt.Errorf("%w: %q", ErrCloneRecorded, *rec)
 		}
-		// Create first, record after: the lease records only a database this
-		// call created. duplicate_database means the name is someone else's.
+		// Reserve the absent name durably while holding its name lock. OID 0
+		// is an explicit creation intent (NULL remains an unowned legacy row).
+		// A sweeper taking this same lock can recover a committed CREATE even
+		// if this worker never got to read its OID.
+		if existing, err := currentOID(ctx, lab, name); err != nil {
+			return err
+		} else if existing != nil {
+			return fmt.Errorf("%w: %q", ErrCloneExists, name)
+		}
+		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name=$3, clone_oid=0
+            WHERE server=$1 AND fencing_token=$2 AND clone_name IS NULL`, name); err != nil {
+			return err
+		}
 		start := time.Now()
 		if _, err := lab.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+
 			pgx.Identifier{template}.Sanitize()+" STRATEGY FILE_COPY"); err != nil {
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "42P04" {
-				return fmt.Errorf("%w: %q", ErrCloneExists, name)
+				// A non-cooperating creator won: relinquish the intent, never
+				// treat its database as ours.
+				clearErr := l.fenced(context.WithoutCancel(ctx), `UPDATE pgairlock_clone_leases
+                    SET clone_name=NULL, clone_oid=NULL WHERE server=$1 AND fencing_token=$2`)
+				return errors.Join(fmt.Errorf("%w: %q", ErrCloneExists, name), clearErr)
 			}
 			return fmt.Errorf("clone: create %s: %w", name, err)
+		}
+		if l.cfg.Hooks.AfterCreate != nil {
+			if err := l.cfg.Hooks.AfterCreate(); err != nil {
+				return err
+			}
 		}
 		c = Clone{Name: name, Template: template, Duration: time.Since(start)}
 		if err := lab.QueryRow(ctx, `SELECT oid FROM pg_database WHERE datname = $1`, name).Scan(&c.OID); err != nil {
 			return err
 		}
-		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_name = $3, clone_oid = $4
-			WHERE server = $1 AND fencing_token = $2 AND clone_name IS NULL`, name, int64(c.OID)); err != nil {
-			// Not recorded (lease lost): drop the database this call created, by OID.
-			if cur, cerr := currentOID(ctx, lab, name); cerr == nil && cur != nil && *cur == int64(c.OID) {
-				_, _ = lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
-			}
+		if err := l.fenced(ctx, `UPDATE pgairlock_clone_leases SET clone_oid = $4
+            WHERE server = $1 AND fencing_token = $2 AND clone_name = $3 AND clone_oid = 0`, name, int64(c.OID)); err != nil {
+			// Keep durable intent for the sweeper; never perform unfenced DDL.
 			return err
 		}
 		return nil
