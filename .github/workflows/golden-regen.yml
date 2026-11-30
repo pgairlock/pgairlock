@@ -1,0 +1,163 @@
+name: golden-regen
+# Maintainer-dispatched golden regeneration (lesson L3): runs allowlisted `go test -update` tests on a PR's head and pushes
+# the regenerated goldens to the PR branch with a diff report, instead of the maintainer running -update by hand.
+#   gh workflow run golden-regen.yml -f pr=<N> -f tests=<all | TestA,TestB>
+# Trust: only an AI_REVIEW_RESOLVERS maintainer may dispatch, only from main, only for a same-repository PR.
+# PR code runs in `regen` with a read-only token and no persisted credentials. `publish` holds the write token and never
+# runs PR code: it re-checks the patch with scripts/golden-regen.sh from main (only goldens under the allowlisted
+# testdata directories may change), commits it and pushes without force, so a head that moved since dispatch is refused.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number whose branch needs regenerated goldens
+        required: true
+        type: string
+      tests:
+        description: "`all` or comma-separated allowlisted tests (TestMarkdownGolden, TestSARIFGoldenAndSchema, TestLintJSONGoldenAndExitCodes, TestPlanJSONGolden, TestProveRendersExampleProofsWithVerdictExitCodes, TestDiffJSONGolden)"
+        required: true
+        default: all
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: golden-regen-${{ inputs.pr }}
+  cancel-in-progress: false
+jobs:
+  guard:
+    name: golden-regen guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head_sha: ${{ steps.pr.outputs.head_sha }}
+      head_ref: ${{ steps.pr.outputs.head_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING: ${{ github.triggering_actor }}
+          RESOLVERS: ${{ vars.AI_REVIEW_RESOLVERS }}
+          PR: ${{ inputs.pr }}
+          TESTS: ${{ inputs.tests }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::dispatch golden-regen from main, not $GITHUB_REF"; exit 1; }
+          for who in "$ACTOR" "$TRIGGERING"; do
+            scripts/golden-regen.sh allowed "$who" "$RESOLVERS" || exit 1
+            role="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$who/permission" --jq .role_name)" || exit 1
+            [[ "$role" == admin || "$role" == maintain ]] || { echo "::error::$who has role $role, not maintain or admin"; exit 1; }
+          done
+          [[ "$PR" =~ ^[1-9][0-9]{0,6}$ ]] || { echo "::error::pr must be a pull request number"; exit 1; }
+          scripts/golden-regen.sh plan "$TESTS" || exit 1
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")" || exit 1
+          [[ "$(jq -r .state <<<"$pr")" == open ]] || { echo "::error::#$PR is not open"; exit 1; }
+          [[ "$(jq -r .head.repo.full_name <<<"$pr")" == "$GITHUB_REPOSITORY" ]] || { echo "::error::#$PR comes from a fork; golden-regen only pushes to branches of this repository"; exit 1; }
+          ref="$(jq -r .head.ref <<<"$pr")"; sha="$(jq -r .head.sha <<<"$pr")"
+          git check-ref-format --branch "$ref" >/dev/null && [[ "$ref" != main ]] || { echo "::error::refusing head branch $ref"; exit 1; }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head sha"; exit 1; }
+          echo "#$PR head $ref@$sha"
+          { echo "head_sha=$sha"; echo "head_ref=$ref"; } >> "$GITHUB_OUTPUT"
+
+  regen:
+    name: golden-regen run tests
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.guard.outputs.head_sha }}
+          path: pr
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: pr/go.mod
+          cache-dependency-path: pr/go.sum
+      - name: go test -update, then the same tests without -update
+        working-directory: pr
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          plan="$(../trusted/scripts/golden-regen.sh plan "$TESTS")" || exit 1
+          while IFS=$'\t' read -r pkg re; do
+            echo "::group::go test -count=1 -run '$re' $pkg -update"; go test -count=1 -run "$re" "$pkg" -update || exit 1; echo "::endgroup::"
+          done <<<"$plan"
+          while IFS=$'\t' read -r pkg re; do go test -count=1 -run "$re" "$pkg" || { echo "::error::$pkg still fails after regeneration"; exit 1; }; done <<<"$plan"
+      - id: diff
+        working-directory: pr
+        run: |
+          git add -A
+          ../trusted/scripts/golden-regen.sh check || exit 1 # early feedback only; publish re-checks outside PR code
+          git diff --cached --binary > "$RUNNER_TEMP/golden.patch"
+          if [[ -s "$RUNNER_TEMP/golden.patch" ]]; then echo changed=true; else echo changed=false; fi >> "$GITHUB_OUTPUT"
+      - if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-regen
+          path: ${{ runner.temp }}/golden.patch
+          retention-days: 3
+
+  publish:
+    name: golden-regen push and report
+    needs: [guard, regen]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.guard.outputs.head_sha }}
+          path: pr # credentials persist for the push; nothing from this checkout is executed
+      - working-directory: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGED: ${{ needs.regen.outputs.changed }}
+          PR: ${{ inputs.pr }}
+          TESTS: ${{ inputs.tests }}
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          HEAD_REF: ${{ needs.guard.outputs.head_ref }}
+          HEAD_SHA: ${{ needs.guard.outputs.head_sha }}
+        run: |
+          g=../trusted/scripts/golden-regen.sh; R="$GITHUB_REPOSITORY"; t="$RUNNER_TEMP"
+          run_url="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if [[ "$CHANGED" == true ]]; then
+            gh run download "$GITHUB_RUN_ID" -R "$R" -n golden-regen -D "$t/artifact" || exit 1
+            git apply --index --binary "$t/artifact/golden.patch" || exit 1
+          fi
+          "$g" check || exit 1
+          "$g" report "$PR" "$TESTS" "$ACTOR" > "$t/report.md" || exit 1
+          if git diff --cached --quiet; then
+            printf '\nNothing to push. [Run]($run_url)\n' >> "$t/report.md"
+          else
+            "$g" message "$TESTS" "$ACTOR" "$ACTOR_ID" > "$t/msg" || exit 1
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -F "$t/msg" || exit 1
+            # No force: if the branch moved past the dispatched head the push is rejected and nothing lands.
+            git push origin "HEAD:refs/heads/$HEAD_REF" || { echo "::error::push refused: $HEAD_REF moved past $HEAD_SHA; dispatch again"; exit 1; }
+            sha="$(git rev-parse HEAD)"
+            printf '\nPushed %s to `%s` ([run](%s)). A push with the workflow token starts no other workflow: close and reopen the PR (or push a commit) to run the checks on it.\n' \
+              "$sha" "$HEAD_REF" "$run_url" >> "$t/report.md"
+          fi
+          gh pr comment "$PR" -R "$R" --body-file "$t/report.md"
