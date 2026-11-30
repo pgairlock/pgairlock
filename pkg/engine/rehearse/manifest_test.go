@@ -120,15 +120,23 @@ func TestManifest_DeclaredWorkload(t *testing.T) {
 	}
 }
 
-// The not_checked entry says the declared workload was recorded, not replayed.
+// The not_checked entry says whether the declared workload was replayed and
+// what a synthetic replay leaves unchecked.
 func TestDeclaredWorkloadNotChecked(t *testing.T) {
-	if nc := workloadNotChecked(nil, 10*time.Millisecond); nc != nil {
-		t.Fatalf("no declared workload: %+v", nc)
+	for _, replayed := range []bool{false, true} {
+		if nc := workloadNotChecked(nil, 10*time.Millisecond, replayed); nc != nil {
+			t.Fatalf("no declared workload: %+v", nc)
+		}
 	}
 	wl := testWorkload()
-	nc := workloadNotChecked(wl, 10*time.Millisecond)
+	nc := workloadNotChecked(wl, 10*time.Millisecond, false)
 	if nc == nil || !strings.Contains(nc.What, "sha256:"+wl.Sha()) || !strings.Contains(nc.Why, "not replayed") || !strings.Contains(nc.Why, "10ms") {
 		t.Fatalf("declared workload not_checked: %+v", nc)
+	}
+	nc = workloadNotChecked(wl, 10*time.Millisecond, true)
+	if nc == nil || !strings.Contains(nc.What, "sha256:"+wl.Sha()) || !strings.Contains(nc.What, "replayed synthetically") || strings.Contains(nc.Why, "not replayed") ||
+		!strings.Contains(nc.Why, "production data shapes") || !strings.Contains(nc.Why, "real concurrency") || !strings.Contains(nc.Why, "do not change the verdict") {
+		t.Fatalf("replayed workload not_checked: %+v", nc)
 	}
 }
 

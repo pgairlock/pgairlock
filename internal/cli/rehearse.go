@@ -99,7 +99,7 @@ func rehearseCommand(d *Deps) *cobra.Command {
 	c.Flags().StringVar(&file, "file", "", "forward migration file (V…sql)")
 	c.Flags().StringVar(&undo, "undo", "", "undo migration file (U…sql), enables ATK-004")
 	c.Flags().StringVar(&out, "out", "", "write the proof JSON to this file (default: stdout)")
-	c.Flags().StringVar(&lo.workload, "workload", "", "declared synthetic workload (e.g. lab/workload.yaml): recorded in the manifest and the proof, not replayed (default: none, probes only)")
+	c.Flags().StringVar(&lo.workload, "workload", "", "declared synthetic workload (e.g. lab/workload.yaml): recorded in the manifest and the proof and replayed during the performance trial (default: none, probes only)")
 	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope")
 	return c
 }

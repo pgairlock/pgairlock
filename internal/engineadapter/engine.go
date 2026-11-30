@@ -32,7 +32,7 @@ const (
 	EnvLabDSN      = "PGAIRLOCK_LAB_DSN"      // maintenance database of the lab server
 	EnvLabTemplate = "PGAIRLOCK_LAB_TEMPLATE" // lab template name (default pgairlock_golden)
 	EnvLabQueries  = "PGAIRLOCK_LAB_QUERIES"  // previous-version query catalog dir (default lab/queries/v1)
-	EnvWorkload    = "PGAIRLOCK_WORKLOAD"     // declared workload file, recorded not replayed (default none: probes only)
+	EnvWorkload    = "PGAIRLOCK_WORKLOAD"     // declared workload file, recorded and replayed (default none: probes only)
 	// The lab roles' passwords come from the lab config file ($PGAIRLOCK_LAB_CONFIG or ~/.config/pgairlock/lab.json).
 )
 

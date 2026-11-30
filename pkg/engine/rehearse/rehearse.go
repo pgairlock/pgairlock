@@ -16,6 +16,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/clone"
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules" // register lint rules
+	"github.com/pgairlock/pgairlock/pkg/engine/load"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
@@ -86,9 +87,14 @@ type Options struct {
 	Transformations []proof.Transformation
 	// Workload, when set, is the declared synthetic workload (from
 	// workload.Load). Its sha and parameters are recorded in the manifest and
-	// the performance trial; it is not replayed (only the probes run), and the
-	// proof's not_checked says so. Nil records the probes-only workload.
+	// the performance trial, and the performance trial replays it (pkg/engine/load)
+	// as the probe role from the warm-up through the migration. The replay is
+	// observations only: stall budgets stay defined over the probe series.
+	// Nil records the probes-only workload.
 	Workload *workload.Config
+	// Replay bounds the workload replay (statement_timeout, caps on workers,
+	// rate and samples); zero values take the load package defaults.
+	Replay load.Options
 	// Adversary, when set, lets a model add attack runs after the catalog attacks (off by default).
 	Adversary *AdversaryOptions
 }
@@ -249,8 +255,10 @@ func Run(ctx context.Context, o Options) (Result, error) {
 
 	p.Invariants = r.invariants(p.Attacks)
 	p.Observations = r.b.obs
+	if !r.replayed {
+		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"})
+	}
 	p.NotChecked = append(p.NotChecked,
-		proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"},
 		proof.NotChecked{What: "declared column_dropped transformations", Why: "column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
 		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
 	)
@@ -258,7 +266,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if p.Runs == nil {
 		p.Runs = []proof.Run{}
 	}
-	if nc := workloadNotChecked(o.Workload, o.Probe.Interval); nc != nil {
+	if nc := workloadNotChecked(o.Workload, o.Probe.Interval, r.replayed); nc != nil {
 		p.NotChecked = append(p.NotChecked, *nc)
 	}
 	p.NotChecked = append(p.NotChecked, r.notChecked...)
@@ -477,10 +485,16 @@ func declaredWorkload(wl *workload.Config) *proof.Workload {
 	return w
 }
 
-// workloadNotChecked says a declared workload was recorded but not replayed.
-func workloadNotChecked(wl *workload.Config, interval time.Duration) *proof.NotChecked {
+// workloadNotChecked says what a declared workload's replay did and did not
+// check, or that it was recorded but not replayed.
+func workloadNotChecked(wl *workload.Config, interval time.Duration, replayed bool) *proof.NotChecked {
 	if wl == nil {
 		return nil
+	}
+	if replayed {
+		return &proof.NotChecked{What: "declared workload " + workloadSHA(wl) + " (replayed synthetically)",
+			Why: fmt.Sprintf("the declared mix (seed %d, %d offered qps, concurrency %d, %d queries) was replayed open-loop on the clone as the probe role, one statement per query, during a baseline and the migration window; its results are workload_* observations only and do not change the verdict (stall budgets stay defined over the read and write probes, every %s). Not checked: production data shapes and volume, real concurrency and burst patterns, multi-statement transactions, connection pooling, and queries outside the declared mix",
+				wl.Seed, wl.OfferedQPS, wl.Concurrency, len(wl.Mix), interval)}
 	}
 	return &proof.NotChecked{What: "declared workload " + workloadSHA(wl) + " (recorded, not replayed)",
 		Why: fmt.Sprintf("the declared workload (seed %d, %d offered qps, concurrency %d, %d queries in the mix) is recorded in the manifest and the performance trial but not replayed: only the read and write probes ran, every %s; informational, it does not change the verdict",
@@ -621,6 +635,7 @@ type run struct {
 	warnings      []proof.Warning
 	unverified    map[string]string // table → unverified_column_change observation
 	notChecked    []proof.NotChecked
+	replayed      bool                 // the performance trial replayed the declared workload
 	counts        map[string][]string  // table → row_count before/after ids (+ declared delta)
 	sums          map[string][2]string // table → checksum before/after ids
 	countOK       map[string]bool
@@ -897,11 +912,29 @@ func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 		if pr, err = probe.StartWith(ctx, r.probeConfig(cfg), attack.Targets(subjects, probe.Read, probe.Write), r.o.Probe); err != nil {
 			return t, fmt.Errorf("rehearse: probes: %w", err)
 		}
-		time.Sleep(r.o.Warmup) // warm-up window of the probes
+	}
+	var rp *load.Replayer
+	if r.o.Workload != nil {
+		if rp, err = r.startReplay(ctx, c, cfg); err != nil {
+			if pr != nil {
+				pr.Stop()
+			}
+			return t, err
+		}
+	}
+	if pr != nil || rp != nil {
+		time.Sleep(r.o.Warmup) // warm-up window of the probes, baseline of the replay
+	}
+	if rp != nil {
+		rp.Mark()
 	}
 	migStart := time.Now()
 	m := migrate(ctx, c, r.plan)
 	migEnd := time.Now()
+	var replay load.Result
+	if rp != nil {
+		replay = rp.Stop() // the replay covers the migration window, not the settle
+	}
 	r.recordMigration(&t, m)
 	r.perfProbes = map[string]attack.ProbeIDs{}
 	var series []probe.Series
@@ -925,6 +958,10 @@ func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	r.b.add(proof.Observation{Type: "workload_kind", Subject: WorkloadKindProbes, Value: attack.Num(float64(len(series))), ScheduledAt: now, StartedAt: now, SHA: sha})
 	r.b.add(proof.Observation{Type: "probe_offered_qps", Subject: WorkloadKindProbes, Value: attack.Num(ws.OfferedQPS), ScheduledAt: now, StartedAt: now, SHA: sha})
 	r.b.add(proof.Observation{Type: "probe_completed_qps", Subject: WorkloadKindProbes, Value: attack.Num(ws.CompletedQPS), ScheduledAt: now, StartedAt: now, SHA: sha})
+	if rp != nil {
+		r.replayed = true
+		r.recordReplay(&t, replay)
+	}
 	t.ObservationIDs = r.b.since(start)
 	return t, nil
 }
