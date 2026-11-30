@@ -25,4 +25,4 @@ All tools reusing clone names must hold `pg_advisory_lock(hashtextextended(name,
 - [x] Tests added first
 - [x] No gate, invariant or regression fixture weakened
 - [x] Public contracts unchanged
-- [ ] Final validation recorded in PLAN.md
+- [x] Final validation recorded in PLAN.md
