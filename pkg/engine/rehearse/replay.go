@@ -46,10 +46,12 @@ func (r *run) startReplay(ctx context.Context, c *pgx.Conn, cfg *pgx.ConnConfig)
 //
 // Subjects: "replay" for the replay as a whole; <query>@<phase> per query
 // and phase (baseline: before the migration, migration: its window); and
-// <query>@<phase>:<SQLSTATE> for each error code. Latencies are measured
-// from each query's scheduled time and are only present when a query finished.
+// <query>@<phase>:<SQLSTATE> for each error code. Counts cover every query.
+// Latencies are measured from each query's scheduled time and are only
+// present when a query finished; workload_latency_samples says how many
+// finished queries they cover when the sample cap left some out.
 func (r *run) recordReplay(t *proof.Trial, res load.Result) {
-	stats := res.Stats(r.o.Workload.Mix)
+	stats := res.Stats
 	sha := attack.SHA(stats)
 	completed := res.CompletedQPS()
 	at := func(tm time.Time) string { return attack.Ts(tm) }
@@ -62,7 +64,7 @@ func (r *run) recordReplay(t *proof.Trial, res load.Result) {
 	add("workload_statement_timeout_ms", ReplaySubject, float64(r.replayTimeout().Milliseconds()), res.Start)
 	if res.Unrecorded > 0 {
 		id := add("workload_unrecorded", ReplaySubject, float64(res.Unrecorded), res.Start)
-		r.warnings = append(r.warnings, proof.Warning{What: fmt.Sprintf("workload replay: %d queries past the sample cap are not in the latency and error observations", res.Unrecorded), Evidence: []string{id}})
+		r.warnings = append(r.warnings, proof.Warning{What: fmt.Sprintf("workload replay: latency percentiles are sampled: %d finished queries past the sample cap are counted but not in the percentiles", res.Unrecorded), Evidence: []string{id}})
 	}
 	for _, s := range stats {
 		start := res.Start
@@ -82,6 +84,9 @@ func (r *run) recordReplay(t *proof.Trial, res load.Result) {
 			add("workload_errors", subject+":"+code, float64(s.Errors[code]), start)
 		}
 		if s.Finished > 0 {
+			if s.Sampled { // percentiles over this many of the finished queries
+				add("workload_latency_samples", subject, float64(s.LatencySamples), start)
+			}
 			for _, l := range []struct {
 				typ string
 				d   time.Duration
