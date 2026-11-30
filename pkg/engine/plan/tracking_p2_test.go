@@ -119,3 +119,17 @@ func TestNewTablesSurviveLaterUnmodeledStatement(t *testing.T) {
 		}
 	}
 }
+
+func TestUnresolvedTableRenameForgetsOwners(t *testing.T) {
+	for _, table := range []string{"public.orders", "app.orders"} {
+		p := BuildWith(parse.ParseFile("V.sql", "ALTER TABLE orders RENAME TO archived; DROP INDEX "+strings.Split(table, ".")[0]+".idx; ALTER TABLE "+table+" DROP CONSTRAINT c;"), Options{
+			Indexes:     map[string]string{strings.Split(table, ".")[0] + ".idx": table},
+			Constraints: map[string]string{table + ".c": ""},
+		})
+		for _, s := range p.Statements[1:] {
+			if !s.Unknown {
+				t.Errorf("unresolved rename retained owner %s: %+v", table, s)
+			}
+		}
+	}
+}

@@ -298,6 +298,12 @@ func BuildWith(f parse.File, o Options) Plan {
 		// A renamed table no longer has a known identity under either name:
 		// the exemption ends for both (fail safe instead of tracking identity).
 		if ps.Kind == parse.KindRename && ps.Rename != nil && ps.Rename.Object == "table" {
+			// An unresolved name may identify a table in any schema. Its
+			// indexes and constraints cannot retain an assumed owner.
+			if s.Unknown {
+				clear(st.indexes)
+				clear(st.constraints)
+			}
 			schema, _, _ := strings.Cut(ps.Table, ".")
 			delete(st.created, ps.Table)
 			delete(st.created, schema+"."+ps.Rename.To)
