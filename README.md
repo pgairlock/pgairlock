@@ -13,6 +13,10 @@ An open alternative to Redgate-style change review for PostgreSQL. pgairlock run
 
 *Plain `CREATE INDEX` on 5,000,000 rows: 738.677 ms write stall against a 200 ms budget, red. `CREATE INDEX CONCURRENTLY`: 2.473 ms, green. Recorded with [`docs/demo/record.sh`](docs/demo/record.sh) on a local lab (Postgres 17); [MP4](docs/assets/demo.mp4).*
 
+![Terminal: pgairlock lint prints each finding with a fix line; pgairlock diff derives DDL from two schema dumps with its operation, lock and lint findings](docs/assets/lint-diff.gif)
+
+*`pgairlock lint` and `pgairlock diff`, offline: findings with their safe alternatives, and derived DDL with its plan and findings. Recorded with `docs/demo/record.sh lint-diff`.*
+
 - **Measured, not guessed.** Read and write probes hit every touched table every 10 ms while the migration runs; stalls are compared with per-table budgets (200 ms by default).
 - **Attacked, not just linted.** Old application queries, a long reader in front of the `ALTER`, writes during an index build, an interrupted `CREATE INDEX CONCURRENTLY`, a rollback with the undo file.
 - **The verdict is code.** Green, amber (incomplete evidence) or red, computed from numbered observations. Every proof lists what was not checked.

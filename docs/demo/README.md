@@ -25,3 +25,13 @@ The script:
 Set `DEMO_ROWS` to change the table size. With fewer rows a plain index build can finish within the budget and the first rehearsal may not be red; the 5M-row template keeps the build well above 200 ms. Remove the lab with `docker rm -f pgairlock-demo-lab`.
 
 After recording, update the caption in the root `README.md` with the numbers from `docs/demo/red.json` and `docs/demo/green.json` (written by the recording, ignored by git) and the date.
+
+## Lint and diff demo
+
+`docs/assets/lint-diff.gif` is recorded from `lint-diff.tape`. It needs no database: VHS runs with `--network none`. It shows:
+1. `pgairlock lint` on `V7__customer_idx.sql` and `V9__customer_tier.sql` (`ADD COLUMN … NOT NULL`, `ADD CONSTRAINT … UNIQUE`), each finding with its `fix:` line;
+2. `pgairlock diff old.sql new.sql`: the DDL derived from two schema dumps, with each statement's operation, lock and lint findings, and the one difference it does not derive.
+
+```sh
+docs/demo/record.sh lint-diff
+```
