@@ -88,10 +88,34 @@ export interface Manifest {
    * Declared expected data transformations (optional; omitted when none). Part of the manifest: changing them changes manifest_sha.
    */
   expected_transformations?: Transformation[];
+  workload?: Workload;
 }
 /**
  * Parameters of one attack run. A flat object of snake_case keys whose values are scalars or arrays of scalars, so that the canonical form (and therefore the manifest sha) is unambiguous.
  */
 export interface PgairlockAttackParametersV1 {
   [k: string]: string | number | boolean | (string | number | boolean)[] | undefined;
+}
+/**
+ * Declared synthetic workload parameters (optional; omitted when no workload file is configured). workload_sha is the sha256 of the whole declared workload; changing it changes manifest_sha. Recorded, not a claim that it was replayed: the proof's not_checked says what ran.
+ */
+export interface Workload {
+  seed: number;
+  offered_qps: number;
+  concurrency: number;
+  /**
+   * Query templates in declared order: name and percentage weight.
+   *
+   * @minItems 1
+   */
+  mix: [
+    {
+      name: string;
+      weight: number;
+    },
+    ...{
+      name: string;
+      weight: number;
+    }[]
+  ];
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
+	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -30,6 +31,7 @@ const (
 	EnvLabDSN      = "PGAIRLOCK_LAB_DSN"      // maintenance database of the lab server
 	EnvLabTemplate = "PGAIRLOCK_LAB_TEMPLATE" // lab template name (default pgairlock_golden)
 	EnvLabQueries  = "PGAIRLOCK_LAB_QUERIES"  // previous-version query catalog dir (default lab/queries/v1)
+	EnvWorkload    = "PGAIRLOCK_WORKLOAD"     // declared workload file, recorded not replayed (default none: probes only)
 	// The lab roles' passwords come from the lab config file ($PGAIRLOCK_LAB_CONFIG or ~/.config/pgairlock/lab.json).
 )
 
@@ -46,6 +48,8 @@ type Config struct {
 	Connect func(ctx context.Context, dsn string) (*pgx.Conn, error)
 	// Adversary, when set, lets a model add attack runs (PGAIRLOCK_ADVERSARY; off by default).
 	Adversary *rehearse.AdversaryOptions
+	// Workload, when set, is the declared workload every manifest and proof records (PGAIRLOCK_WORKLOAD).
+	Workload *workload.Config
 }
 
 // Engine is the real rehearsal engine behind the app port. Rehearsals are
@@ -95,7 +99,24 @@ func FromEnv(getenv func(string) string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return New(Config{DSN: dsn, Template: getenv(EnvLabTemplate), OldQueries: q, Roles: RolesFrom(lc), Adversary: adv}), nil
+	wl, err := workloadFromEnv(getenv)
+	if err != nil {
+		return nil, err
+	}
+	return New(Config{DSN: dsn, Template: getenv(EnvLabTemplate), OldQueries: q, Roles: RolesFrom(lc), Adversary: adv, Workload: wl}), nil
+}
+
+// workloadFromEnv loads the declared workload named by PGAIRLOCK_WORKLOAD (nil when unset).
+func workloadFromEnv(getenv func(string) string) (*workload.Config, error) {
+	path := getenv(EnvWorkload)
+	if path == "" {
+		return nil, nil
+	}
+	c, err := workload.Load(path)
+	if err != nil {
+		return nil, fmt.Errorf("engine: %s: %w", EnvWorkload, err)
+	}
+	return &c, nil
 }
 
 // RolesFrom converts the lab config to rehearsal roles.
@@ -183,7 +204,7 @@ func (e *Engine) options(ctx context.Context, c app.Change) (rehearse.Options, f
 		return rehearse.Options{}, nil, fmt.Errorf("engine: lab: %w", err)
 	}
 	o := rehearse.Options{Admin: admin, Roles: e.cfg.Roles, Template: e.cfg.Template, ChangeID: fmt.Sprintf("CR-%d", c.ID), Forward: fwd, Undo: undo,
-		Transformations: c.ExpectedTransformations, FixtureSeed: e.cfg.FixtureSeed, HoldMS: e.cfg.HoldMS, OldQueries: e.cfg.OldQueries}
+		Transformations: c.ExpectedTransformations, FixtureSeed: e.cfg.FixtureSeed, HoldMS: e.cfg.HoldMS, OldQueries: e.cfg.OldQueries, Workload: e.cfg.Workload}
 	o.Adversary = e.adversaryFor(c)
 	return o, func() { _ = admin.Close(context.Background()) }, nil
 }

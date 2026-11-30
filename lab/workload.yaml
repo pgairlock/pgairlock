@@ -1,4 +1,6 @@
-# Synthetic workload declaration; replay and manifest integration are separate.
+# Synthetic workload declaration. `pgairlock rehearse --workload lab/workload.yaml` (or
+# PGAIRLOCK_WORKLOAD for serve) records its sha and parameters in the manifest and the
+# performance trial; it is not replayed yet (only the probes run), and the proof says so.
 # Integer QPS: 1..1000000; concurrency: 1..1024; seed: 0..MaxInt64.
 seed: 42
 offered_qps: 100

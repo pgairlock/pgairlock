@@ -50,9 +50,37 @@
       "description": "Declared expected data transformations (optional; omitted when none). Part of the manifest: changing them changes manifest_sha.",
       "type": "array",
       "items": { "$ref": "#/$defs/transformation" }
+    },
+    "workload": {
+      "description": "Declared synthetic workload parameters (optional; omitted when no workload file is configured). workload_sha is the sha256 of the whole declared workload; changing it changes manifest_sha. Recorded, not a claim that it was replayed: the proof's not_checked says what ran.",
+      "$ref": "#/$defs/workload"
     }
   },
   "$defs": {
+    "workload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seed", "offered_qps", "concurrency", "mix"],
+      "properties": {
+        "seed": { "type": "integer", "minimum": 0 },
+        "offered_qps": { "type": "integer", "minimum": 1 },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "mix": {
+          "description": "Query templates in declared order: name and percentage weight.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "weight"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "weight": { "type": "integer", "minimum": 1, "maximum": 100 }
+            }
+          }
+        }
+      }
+    },
     "transformation": {
       "description": "A declared expected data transformation. row_count_delta {table, delta}: rows_preserved expects after = before + delta; data_preserved is not compared for that table (unobserved, listed in not_checked). column_changed {table, column}: the column is excluded from data_preserved (for example a backfill); all other columns must match. column_dropped {table, column}: declared drop (not supported yet by the engine; listed in not_checked). Table is schema-qualified, as in invariant ids. Nothing else is excused.",
       "type": "object",

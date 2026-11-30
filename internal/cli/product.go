@@ -28,6 +28,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
+	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 	"github.com/pgairlock/pgairlock/pkg/proof/render"
 )
@@ -212,6 +213,7 @@ type labOptions struct {
 	budgets                []string
 	holdMS                 int
 	changeID               string
+	workload               string // declared workload file (rehearse --workload); empty: probes only
 }
 
 func (o *labOptions) register(c *cobra.Command) {
@@ -335,6 +337,14 @@ func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *r
 	if err != nil {
 		return rehearse.Result{}, &labError{envelope.CodeUsage, fmt.Errorf("query catalog: %v", err)}
 	}
+	var wl *workload.Config
+	if o.workload != "" {
+		c, err := workload.Load(o.workload)
+		if err != nil {
+			return rehearse.Result{}, &labError{envelope.CodeUsage, fmt.Errorf("--workload %s: %v", o.workload, err)}
+		}
+		wl = &c
+	}
 	admin, err := connectLab(ctx, o) // refuses non-lab targets before anything else
 	if err != nil {
 		return rehearse.Result{}, err
@@ -358,7 +368,7 @@ func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *r
 	res, err := rehearse.Run(ctx, rehearse.Options{
 		Roles: engineadapter.RolesFrom(lc),
 		Admin: admin, Template: o.template, ChangeID: o.changeID, Forward: fwd, Undo: undo,
-		BudgetMS: budget, HoldMS: o.holdMS, OldQueries: queries,
+		BudgetMS: budget, HoldMS: o.holdMS, OldQueries: queries, Workload: wl,
 	})
 	if errors.Is(err, clone.ErrNotLabTemplate) {
 		return res, &labError{envelope.CodePolicyRefused, fmt.Errorf("%q is not a prepared lab template (datistemplate): %v", o.template, err)}

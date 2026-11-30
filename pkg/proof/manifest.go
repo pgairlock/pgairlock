@@ -27,6 +27,26 @@ type Manifest struct {
 	// transformations. Omitted when empty, so manifests without declarations
 	// keep their sha.
 	ExpectedTransformations []Transformation `json:"expected_transformations,omitempty"`
+	// Workload is the declared synthetic workload's parameters (workload_sha
+	// covers the whole file). Omitted when no workload file is configured, so
+	// probes-only manifests keep their sha.
+	Workload *Workload `json:"workload,omitempty"`
+}
+
+// Workload is the declared synthetic workload's parameters as recorded in the
+// manifest and the performance trial. Recording it does not mean it was
+// replayed: the proof's not_checked says what ran.
+type Workload struct {
+	Seed        int64           `json:"seed"`
+	OfferedQPS  int             `json:"offered_qps"`
+	Concurrency int             `json:"concurrency"`
+	Mix         []WorkloadQuery `json:"mix"`
+}
+
+// WorkloadQuery is one declared query template's name and percentage weight.
+type WorkloadQuery struct {
+	Name   string `json:"name"`
+	Weight int    `json:"weight"`
 }
 
 // Transformation kinds a change request may declare (rehearsal spec). Nothing else is excused.

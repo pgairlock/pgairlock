@@ -211,6 +211,8 @@ func TestUsageErrorsExit2(t *testing.T) {
 		{"prove", "--json", "--out", t.TempDir(), "--", redFixture, greenFixture},
 		{"prove", "--json", "--out", t.TempDir(), "--", "--help"},
 		{"rehearse", "--json", "--file", greenFixture, "--budget", "a=100", "--budget", "b=200"},
+		{"rehearse", "--json", "--file", greenFixture, "--workload", "does-not-exist.yaml"},
+		{"rehearse", "--json", "--file", greenFixture, "--workload", greenFixture}, // not a workload
 	}
 	for _, args := range cases {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -288,7 +290,12 @@ func TestRehearseRefusesNonLabDSN(t *testing.T) {
 			t.Errorf("DSN password leaked: %s", out)
 		}
 	}
-	out, _, code := runCLI(t, map[string]string{EnvLabDSN: "postgres://x@prod:5432/postgres"}, "prove", "--json", "--out", t.TempDir(), "--", greenFixture)
+	// A valid --workload is accepted; the lab check still refuses the target.
+	out, _, code := runCLI(t, nil, "rehearse", "--json", "--lab-dsn", "postgres://app@prod:5432/postgres", "--file", greenFixture, "--workload", "../../lab/workload.yaml")
+	if code != 4 {
+		t.Errorf("--workload: exit %d, want 4 policy_refused\n%s", code, out)
+	}
+	out, _, code = runCLI(t, map[string]string{EnvLabDSN: "postgres://x@prod:5432/postgres"}, "prove", "--json", "--out", t.TempDir(), "--", greenFixture)
 	if code != 4 {
 		t.Errorf("prove via $%s: exit %d, want 4\n%s", EnvLabDSN, code, out)
 	}

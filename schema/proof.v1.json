@@ -160,6 +160,10 @@
         },
         "migration_error": { "type": "string", "minLength": 1 },
         "workload_sha": { "$ref": "#/$defs/sha256" },
+        "workload": {
+          "description": "Declared workload parameters of a performance trial (optional; manifest.v1.json workload). Recorded, not a claim that it was replayed: offered_qps and completed_qps are what ran, and not_checked says so.",
+          "$ref": "manifest.v1.json#/$defs/workload"
+        },
         "offered_qps": { "type": "number", "minimum": 0 },
         "completed_qps": { "type": "number", "minimum": 0 },
         "fixture_seed": { "type": "integer" },
@@ -172,7 +176,7 @@
           "properties": {
             "kind": { "const": "performance" },
             "clone": true, "migration_completed": true, "migration_error": true,
-            "workload_sha": true, "offered_qps": true, "completed_qps": true, "observation_ids": true
+            "workload_sha": true, "workload": true, "offered_qps": true, "completed_qps": true, "observation_ids": true
           },
           "required": ["workload_sha", "offered_qps", "completed_qps"],
           "additionalProperties": false

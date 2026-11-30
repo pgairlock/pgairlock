@@ -24,7 +24,8 @@ import (
 const EnvSecretKey = "PGAIRLOCK_SECRET_KEY"
 
 // serveEngine returns the real engine when a lab is configured
-// (PGAIRLOCK_LAB_DSN, PGAIRLOCK_LAB_TEMPLATE, PGAIRLOCK_LAB_QUERIES), else an
+// (PGAIRLOCK_LAB_DSN, PGAIRLOCK_LAB_TEMPLATE, PGAIRLOCK_LAB_QUERIES, optional
+// PGAIRLOCK_WORKLOAD), else an
 // engine that refuses every rehearsal, so the console never shows an unmeasured proof.
 func serveEngine(getenv func(string) string) (app.Engine, error) {
 	e, err := engineadapter.FromEnv(getenv)

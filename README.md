@@ -184,6 +184,8 @@ The REST API (OpenAPI 3.1, [api/openapi.json](api/openapi.json)) and the web con
 ## Limitations
 What v0.1 does not check, and statements that make a proof amber: see [Limitations in v0.1](.github/release-notes/v0.1.0.md#limitations-in-v01).
 
+Since v0.1.0, a declared workload (`pgairlock rehearse --workload lab/workload.yaml`, or `PGAIRLOCK_WORKLOAD` for `serve`) is recorded in the manifest and the performance trial (`workload_sha`, seed, offered QPS, concurrency, mix): a different workload file gives a different `manifest_sha`. It is still not replayed: the measured traffic is the 10 ms read and write probes, and the proof's `not_checked` says so.
+
 ## Install
 - Binaries for Linux, macOS and Windows (amd64, arm64) with `checksums.txt` on the releases page.
 - Container image: `docker run --rm ghcr.io/pgairlock/pgairlock:<version> --help` (distroless, non-root).
