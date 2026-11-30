@@ -63,9 +63,10 @@ type Options struct {
 
 // Store is the console state database.
 type Store struct {
-	pool *pgxpool.Pool
-	dsn  string
-	opts Options
+	pool          *pgxpool.Pool
+	dsn           string
+	engineVersion string
+	opts          Options
 
 	hookAfterRead func() // tests only: runs in Decide after the change request is read
 }
@@ -137,3 +138,6 @@ func nullable(id int64) *int64 {
 	}
 	return &id
 }
+
+// SetEngineOverlay configures binary-owned manifest inputs before serving requests.
+func (s *Store) SetEngineOverlay(overlay func(*proof.Manifest)) { s.opts.EngineOverlay = overlay }

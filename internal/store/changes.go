@@ -438,6 +438,9 @@ func (s *Store) currentManifest(ctx context.Context, q Querier, c Change, base p
 			m.Budgets[k] = def
 		}
 	}
+	if s.engineVersion != "" {
+		m.EngineVersion = s.engineVersion
+	}
 	if s.opts.EngineOverlay != nil {
 		s.opts.EngineOverlay(&m)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgairlock/pgairlock/pkg/engine/attack"
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
@@ -138,4 +139,11 @@ func mustSHA(t *testing.T, m proof.Manifest) string {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestManifestIncludesEntireAttackRegistry(t *testing.T) {
+	m := buildManifest(Options{}, plan.Plan{}, nil, "", 0, planned{})
+	if len(m.Attacks) != len(attack.All()) || len(m.Attacks) == 0 {
+		t.Fatalf("manifest has %d attacks, registry has %d", len(m.Attacks), len(attack.All()))
+	}
 }

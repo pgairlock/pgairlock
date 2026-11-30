@@ -252,3 +252,12 @@ func (e *Engine) Rehearse(ctx context.Context, c app.Change, m proof.Manifest) (
 	res, err := rehearse.Run(ctx, o)
 	return res.Proof, err
 }
+
+// OverlayManifest refreshes binary-owned inputs without connecting to the lab.
+func (e *Engine) OverlayManifest(m *proof.Manifest) {
+	inputs := rehearse.RegistryInputs()
+	m.EngineVersion, m.Rules, m.Attacks = inputs.EngineVersion, inputs.Rules, inputs.Attacks
+	if e.cfg.Adversary != nil {
+		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: "adversary", Version: e.cfg.Adversary.Label})
+	}
+}
