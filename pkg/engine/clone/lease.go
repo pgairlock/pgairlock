@@ -151,13 +151,20 @@ func (c *Config) open(ctx context.Context) (*pgx.Conn, error) {
 
 // Acquire waits for the lease (protocol "Acquire / takeover") and returns it
 // held. The caller must call Release on every exit path (see WithLease).
-func Acquire(ctx context.Context, cfg Config) (*Lease, error) {
+func Acquire(ctx context.Context, cfg Config) (lease *Lease, err error) {
 	cfg.defaults()
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, cfg.WaitTimeout)
+	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			err = ErrLeaseTimeout
+		}
+	}()
 	if cfg.Server == "" || cfg.Holder == "" || cfg.Connect == nil {
 		return nil, errors.New("clone: lease config needs Server, Holder and Connect")
 	}
 	l := &Lease{cfg: cfg}
-	var err error
 	if l.lock, err = cfg.open(ctx); err != nil {
 		return nil, err
 	}
@@ -182,9 +189,15 @@ func Acquire(ctx context.Context, cfg Config) (*Lease, error) {
 		if err == nil {
 			return l, nil
 		}
+		// A failed pending-cleanup Step may have a heartbeat finishing.
+		// Serialize teardown with it just as Release does.
+		l.conn.Lock()
 		l.unlockAdvisory()
 		if !retry {
 			l.closeConns()
+		}
+		l.conn.Unlock()
+		if !retry {
 			return nil, err
 		}
 		if time.Now().After(deadline) {
@@ -324,15 +337,25 @@ func (l *Lease) claim(ctx context.Context) (retry bool, err error) {
 		return false, err
 	}
 	l.token = token
-	if l.cfg.Hooks.AfterTakeoverUpdate != nil {
-		if err := l.cfg.Hooks.AfterTakeoverUpdate(pending.name); err != nil {
-			return false, err
+	cleanup := func(ctx context.Context, _ *pgx.Conn) error {
+		if l.cfg.Hooks.AfterTakeoverUpdate != nil {
+			if err := l.cfg.Hooks.AfterTakeoverUpdate(pending.name); err != nil {
+				return err
+			}
 		}
+		if pending.name != "" {
+			return l.dropPending(ctx, pending)
+		}
+		return nil
 	}
 	if pending.name != "" {
-		if err := l.dropPending(ctx, pending); err != nil {
+		// Pending cleanup is a lab operation, with the same heartbeat and final
+		// fencing check as CREATE, migration work and ordinary cleanup.
+		if err := l.Step(ctx, cleanup); err != nil {
 			return false, err
 		}
+	} else if err := cleanup(ctx, l.lab); err != nil {
+		return false, err
 	}
 	return false, nil
 }
@@ -467,6 +490,16 @@ func (l *Lease) validate(ctx context.Context) error {
 func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.Conn) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	defer func() {
+		if p := recover(); p != nil {
+			l.lost = true
+			l.conn.Lock()
+			l.unlockAdvisory()
+			l.closeConns()
+			l.conn.Unlock()
+			panic(p)
+		}
+	}()
 	if l.lost {
 		return ErrLeaseLost
 	}
@@ -503,6 +536,7 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 	defer cancel()
 	lostc := make(chan struct{})
 	done := make(chan struct{})
+	defer close(done)
 	// The heartbeat goroutine is not waited for: it may be blocked (a stalled
 	// heartbeat is exactly what lets a waiter take over). Every use of the lock
 	// connection is serialized by l.conn, and it re-checks done before beating.
@@ -531,7 +565,6 @@ func (l *Lease) Step(ctx context.Context, fn func(ctx context.Context, lab *pgx.
 		}
 	}()
 	err := fn(stepCtx, l.lab)
-	close(done)
 	select {
 	case <-lostc:
 		l.lost = true
@@ -686,6 +719,10 @@ func (l *Lease) closeConns() {
 // Release gives the lease up: marks the row free (only under our token), releases
 // the advisory lock and closes the connections. It is safe on every exit path.
 func (l *Lease) Release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.conn.Lock()
+	defer l.conn.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if !l.lock.IsClosed() {
