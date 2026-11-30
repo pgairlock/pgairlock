@@ -1,0 +1,284 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1124" viewBox="0 0 1280 1124" role="img" aria-labelledby="arch-title arch-desc">
+<!-- Hand-authored source; edit this file directly. Colors and type follow docs/design-system.md. -->
+<title id="arch-title">pgairlock architecture</title>
+<desc id="arch-desc">Four entry points (CLI, web console and REST API, MCP server for agents, GitHub Action) use the application and policy layer (change requests, teams and roles, approvals, audit) backed by a state database. The engine plans and lints a migration, clones the lab template, runs a performance trial with read and write probes, runs the attack catalog ATK-001, ATK-003, ATK-004, ATK-005a and ATK-005b, and runs a correctness trial. The engine connects only to the lab Postgres. Results become a Change Proof whose verdict is computed by code, rendered as JSON, Markdown, SARIF and a pull request comment, and decided by a DBA in the console.</desc>
+<style>
+  .card { fill: #ffffff; stroke: #e2e8f0; }
+  .layer { fill: #f8fafc; stroke: #cbd5e1; }
+  .item { fill: #ffffff; stroke: #e2e8f0; }
+  .entry { fill: #eff6ff; stroke: #bfdbfe; }
+  .agent { fill: #eff6ff; stroke: #1d4ed8; stroke-dasharray: 6 4; }
+  .lab { fill: #fffbeb; stroke: #92400e; stroke-dasharray: 7 5; stroke-width: 1.5; }
+  .decide { fill: #f0fdf4; stroke: #166534; }
+  .t { fill: #0f172a; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .m { fill: #475569; }
+  .p { fill: #1d4ed8; }
+  .am { fill: #92400e; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+  .h1 { font-size: 22px; font-weight: 600; }
+  .sub { font-size: 14px; }
+  .lbl { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; }
+  .ttl { font-size: 15px; font-weight: 600; }
+  .s { font-size: 12px; }
+  .b { font-weight: 600; }
+  .ar { stroke: #64748b; stroke-width: 1.6; fill: none; }
+  .ah { fill: #64748b; }
+  .rb { fill: #fef2f2; stroke: #fecaca; } .rf { fill: #b91c1c; } .rs { stroke: #b91c1c; }
+  .ab { fill: #fffbeb; stroke: #fde68a; } .af { fill: #92400e; } .as { stroke: #92400e; }
+  .gb { fill: #f0fdf4; stroke: #bbf7d0; } .gf { fill: #166534; } .gs { stroke: #166534; }
+  @media (prefers-color-scheme: dark) {
+    .card { fill: #0b1220; stroke: #1e293b; }
+    .layer { fill: #111a2e; stroke: #334155; }
+    .item { fill: #0b1220; stroke: #1e293b; }
+    .entry { fill: #0f1d3a; stroke: #1e3a8a; }
+    .agent { fill: #0f1d3a; stroke: #93c5fd; }
+    .lab { fill: #2a1f0b; stroke: #fcd34d; }
+    .decide { fill: #0f2a1a; stroke: #86efac; }
+    .t { fill: #e2e8f0; }
+    .m { fill: #94a3b8; }
+    .p { fill: #93c5fd; }
+    .am { fill: #fcd34d; }
+    .ar { stroke: #94a3b8; }
+    .ah { fill: #94a3b8; }
+    .rb { fill: #2a1215; stroke: #7f1d1d; } .rf { fill: #fca5a5; } .rs { stroke: #fca5a5; }
+    .ab { fill: #2a1f0b; stroke: #78350f; } .af { fill: #fcd34d; } .as { stroke: #fcd34d; }
+    .gb { fill: #0f2a1a; stroke: #14532d; } .gf { fill: #86efac; } .gs { stroke: #86efac; }
+  }
+</style>
+<defs>
+  <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path class="ah" d="M0,0 L10,5 L0,10 z"/>
+  </marker>
+</defs>
+
+<rect class="card" x="0.5" y="0.5" width="1279" height="1123" rx="16"/>
+
+<text class="t h1" x="40" y="54">pgairlock: from a proposed migration to an approved Change Proof</text>
+<text class="t m sub" x="40" y="80">Each box names the code that implements it. A verdict is computed by code; a DBA who is not the author decides.</text>
+
+<!-- 1 Entry points -->
+<text class="t m lbl" x="40" y="118">1 · ENTRY POINTS</text>
+<g>
+  <rect class="entry" x="40" y="130" width="285" height="104" rx="8"/>
+  <text class="t ttl" x="58" y="158">CLI</text>
+  <text class="t m mono" x="58" y="178">internal/cli</text>
+  <text class="t s" x="58" y="200">lint, plan, prove; --json envelope</text>
+  <text class="t s" x="58" y="218">and stable exit codes</text>
+
+  <rect class="entry" x="345" y="130" width="285" height="104" rx="8"/>
+  <text class="t ttl" x="363" y="158">Web console + REST API</text>
+  <text class="t m mono" x="363" y="178">web/ · internal/api</text>
+  <text class="t s" x="363" y="200">pgairlock serve: change requests,</text>
+  <text class="t s" x="363" y="218">proof pages, DBA decisions</text>
+
+  <rect class="agent" x="650" y="130" width="285" height="104" rx="8"/>
+  <text class="t ttl" x="668" y="158">MCP server for agents</text>
+  <text class="t m mono" x="668" y="178">internal/mcp</text>
+  <text class="t s" x="668" y="200">lint, propose, rehearse, read proofs</text>
+  <text class="t s p b" x="668" y="218">propose-only: no approve or apply tool</text>
+
+  <rect class="entry" x="955" y="130" width="285" height="104" rx="8"/>
+  <text class="t ttl" x="973" y="158">GitHub Action</text>
+  <text class="t m mono" x="973" y="178">action/</text>
+  <text class="t s" x="973" y="200">runs the CLI in the job against its</text>
+  <text class="t s" x="973" y="218">own lab service; no pgairlock token</text>
+</g>
+<path class="ar" d="M182 234 V268" marker-end="url(#ah)"/>
+<path class="ar" d="M487 234 V268" marker-end="url(#ah)"/>
+<path class="ar" d="M792 234 V268" marker-end="url(#ah)"/>
+<path class="ar" d="M1097 234 V252 H880 V268" marker-end="url(#ah)"/>
+
+<!-- 2 Application and policy -->
+<rect class="layer" x="40" y="270" width="870" height="150" rx="8"/>
+<text class="t m lbl" x="60" y="296">2 · APPLICATION AND POLICY</text>
+<text class="t m mono" x="290" y="296">internal/app · internal/policy · internal/auth</text>
+<g>
+  <rect class="item" x="60" y="312" width="195" height="92" rx="8"/>
+  <text class="t ttl" x="74" y="334">Change requests</text>
+  <text class="t s" x="74" y="356">draft → linted → rehearsed</text>
+  <text class="t s" x="74" y="372">→ approved or rejected</text>
+  <text class="t s" x="74" y="388">any edit → stale</text>
+
+  <rect class="item" x="271" y="312" width="195" height="92" rx="8"/>
+  <text class="t ttl" x="285" y="334">Teams and roles</text>
+  <text class="t s" x="285" y="356">teams own projects</text>
+  <text class="t s" x="285" y="372">members: developer or DBA</text>
+  <text class="t s" x="285" y="388">agent tokens: agent:propose</text>
+
+  <rect class="item" x="482" y="312" width="195" height="92" rx="8"/>
+  <text class="t ttl" x="496" y="334">Approvals</text>
+  <text class="t s" x="496" y="356">DBA only; never the author</text>
+  <text class="t s" x="496" y="372">or the agent token's owner</text>
+  <text class="t s" x="496" y="388">bound to digest + manifest</text>
+
+  <rect class="item" x="693" y="312" width="195" height="92" rx="8"/>
+  <text class="t ttl" x="707" y="334">Audit</text>
+  <text class="t s" x="707" y="356">create, lint, rehearse and</text>
+  <text class="t s" x="707" y="372">every decision, with actor</text>
+  <text class="t s" x="707" y="388">and request id</text>
+</g>
+<path class="ar" d="M912 345 H938" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<rect class="layer" x="940" y="270" width="300" height="150" rx="8"/>
+<text class="t ttl" x="960" y="300">State database</text>
+<text class="t m mono" x="960" y="320">internal/store · Postgres</text>
+<text class="t s" x="960" y="346">users, tokens, change requests,</text>
+<text class="t s" x="960" y="364">proofs, approvals, audit log</text>
+<text class="t s" x="960" y="388">pgairlock's own records; it is</text>
+<text class="t s" x="960" y="406">never rehearsed on</text>
+
+<path class="ar" d="M475 420 V458" marker-end="url(#ah)"/>
+
+<!-- 3 Engine -->
+<rect class="layer" x="40" y="460" width="870" height="250" rx="8"/>
+<text class="t m lbl" x="60" y="486">3 · ENGINE</text>
+<text class="t m mono" x="146" y="486">pkg/engine · no HTTP, CLI or model SDK imports</text>
+<g>
+  <rect class="item" x="60" y="500" width="148" height="150" rx="8"/>
+  <text class="t ttl" x="72" y="522">Plan and lint</text>
+  <text class="t m mono" x="72" y="540">plan · lint</text>
+  <text class="t s" x="72" y="562">lock per statement</text>
+  <text class="t s" x="72" y="578">what must be proven</text>
+  <text class="t s" x="72" y="594">rules PGA001…</text>
+  <text class="t s" x="72" y="610">lint never decides</text>
+
+  <rect class="item" x="230" y="500" width="148" height="150" rx="8"/>
+  <text class="t ttl" x="242" y="522">Clone</text>
+  <text class="t m mono" x="242" y="540">clone</text>
+  <text class="t s" x="242" y="562">fresh copy of the</text>
+  <text class="t s" x="242" y="578">lab template</text>
+  <text class="t s" x="242" y="594">one clone at a time</text>
+  <text class="t s" x="242" y="610">pgairlock_ prefix</text>
+
+  <rect class="item" x="400" y="500" width="148" height="150" rx="8"/>
+  <text class="t ttl" x="412" y="522">Performance trial</text>
+  <text class="t m mono" x="412" y="540">rehearse · probe</text>
+  <text class="t s" x="412" y="562">migration as written</text>
+  <text class="t s" x="412" y="578">+ declared workload</text>
+  <text class="t s" x="412" y="594">read + write probes</text>
+  <text class="t s" x="412" y="610">each table, 10 ms</text>
+  <text class="t s" x="412" y="626">stall vs budget</text>
+
+  <rect class="item" x="570" y="500" width="148" height="150" rx="8"/>
+  <text class="t ttl" x="582" y="522">Attacks</text>
+  <text class="t m mono" x="582" y="540">attack/atk*</text>
+  <text class="t s" x="582" y="562"><tspan class="b">001</tspan> old app queries</text>
+  <text class="t s" x="582" y="578"><tspan class="b">003</tspan> CIC interrupted</text>
+  <text class="t s" x="582" y="594"><tspan class="b">004</tspan> rollback</text>
+  <text class="t s" x="582" y="610"><tspan class="b">005a</tspan> lock convoy</text>
+  <text class="t s" x="582" y="626"><tspan class="b">005b</tspan> writes vs index</text>
+
+  <rect class="item" x="740" y="500" width="148" height="150" rx="8"/>
+  <text class="t ttl" x="752" y="522">Correctness trial</text>
+  <text class="t m mono" x="752" y="540">diff · own clone</text>
+  <text class="t s" x="752" y="562">fixed fixture, no load</text>
+  <text class="t s" x="752" y="578">row counts and</text>
+  <text class="t s" x="752" y="594">checksums of every</text>
+  <text class="t s" x="752" y="610">touched table,</text>
+  <text class="t s" x="752" y="626">before vs after</text>
+</g>
+<path class="ar" d="M209 575 H228" marker-end="url(#ah)"/>
+<path class="ar" d="M379 575 H398" marker-end="url(#ah)"/>
+<path class="ar" d="M549 575 H568" marker-end="url(#ah)"/>
+<path class="ar" d="M719 575 H738" marker-end="url(#ah)"/>
+<text class="t m s" x="60" y="676">Attack ids are ATK-nnn. An optional model adversary (pkg/llm) may add attack runs from the registry with typed parameters;</text>
+<text class="t m s" x="60" y="694">it never removes a required attack and never sets a status. An attack whose conflict did not happen is inconclusive, never green.</text>
+
+<!-- Trust boundary -->
+<path class="ar" d="M912 575 H938" marker-start="url(#ah)" marker-end="url(#ah)"/>
+<rect class="lab" x="940" y="460" width="300" height="250" rx="8"/>
+<text class="t am lbl" x="960" y="488">TRUST BOUNDARY</text>
+<text class="t ttl" x="960" y="514">Lab Postgres</text>
+<text class="t m mono" x="960" y="534">127.0.0.1:55432</text>
+<text class="t s" x="960" y="558">template database + pgairlock_*</text>
+<text class="t s" x="960" y="576">clones: the only database the</text>
+<text class="t s" x="960" y="594">engine connects to</text>
+<text class="t s" x="960" y="618">DSN must be the lab: loopback host,</text>
+<text class="t s" x="960" y="636">lab port, a template as the source</text>
+<text class="t s b" x="960" y="664">No production database.</text>
+<text class="t s b" x="960" y="682">pgairlock does not apply migrations.</text>
+
+<path class="ar" d="M475 710 V748" marker-end="url(#ah)"/>
+
+<!-- 4 Change Proof -->
+<rect class="layer" x="40" y="750" width="1200" height="150" rx="8"/>
+<text class="t m lbl" x="60" y="776">4 · CHANGE PROOF</text>
+<text class="t m mono" x="210" y="776">schema/proof.v1.json · pkg/proof</text>
+<g>
+  <rect class="item" x="60" y="790" width="219" height="92" rx="8"/>
+  <text class="t ttl" x="74" y="812">Observations</text>
+  <text class="t s" x="74" y="834">numbered O-1, O-2, …</text>
+  <text class="t s" x="74" y="850">values, timestamps, hashes</text>
+  <text class="t s" x="74" y="866">"≥" for lower bounds</text>
+
+  <rect class="item" x="295" y="790" width="219" height="92" rx="8"/>
+  <text class="t ttl" x="309" y="812">Invariants</text>
+  <text class="t s" x="309" y="834">held · broken · unobserved</text>
+  <text class="t s" x="309" y="850">each cites the observations</text>
+  <text class="t s" x="309" y="866">it rests on</text>
+
+  <rect class="item" x="530" y="790" width="219" height="92" rx="8"/>
+  <text class="t ttl" x="544" y="812">Verdict, computed by code</text>
+  <g transform="translate(544 824)">
+    <rect class="rb" x="0" y="0" width="58" height="22" rx="4"/>
+    <circle class="rs" cx="11" cy="11" r="5.5" fill="none" stroke-width="1.6"/>
+    <path class="rs" d="M8.6 8.6 L13.4 13.4 M13.4 8.6 L8.6 13.4" stroke-width="1.6"/>
+    <text class="t rf s b" x="21" y="15.5">Red</text>
+    <rect class="ab" x="64" y="0" width="70" height="22" rx="4"/>
+    <path class="as" d="M75 5.5 L80.5 15.5 H69.5 Z" fill="none" stroke-width="1.5" stroke-linejoin="round"/>
+    <text class="t af s b" x="86" y="15.5">Amber</text>
+    <rect class="gb" x="140" y="0" width="66" height="22" rx="4"/>
+    <circle class="gs" cx="151" cy="11" r="5.5" fill="none" stroke-width="1.6"/>
+    <path class="gs" d="M148.4 11.2 L150.4 13.2 L153.8 9" fill="none" stroke-width="1.6"/>
+    <text class="t gf s b" x="161" y="15.5">Green</text>
+  </g>
+  <text class="t s" x="544" y="866">a model never decides it</text>
+
+  <rect class="item" x="765" y="790" width="219" height="92" rx="8"/>
+  <text class="t ttl" x="779" y="812">Warnings, not checked</text>
+  <text class="t s" x="779" y="834">always listed; they never</text>
+  <text class="t s" x="779" y="850">change the verdict; model</text>
+  <text class="t s" x="779" y="866">notes cite O-ids only</text>
+
+  <rect class="item" x="1000" y="790" width="219" height="92" rx="8"/>
+  <text class="t ttl" x="1014" y="812">Digest and manifest</text>
+  <text class="t s" x="1014" y="834">manifest covers SQL bytes,</text>
+  <text class="t s" x="1014" y="850">template, workload, budgets,</text>
+  <text class="t s" x="1014" y="866">engine version</text>
+</g>
+
+<path class="ar" d="M640 900 V938" marker-end="url(#ah)"/>
+
+<!-- 5 Outputs and decision -->
+<rect class="layer" x="40" y="940" width="1200" height="136" rx="8"/>
+<text class="t m lbl" x="60" y="966">5 · OUTPUTS AND DECISION</text>
+<text class="t m mono" x="270" y="966">pkg/proof/render</text>
+<g>
+  <rect class="item" x="60" y="978" width="200" height="82" rx="8"/>
+  <text class="t ttl" x="74" y="1000">Proof JSON</text>
+  <text class="t s" x="74" y="1022">proof.v1, digest-bound,</text>
+  <text class="t s" x="74" y="1038">in the --json envelope</text>
+
+  <rect class="item" x="276" y="978" width="200" height="82" rx="8"/>
+  <text class="t ttl" x="290" y="1000">Markdown</text>
+  <text class="t s" x="290" y="1022">readable proof; untrusted</text>
+  <text class="t s" x="290" y="1038">text escaped</text>
+
+  <rect class="item" x="492" y="978" width="200" height="82" rx="8"/>
+  <text class="t ttl" x="506" y="1000">SARIF</text>
+  <text class="t s" x="506" y="1022">uploaded to GitHub</text>
+  <text class="t s" x="506" y="1038">code scanning</text>
+
+  <rect class="item" x="708" y="978" width="200" height="82" rx="8"/>
+  <text class="t ttl" x="722" y="1000">PR comment</text>
+  <text class="t s" x="722" y="1022">one comment, updated</text>
+  <text class="t s" x="722" y="1038">by the GitHub Action</text>
+
+  <rect class="decide" x="928" y="978" width="292" height="82" rx="8"/>
+  <text class="t ttl" x="942" y="1000">DBA decision in the console</text>
+  <text class="t s" x="942" y="1022">approve · reject · approve with exception</text>
+  <text class="t s" x="942" y="1038">(audited, reason required, stays amber)</text>
+  <text class="t m s" x="942" y="1054">recorded under Approvals (2)</text>
+</g>
+
+<text class="t m s" x="40" y="1104">Every proof carries the label "evidence from this workload on this clone". It is evidence, not a guarantee about production.</text>
+</svg>
