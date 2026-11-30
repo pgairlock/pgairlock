@@ -113,7 +113,7 @@ The web console is where developers propose changes and DBAs decide on them. The
 ## Quickstart
 
 ### Rehearse a migration (CLI)
-From a clone of this repository (Go 1.27+ and Docker; there is no published release yet):
+From a clone of this repository (Go 1.27+ and Docker). The demo migrations below are in `docs/demo/`; a release binary from the releases page works too:
 
 ```sh
 go build -o bin/pgairlock ./cmd/pgairlock && export PATH="$PWD/bin:$PATH"
