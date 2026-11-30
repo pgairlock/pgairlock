@@ -219,6 +219,9 @@ jobs:
               *)
                 hist=(); if history; then hist=("$t/history.json" "$RESOLVERS")
                 else echo "ai-review: cannot read the review history; the round limit cannot apply"; fi
+                # The gate is read from the base commit. A base gate without the W10 history arguments
+                # (before this change reached main) would exit 2 on them: call it without the history then.
+                grep -q 'history.json' "$gate" || { hist=(); echo "ai-review: base gate predates the round limit; running without history"; }
                 if [[ "$FAMILY" == claude ]]; then
                   # Codex puts its P0-P3 badges in inline comments: keep each review's comment bodies as .inline and
                   # also append them to its body.
