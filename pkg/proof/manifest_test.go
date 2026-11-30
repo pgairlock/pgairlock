@@ -69,6 +69,9 @@ func TestManifestSHAChangesWithEveryInput(t *testing.T) {
 		"budget":             func(m *Manifest) { m.Budgets["write_stall_budget.public.t"] = 201 },
 		"server version":     func(m *Manifest) { m.ServerVersionNum = 170003 },
 		"engine version":     func(m *Manifest) { m.EngineVersion = "0.1.1" },
+		"declared workload": func(m *Manifest) {
+			m.Workload = &Workload{Seed: 1, OfferedQPS: 200, Concurrency: 8, Mix: []WorkloadQuery{{Name: "q", Weight: 100}}}
+		},
 		"declared transformation": func(m *Manifest) {
 			m.ExpectedTransformations = []Transformation{{Kind: ColumnChanged, Table: "public.t", Column: "a"}}
 		},

@@ -11,6 +11,7 @@ export type Trial = {
   migration_completed: boolean;
   migration_error?: string;
   workload_sha?: Sha256;
+  workload?: Workload;
   offered_qps?: number;
   completed_qps?: number;
   fixture_seed?: number;
@@ -25,6 +26,7 @@ export type Trial1 =
       migration_completed?: unknown;
       migration_error?: unknown;
       workload_sha: unknown;
+      workload?: unknown;
       offered_qps: unknown;
       completed_qps: unknown;
       observation_ids?: unknown;
@@ -151,6 +153,29 @@ export interface Change {
      */
     requires: string[];
   }[];
+}
+/**
+ * Declared workload parameters of a performance trial (optional; manifest.v1.json workload). Recorded, not a claim that it was replayed: offered_qps and completed_qps are what ran, and not_checked says so.
+ */
+export interface Workload {
+  seed: number;
+  offered_qps: number;
+  concurrency: number;
+  /**
+   * Query templates in declared order: name and percentage weight.
+   *
+   * @minItems 1
+   */
+  mix: [
+    {
+      name: string;
+      weight: number;
+    },
+    ...{
+      name: string;
+      weight: number;
+    }[]
+  ];
 }
 /**
  * One numbered measurement taken during a rehearsal. Verdicts and AI notes may only refer to observations by their id.

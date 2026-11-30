@@ -1,12 +1,16 @@
 package rehearse
 
 import (
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
+	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -52,10 +56,86 @@ func TestManifest_DeclaredTransformations(t *testing.T) {
 	if len(m.ExpectedTransformations) != 1 || m.ExpectedTransformations[0] != decl[0] {
 		t.Fatalf("manifest declarations %+v, want %+v", m.ExpectedTransformations, decl)
 	}
-	if err := checkBinding(m, pl, nil, "g", decl); err != nil {
+	if err := checkBinding(m, pl, nil, "g", decl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkBinding(m, pl, nil, "g", nil); err == nil {
+	if err := checkBinding(m, pl, nil, "g", nil, nil); err == nil {
 		t.Fatal("a bound manifest with other declarations must be refused")
 	}
+}
+
+func testWorkload() *workload.Config {
+	return &workload.Config{Seed: 42, OfferedQPS: 100, Concurrency: 4, HotTables: []string{"customers"},
+		Mix: []workload.Query{{Name: "read", SQL: "SELECT 1 WHERE $1 > 0", Weight: 80, Params: []workload.Parameter{{Generator: "uniform_int", Min: 1, Max: 9}}},
+			{Name: "write", SQL: "SELECT 2", Weight: 20}}}
+}
+
+// A declared workload is a manifest input: its sha and parameters are
+// recorded, any change to it changes manifest_sha, and a bound manifest under
+// another workload (or none) is refused.
+func TestManifest_DeclaredWorkload(t *testing.T) {
+	pl := plan.Build(parse.ParseFile("V.sql", "SELECT 1;"))
+	none := buildManifest(Options{}, pl, nil, "g", 170002, planned{})
+	if none.WorkloadSHA != probesOnlyWorkload || none.Workload != nil {
+		t.Fatalf("no declared workload: sha %s, workload %+v", none.WorkloadSHA, none.Workload)
+	}
+	wl := testWorkload()
+	m := buildManifest(Options{Workload: wl}, pl, nil, "g", 170002, planned{})
+	if m.WorkloadSHA != "sha256:"+wl.Sha() {
+		t.Fatalf("workload_sha %s, want sha256:%s", m.WorkloadSHA, wl.Sha())
+	}
+	want := &proof.Workload{Seed: 42, OfferedQPS: 100, Concurrency: 4, Mix: []proof.WorkloadQuery{{Name: "read", Weight: 80}, {Name: "write", Weight: 20}}}
+	if !reflect.DeepEqual(m.Workload, want) || m.QPS != 100 || m.Concurrency != 4 {
+		t.Fatalf("declared workload %+v qps %d concurrency %d, want %+v", m.Workload, m.QPS, m.Concurrency, want)
+	}
+	base := mustSHA(t, m)
+	if base == mustSHA(t, none) {
+		t.Fatal("declaring a workload must change the manifest sha")
+	}
+	for name, mutate := range map[string]func(*workload.Config){
+		"seed":   func(c *workload.Config) { c.Seed = 43 },
+		"sql":    func(c *workload.Config) { c.Mix[1].SQL = "SELECT 3" },
+		"weight": func(c *workload.Config) { c.Mix[0].Weight, c.Mix[1].Weight = 70, 30 },
+		"param":  func(c *workload.Config) { c.Mix[0].Params[0].Max = 10 },
+		"hot":    func(c *workload.Config) { c.HotTables = []string{"orders"} },
+	} {
+		other := testWorkload()
+		mutate(other)
+		if mustSHA(t, buildManifest(Options{Workload: other}, pl, nil, "g", 170002, planned{})) == base {
+			t.Errorf("changing the workload %s did not change the manifest sha", name)
+		}
+		if err := checkBinding(m, pl, nil, "g", nil, other); err == nil {
+			t.Errorf("a bound manifest under another workload (%s) must be refused", name)
+		}
+	}
+	if err := checkBinding(m, pl, nil, "g", nil, wl); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBinding(m, pl, nil, "g", nil, nil); err == nil {
+		t.Fatal("a bound manifest with a declared workload must be refused when none is configured")
+	}
+	if err := checkBinding(none, pl, nil, "g", nil, wl); err == nil {
+		t.Fatal("a bound probes-only manifest must be refused when a workload is configured")
+	}
+}
+
+// The not_checked entry says the declared workload was recorded, not replayed.
+func TestDeclaredWorkloadNotChecked(t *testing.T) {
+	if nc := workloadNotChecked(nil, 10*time.Millisecond); nc != nil {
+		t.Fatalf("no declared workload: %+v", nc)
+	}
+	wl := testWorkload()
+	nc := workloadNotChecked(wl, 10*time.Millisecond)
+	if nc == nil || !strings.Contains(nc.What, "sha256:"+wl.Sha()) || !strings.Contains(nc.Why, "not replayed") || !strings.Contains(nc.Why, "10ms") {
+		t.Fatalf("declared workload not_checked: %+v", nc)
+	}
+}
+
+func mustSHA(t *testing.T, m proof.Manifest) string {
+	t.Helper()
+	s, err := m.ManifestSHA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/probe"
+	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -83,6 +84,11 @@ type Options struct {
 	// Transformations are the change request's declared expected data
 	// transformations (part of the manifest).
 	Transformations []proof.Transformation
+	// Workload, when set, is the declared synthetic workload (from
+	// workload.Load). Its sha and parameters are recorded in the manifest and
+	// the performance trial; it is not replayed (only the probes run), and the
+	// proof's not_checked says so. Nil records the probes-only workload.
+	Workload *workload.Config
 	// Adversary, when set, lets a model add attack runs after the catalog attacks (off by default).
 	Adversary *AdversaryOptions
 }
@@ -215,7 +221,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		}
 		p.Trials = []proof.Trial{perf, corr}
 		if o.Manifest != nil {
-			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA, o.Transformations); err != nil {
+			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA, o.Transformations, o.Workload); err != nil {
 				return err
 			}
 		}
@@ -251,6 +257,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
 	if p.Runs == nil {
 		p.Runs = []proof.Run{}
+	}
+	if nc := workloadNotChecked(o.Workload, o.Probe.Interval); nc != nil {
+		p.NotChecked = append(p.NotChecked, *nc)
 	}
 	p.NotChecked = append(p.NotChecked, r.notChecked...)
 	p.NotChecked = append(p.NotChecked, declaredNotChecked(o.Transformations, pl.Subjects())...)
@@ -421,7 +430,7 @@ func budgetInvariants(pl plan.Plan) []string {
 func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serverVersion int, pa planned) proof.Manifest {
 	r := &run{o: o}
 	m := proof.Manifest{Schema: proof.SchemaManifestV1, GoldenSchemaSHA: golden, FixtureSeed: o.FixtureSeed,
-		WorkloadSHA: probesOnlyWorkload, Attacks: pa.refs, AttackParams: pa.params, Budgets: map[string]int64{},
+		WorkloadSHA: workloadSHA(o.Workload), Workload: declaredWorkload(o.Workload), Attacks: pa.refs, AttackParams: pa.params, Budgets: map[string]int64{},
 		ServerVersionNum: serverVersion, EngineVersion: EngineVersion, Rules: []proof.ComponentRef{},
 		Files: []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}
 	for _, rule := range lint.Rules() {
@@ -441,7 +450,41 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 	if len(o.Transformations) > 0 {
 		m.ExpectedTransformations = proof.SortTransformations(o.Transformations)
 	}
+	if o.Workload != nil {
+		m.QPS, m.Concurrency = o.Workload.OfferedQPS, o.Workload.Concurrency
+	}
 	return m
+}
+
+// workloadSHA identifies the workload in the manifest and the performance
+// trial: the declared workload's sha, or the probes-only workload.
+func workloadSHA(wl *workload.Config) string {
+	if wl == nil {
+		return probesOnlyWorkload
+	}
+	return "sha256:" + wl.Sha()
+}
+
+// declaredWorkload is the recorded parameters of a declared workload (nil without one).
+func declaredWorkload(wl *workload.Config) *proof.Workload {
+	if wl == nil {
+		return nil
+	}
+	w := &proof.Workload{Seed: wl.Seed, OfferedQPS: wl.OfferedQPS, Concurrency: wl.Concurrency, Mix: []proof.WorkloadQuery{}}
+	for _, q := range wl.Mix {
+		w.Mix = append(w.Mix, proof.WorkloadQuery{Name: q.Name, Weight: q.Weight})
+	}
+	return w
+}
+
+// workloadNotChecked says a declared workload was recorded but not replayed.
+func workloadNotChecked(wl *workload.Config, interval time.Duration) *proof.NotChecked {
+	if wl == nil {
+		return nil
+	}
+	return &proof.NotChecked{What: "declared workload " + workloadSHA(wl) + " (recorded, not replayed)",
+		Why: fmt.Sprintf("the declared workload (seed %d, %d offered qps, concurrency %d, %d queries in the mix) is recorded in the manifest and the performance trial but not replayed: only the read and write probes ran, every %s; informational, it does not change the verdict",
+			wl.Seed, wl.OfferedQPS, wl.Concurrency, len(wl.Mix), interval)}
 }
 
 // declaredNotChecked lists what the declarations leave unchecked: each
@@ -484,7 +527,7 @@ func changedColumns(ts []proof.Transformation, table string, maps []colMap) []co
 }
 
 // checkBinding refuses a bound manifest whose files or golden schema differ from what is rehearsed.
-func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string, decl []proof.Transformation) error {
+func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string, decl []proof.Transformation, wl *workload.Config) error {
 	want := []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}
 	if undo != nil {
 		want = append(want, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
@@ -497,6 +540,9 @@ func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string
 	}
 	if len(m.ExpectedTransformations)+len(decl) > 0 && !reflect.DeepEqual(proof.SortTransformations(m.ExpectedTransformations), proof.SortTransformations(decl)) {
 		return errors.New("rehearse: manifest declared transformations do not match the rehearsed declarations")
+	}
+	if m.WorkloadSHA != workloadSHA(wl) || !reflect.DeepEqual(m.Workload, declaredWorkload(wl)) {
+		return fmt.Errorf("rehearse: manifest workload %s does not match the rehearsed workload %s", m.WorkloadSHA, workloadSHA(wl))
 	}
 	return nil
 }
@@ -836,7 +882,7 @@ func (r *run) performance(ctx context.Context) (proof.Trial, error) {
 // performanceOn is the performance trial on a prepared clone, inside one lease step.
 func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name string, start int) (proof.Trial, error) {
 	var ws workloadStats // measured from the probe series below
-	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: probesOnlyWorkload, OfferedQPS: ws.offered(), CompletedQPS: ws.completed()}
+	t := proof.Trial{Kind: proof.TrialPerformance, Clone: name, WorkloadSHA: workloadSHA(r.o.Workload), Workload: declaredWorkload(r.o.Workload), OfferedQPS: ws.offered(), CompletedQPS: ws.completed()}
 
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {

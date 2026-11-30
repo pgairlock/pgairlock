@@ -125,6 +125,7 @@ type Trial struct {
 	MigrationCompleted bool      `json:"migration_completed"`
 	MigrationError     string    `json:"migration_error,omitempty"`
 	WorkloadSHA        string    `json:"workload_sha,omitempty"`
+	Workload           *Workload `json:"workload,omitempty"` // declared parameters (performance trial)
 	OfferedQPS         *Number   `json:"offered_qps,omitempty"`
 	CompletedQPS       *Number   `json:"completed_qps,omitempty"`
 	FixtureSeed        *int64    `json:"fixture_seed,omitempty"`

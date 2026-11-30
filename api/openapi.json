@@ -2082,6 +2082,9 @@
             "format": "double",
             "type": "number"
           },
+          "workload": {
+            "$ref": "#/components/schemas/Workload"
+          },
           "workload_sha": {
             "type": "string"
           }
@@ -2127,6 +2130,56 @@
         "required": [
           "what",
           "evidence"
+        ],
+        "type": "object"
+      },
+      "Workload": {
+        "additionalProperties": false,
+        "properties": {
+          "concurrency": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mix": {
+            "items": {
+              "$ref": "#/components/schemas/WorkloadQuery"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "offered_qps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "seed": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed",
+          "offered_qps",
+          "concurrency",
+          "mix"
+        ],
+        "type": "object"
+      },
+      "WorkloadQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "weight": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "weight"
         ],
         "type": "object"
       }
