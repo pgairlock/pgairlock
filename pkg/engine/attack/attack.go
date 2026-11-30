@@ -241,9 +241,25 @@ func Targets(tables []string, kinds ...probe.Kind) []probe.Target {
 // RecordProbeIn is RecordProbe for a series that must cover the window
 // [start, end] (the migration): a hole longer than tolerance (see
 // probe.CoverageTolerance) is a gap, recorded as an errored probe_gap observation.
+//
+// Stall and lateness are judged on the samples whose [scheduled_at,
+// finished_at] intersects the window widened by tolerance (so the neighbours
+// that cover a window shorter than the interval count), like ATK-005b's
+// in-window split. Before and after the window the migration holds no lock,
+// so a late or slow sample there (a client or host hiccup during warm-up or
+// settle) can neither hide nor cause a stall of the migration; counting it
+// flipped identical rehearsals between held, unobserved and broken under
+// load. A probe error or a timed-out sample anywhere in the series still counts.
 func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval, tolerance time.Duration, start, end time.Time) ProbeIDs {
-	out := RecordProbe(add, s, interval)
-	if len(s.Samples) == 0 {
+	judged := probe.Series{Target: s.Target}
+	for _, smp := range s.Samples {
+		inWindow := !smp.ScheduledAt.After(end.Add(tolerance)) && !smp.StartedAt.Add(smp.Duration).Before(start.Add(-tolerance))
+		if inWindow || smp.Err != nil || smp.LowerBound {
+			judged.Samples = append(judged.Samples, smp)
+		}
+	}
+	out := RecordProbe(add, judged, interval)
+	if len(judged.Samples) == 0 {
 		return out // already a gap
 	}
 	if hole := probe.Uncovered(s.Samples, start, end, tolerance); hole != "" {

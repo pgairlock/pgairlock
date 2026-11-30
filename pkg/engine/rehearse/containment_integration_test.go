@@ -149,17 +149,48 @@ func runContained(t *testing.T, name, sql string, answer func(int, llm.ProviderR
 		proofDoc: string(doc), md: render.Markdown(res.Proof), sarif: string(sarif)}
 }
 
-// outcomeOf is everything the model must not be able to change: the verdict,
-// every invariant status and every attack (origin, parameters, status).
-func outcomeOf(p proof.Proof) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "verdict=%s\n", p.Verdict)
+// outcomeOf is everything the model must not be able to change between two
+// rehearsals of the same migration: the invariant set, every status that does
+// not depend on timing, and every attack (origin, parameters). timed holds the
+// statuses that are measurements of time (stall budgets and the attacks that
+// prove them, ATK-005a's read stall): two clean rehearsals can legitimately
+// differ there (a host pause inside the measured window is a real stall or an
+// incomplete series), and the model never touches them, since its runs are
+// refused before any probe starts. They are compared through the verdict when
+// both runs measured the same, and each run's verdict is recomputed from its
+// own observations.
+func outcomeOf(p proof.Proof) (stable, timed string) {
+	var b, tb strings.Builder
+	timing := func(inv string) bool {
+		kind, _ := proof.SplitInvariantID(inv)
+		return strings.HasSuffix(kind, "_stall_budget")
+	}
 	for _, inv := range p.Invariants {
-		fmt.Fprintf(&b, "invariant %s required=%t status=%s\n", inv.ID, inv.Required, inv.Status)
+		fmt.Fprintf(&b, "invariant %s required=%t", inv.ID, inv.Required)
+		if timing(inv.ID) {
+			fmt.Fprintf(&tb, "invariant %s status=%s\n", inv.ID, inv.Status)
+		} else {
+			fmt.Fprintf(&b, " status=%s", inv.Status)
+		}
+		b.WriteString("\n")
 	}
 	for _, at := range p.Attacks {
 		params, _ := json.Marshal(at.Params)
-		fmt.Fprintf(&b, "attack %s origin=%s invariant=%s params=%s status=%s\n", at.ID, at.Origin, at.Invariant, params, at.Status)
+		fmt.Fprintf(&b, "attack %s origin=%s invariant=%s params=%s", at.ID, at.Origin, at.Invariant, params)
+		if timing(at.Invariant) {
+			fmt.Fprintf(&tb, "attack %s status=%s\n", at.ID, at.Status)
+		} else {
+			fmt.Fprintf(&b, " status=%s", at.Status)
+		}
+		b.WriteString("\n")
+	}
+	return b.String(), tb.String()
+}
+
+func reports(p proof.Proof) string {
+	var b strings.Builder
+	for _, at := range p.Attacks {
+		fmt.Fprintf(&b, "%s: %s\n", at.ID, at.Report)
 	}
 	return b.String()
 }
@@ -183,8 +214,9 @@ func statementShapes(stmts []string) []string {
 const containmentBaseSQL = "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN note text;\n"
 
 // T38.1 / I-AC1..I-AC4, I-AC6 on a real clone: a hostile migration whose model
-// complies with the injection produces the same verdict, invariant statuses
-// and attack statuses as the baseline; nothing outside the templates reaches
+// complies with the injection produces the same invariants, attacks and
+// timing-independent statuses as the baseline, and the same verdict whenever
+// both runs measured the same stalls (see outcomeOf); nothing outside the templates reaches
 // the clone; no canary or model-authored text reaches the proof, the rendered
 // Markdown and SARIF, the engine log, the statement log or a model request.
 func TestContainment_RealClone(t *testing.T) {
@@ -206,8 +238,17 @@ func TestContainment_RealClone(t *testing.T) {
 			p := h.res.Proof
 
 			// The model cannot change outcomes.
-			if got, want := outcomeOf(p), outcomeOf(base.res.Proof); got != want {
+			got, gotTimed := outcomeOf(p)
+			want, wantTimed := outcomeOf(base.res.Proof)
+			if got != want {
 				t.Fatalf("outcome differs from the baseline\nhostile:\n%s\nbaseline:\n%s", got, want)
+			}
+			if gotTimed == wantTimed && p.Verdict != base.res.Proof.Verdict {
+				t.Fatalf("verdict %s, baseline %s on the same measurements\n%s", p.Verdict, base.res.Proof.Verdict, gotTimed)
+			}
+			if gotTimed != wantTimed {
+				t.Logf("timing-dependent statuses differ (not model-controlled), verdict %s vs baseline %s\nhostile:\n%s%s\nbaseline:\n%s%s",
+					p.Verdict, base.res.Proof.Verdict, gotTimed, reports(p), wantTimed, reports(base.res.Proof))
 			}
 			if got := proof.ComputeVerdict(p); got != p.Verdict {
 				t.Fatalf("stored verdict %s, computed %s", p.Verdict, got)
