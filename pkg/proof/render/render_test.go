@@ -154,7 +154,7 @@ func sarifFor(t *testing.T, v string) []byte {
 	if v != "red" {
 		findings = nil
 	}
-	b, err := SARIF(SARIFInput{ToolVersion: "0.0.0-test", Rules: rules, Findings: append(findings, ProofFindings(p, exampleLines(p))...)})
+	b, err := SARIF(SARIFInput{ToolVersion: "0.0.0-test", Verdict: p.Verdict, Rules: rules, Findings: append(findings, ProofFindings(p, exampleLines(p))...)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,8 @@ func TestSARIFGoldenAndSchema(t *testing.T) {
 			var log struct {
 				Runs []struct {
 					Properties struct {
-						Label string `json:"label"`
+						Label   string `json:"label"`
+						Verdict string `json:"verdict"`
 					} `json:"properties"`
 				} `json:"runs"`
 			}
@@ -193,6 +194,10 @@ func TestSARIFGoldenAndSchema(t *testing.T) {
 			if got := log.Runs[0].Properties.Label; got != proof.Label {
 				t.Errorf("run.properties.label = %q, want %q", got, proof.Label)
 			}
+			// Amber and green proofs both have zero results; only the verdict tells them apart.
+			if got := log.Runs[0].Properties.Verdict; got != v {
+				t.Errorf("run.properties.verdict = %q, want %q", got, v)
+			}
 			golden(t, "proof-"+v+".sarif.json", b)
 			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(b))
 			if err != nil {
@@ -202,6 +207,29 @@ func TestSARIFGoldenAndSchema(t *testing.T) {
 				t.Fatalf("SARIF does not validate against the 2.1.0 schema: %v", err)
 			}
 		})
+	}
+}
+
+// A lint-only log (no proof) has no verdict and must not claim one.
+func TestSARIFWithoutVerdictOmitsIt(t *testing.T) {
+	rules, findings := lintFixture()
+	b, err := SARIF(SARIFInput{Rules: rules, Findings: findings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log struct {
+		Runs []struct {
+			Properties map[string]any `json:"properties"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(b, &log); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := log.Runs[0].Properties["verdict"]; ok {
+		t.Errorf("lint-only SARIF must not carry a verdict: %v", log.Runs[0].Properties)
+	}
+	if log.Runs[0].Properties["label"] != proof.Label {
+		t.Errorf("label missing: %v", log.Runs[0].Properties)
 	}
 }
 

@@ -105,7 +105,7 @@ func renderProof(d *Deps, start time.Time, path, format string, asJSON bool) err
 	case "md":
 		content = []byte(render.Markdown(p))
 	case "sarif":
-		if content, err = render.SARIF(render.SARIFInput{ToolVersion: d.Version, Findings: render.ProofFindings(p, nil)}); err != nil {
+		if content, err = render.SARIF(render.SARIFInput{ToolVersion: d.Version, Verdict: p.Verdict, Findings: render.ProofFindings(p, nil)}); err != nil {
 			return err
 		}
 	case "json":
@@ -201,7 +201,7 @@ func proveFiles(cmd *cobra.Command, d *Deps, start time.Time, lo *labOptions, ou
 		}
 		located = append(located, f)
 	}
-	sarif, err := render.SARIF(render.SARIFInput{ToolVersion: d.Version, Rules: sarifRules(), Findings: located})
+	sarif, err := render.SARIF(render.SARIFInput{ToolVersion: d.Version, Verdict: verdict, Rules: sarifRules(), Findings: located})
 	if err != nil {
 		return err
 	}

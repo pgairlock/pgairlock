@@ -53,8 +53,11 @@ type StatementRef struct {
 // SARIFInput is everything needed for one SARIF log.
 type SARIFInput struct {
 	ToolVersion string
-	Rules       []Rule
-	Findings    []Finding
+	// Verdict is the proof verdict, written to runs[0].properties.verdict. Empty for a
+	// lint-only log, which has no proof and so no verdict.
+	Verdict  proof.Verdict
+	Rules    []Rule
+	Findings []Finding
 }
 
 var (
@@ -206,7 +209,7 @@ func SARIF(in SARIFInput) ([]byte, error) {
 		Runs: []sarifRun{{
 			Tool:       sarifTool{Driver: sarifDriver{Name: "pgairlock", InformationURI: "https://pgairlock.dev", Version: version, Rules: driverRules}},
 			Results:    results,
-			Properties: sarifProperties{Label: proof.Label},
+			Properties: sarifProperties{Label: proof.Label, Verdict: in.Verdict},
 		}},
 	}
 	b, err := json.MarshalIndent(log, "", "  ")
@@ -222,7 +225,8 @@ type sarifLog struct {
 	Runs    []sarifRun `json:"runs"`
 }
 type sarifProperties struct {
-	Label string `json:"label"`
+	Label   string        `json:"label"`
+	Verdict proof.Verdict `json:"verdict,omitempty"`
 }
 type sarifRun struct {
 	Properties sarifProperties `json:"properties"`
