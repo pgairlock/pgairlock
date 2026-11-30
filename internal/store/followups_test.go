@@ -72,3 +72,36 @@ func TestGetChangeFirstLoadFreshness(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomaticTransitionsUseSystemActor(t *testing.T) {
+	for _, kind := range []string{"decision", "connection", "budget"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newFx(t)
+			c, p := f.rehearsed(t, userActor(f.D), proof.VerdictGreen)
+			actor := userActor(f.B)
+			actor.RequestID = "system-transition-test"
+			if kind == "decision" {
+				f.s.opts.EngineOverlay = func(m *proof.Manifest) { m.EngineVersion = "new" }
+				_, err := f.s.Decide(f.ctx, actor, approveReq(c, p, f.envA))
+				wantCode(t, err, policy.CodeProofStale)
+			} else {
+				if _, err := f.s.Decide(f.ctx, actor, approveReq(c, p, f.envA)); err != nil {
+					t.Fatal(err)
+				}
+				if kind == "connection" {
+					dsn := "postgres://postgres:lab@127.0.0.1:55432/changed"
+					if _, _, err := f.s.UpdateConnection(f.ctx, actor, f.envA.ID, ConnectionPatch{DSN: &dsn}); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := f.s.SetBudget(f.ctx, actor, f.PA.ID, budgetKey, 201); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var n int
+			err := f.s.pool.QueryRow(f.ctx, `SELECT count(*) FROM audit_log WHERE cr_id=$1 AND after_status='stale' AND actor_kind='system' AND actor_name='system' AND actor_user IS NULL AND actor_token IS NULL AND request_id=$2`, c.ID, actor.RequestID).Scan(&n)
+			if err != nil || n != 1 {
+				t.Fatalf("system transition rows: %d %v", n, err)
+			}
+		})
+	}
+}

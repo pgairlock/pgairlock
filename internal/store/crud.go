@@ -222,7 +222,7 @@ func revokeApprovalsOn(ctx context.Context, tx pgx.Tx, a Actor, connID, projectI
 			staled[l.crID] = before
 		}
 		crID := l.crID
-		if err := audit(ctx, tx, a, AuditEntry{Action: "approval.revoke", ResourceKind: "approval", ResourceID: id(l.id), ProjectID: &projectID,
+		if err := audit(ctx, tx, Actor{Kind: ActorSystem, Name: "system", RequestID: a.RequestID}, AuditEntry{Action: "approval.revoke", ResourceKind: "approval", ResourceID: id(l.id), ProjectID: &projectID,
 			TeamID: &teamID, ChangeID: &crID, BeforeStatus: string(before), AfterStatus: string(policy.Stale),
 			Reason: "connection_dsn_changed"}); err != nil {
 			return revoked, err

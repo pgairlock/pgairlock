@@ -219,6 +219,12 @@ func (s *Store) decide(ctx context.Context, tx pgx.Tx, a Actor, req DecisionRequ
 			if !won { // another write committed since the read (P-AC23)
 				return deny(policy.Refuse(policy.CodeProofChanged))
 			}
+			if err := audit(ctx, tx, Actor{Kind: ActorSystem, Name: "system", RequestID: a.RequestID}, AuditEntry{
+				Action: "change.inputs_changed", ResourceKind: "change", ResourceID: id(c.ID), ProjectID: &c.ProjectID, TeamID: &c.TeamID, ChangeID: &c.ID,
+				BeforeStatus: string(c.Status), AfterStatus: string(policy.Stale), ProofDigest: c.ProofDigest, Reason: "manifest_mismatch",
+			}); err != nil {
+				return DecisionResult{}, err
+			}
 			return deny(perr.(*policy.Error))
 		}
 	}
