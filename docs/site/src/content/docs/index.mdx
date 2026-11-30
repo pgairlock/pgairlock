@@ -1,9 +1,9 @@
 ---
 title: pgairlock
-description: Rehearse Postgres migrations on a clone, attack them, and approve on a Change Proof.
+description: Rehearse every Postgres migration on a clone, attack it, and approve only the proof.
 template: splash
 hero:
-  tagline: Agents can propose migrations. Only proof ships.
+  tagline: Rehearse every Postgres migration on a clone, attack it, and approve only the proof.
   actions:
     - text: Quickstart
       link: /pgairlock/quickstart/
@@ -11,7 +11,22 @@ hero:
     - text: How it works
       link: /pgairlock/how-it-works/
       variant: minimal
+    - text: GitHub
+      link: https://github.com/pgairlock/pgairlock
+      icon: external
+      variant: minimal
 ---
+
+import { LinkCard, CardGrid } from "@astrojs/starlight/components";
+import howItWorks from "../../../../assets/how-it-works.svg";
+import architecture from "../../../../assets/architecture.svg";
+
+<img
+  src={howItWorks.src}
+  width={howItWorks.width}
+  height={howItWorks.height}
+  alt="1. Migration, written by a person or proposed by an agent. 2. Clone of a lab template, never production. 3. Read and write probes every 10 ms and attacks ATK-001 to ATK-005b. 4. Change Proof with a red, amber or green verdict computed by code. 5. A DBA who is not the author approves the proof."
+/>
 
 ## The problem
 
@@ -19,10 +34,10 @@ Schema migrations that pass review and linting still take production down. A pla
 
 ## How it works
 
-1. **Rehearse.** The migration runs, exactly as written, on a fresh clone of a lab template under a synthetic, declared workload. Read and write probes measure the stall each table experiences; a second trial checks row counts and checksums before and after.
-2. **Attack.** A catalog of failure scenarios runs on its own fresh clones: lock convoys behind long readers, writes blocked by an index build, queries of the previous application version, rollback.
+1. **Rehearse.** The migration runs, exactly as written, on a fresh clone of a lab template under a synthetic, declared workload. Read and write probes hit every touched table every 10 ms and measure the stall; a second trial checks row counts and checksums before and after.
+2. **Attack.** A catalog of failure scenarios runs on its own fresh clones: lock convoys behind long readers, writes blocked by an index build, an interrupted `CREATE INDEX CONCURRENTLY`, queries of the previous application version, rollback.
 3. **Prove.** Everything becomes a **Change Proof**: numbered observations, invariant verdicts computed by code, attacks as "tried, expected, got", warnings, and what was not checked. Red, amber or green.
-4. **Approve.** A DBA approves the exact proof in the console. Authors and agents cannot approve; any edit makes the proof stale.
+4. **Approve.** A DBA who is not the author approves the exact proof in the console. Agents can propose but never approve; any edit makes the proof stale.
 
 Every proof carries the label **"evidence from this workload on this clone"**. It is evidence, not a guarantee about production.
 
@@ -32,3 +47,25 @@ Every proof carries the label **"evidence from this workload on this clone"**. I
 - **MCP server**, propose-only: agents lint, propose, rehearse and read proofs; there is no approve or apply tool.
 - **GitHub Action** that comments the proof on the pull request and uploads SARIF.
 - **REST API and web console** for change requests and DBA approval.
+
+## Architecture
+
+The engine connects only to the lab Postgres. pgairlock has no production connection and does not apply migrations.
+
+<a href={architecture.src}>
+  <img
+    src={architecture.src}
+    width={architecture.width}
+    height={architecture.height}
+    alt="Entry points (CLI, web console and REST API, MCP server for agents, GitHub Action) feed the application and policy layer (change requests, teams and roles, approvals, audit). The engine plans and lints, clones the lab template, runs a performance trial with probes, the attack catalog and a correctness trial, all inside the lab Postgres trust boundary. The result is a Change Proof rendered as JSON, Markdown, SARIF and a pull request comment, decided by a DBA in the console."
+  />
+</a>
+
+## Read next
+
+<CardGrid>
+  <LinkCard title="Quickstart" description="Start the lab, build a template and get your first proof." href="/pgairlock/quickstart/" />
+  <LinkCard title="Case study: three e-commerce migrations" description="Red, amber and green proofs for real-world migrations and their fixes." href="https://github.com/pgairlock/pgairlock/blob/main/docs/case-studies/ecommerce-migrations.md" />
+  <LinkCard title="Security model" description="Trust boundaries, propose-only agents, and who can approve." href="/pgairlock/security/" />
+  <LinkCard title="GitHub Action" description="Comment the proof on every pull request and upload SARIF." href="/pgairlock/github-action/" />
+</CardGrid>

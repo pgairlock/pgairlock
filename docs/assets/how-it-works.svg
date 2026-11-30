@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="196" viewBox="0 0 1200 196" role="img" aria-labelledby="hiw-title hiw-desc">
+<!-- Hand-authored source; edit this file directly. Colors and type follow docs/design-system.md. -->
+<title id="hiw-title">How pgairlock works</title>
+<desc id="hiw-desc">A migration, written by a person or proposed by an agent, runs on a fresh clone of a lab template. Read and write probes measure stalls every 10 ms and an attack catalog tries known failures. The result is a Change Proof with a red, amber or green verdict computed by code. A DBA who is not the author approves the proof.</desc>
+<style>
+  .card { fill: #ffffff; stroke: #e2e8f0; }
+  .step { fill: #f8fafc; stroke: #cbd5e1; }
+  .last { fill: #f0fdf4; stroke: #166534; }
+  .t { fill: #0f172a; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+  .m { fill: #475569; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .n { fill: #1d4ed8; font-size: 13px; font-weight: 600; }
+  .ttl { font-size: 17px; font-weight: 600; }
+  .s { font-size: 13px; }
+  .b { font-weight: 600; }
+  .ar { stroke: #64748b; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .rb { fill: #fef2f2; stroke: #fecaca; } .rf { fill: #b91c1c; } .rs { stroke: #b91c1c; }
+  .ab { fill: #fffbeb; stroke: #fde68a; } .af { fill: #92400e; } .as { stroke: #92400e; }
+  .gb { fill: #f0fdf4; stroke: #bbf7d0; } .gf { fill: #166534; } .gs { stroke: #166534; }
+  @media (prefers-color-scheme: dark) {
+    .card { fill: #0b1220; stroke: #1e293b; }
+    .step { fill: #111a2e; stroke: #334155; }
+    .last { fill: #0f2a1a; stroke: #86efac; }
+    .t { fill: #e2e8f0; }
+    .m { fill: #94a3b8; }
+    .n { fill: #93c5fd; }
+    .ar { stroke: #94a3b8; }
+    .rb { fill: #2a1215; stroke: #7f1d1d; } .rf { fill: #fca5a5; } .rs { stroke: #fca5a5; }
+    .ab { fill: #2a1f0b; stroke: #78350f; } .af { fill: #fcd34d; } .as { stroke: #fcd34d; }
+    .gb { fill: #0f2a1a; stroke: #14532d; } .gf { fill: #86efac; } .gs { stroke: #86efac; }
+  }
+</style>
+<rect class="card" x="0.5" y="0.5" width="1199" height="195" rx="14"/>
+
+<rect class="step" x="24" y="24" width="198" height="148" rx="10"/>
+<text class="t n" x="42" y="52">1</text>
+<text class="t ttl" x="42" y="76">Migration</text>
+<text class="t m mono" x="42" y="100">V7__add_index.sql</text>
+<text class="t s" x="42" y="128">written by a person or</text>
+<text class="t s" x="42" y="146">proposed by an agent</text>
+<path class="ar" d="M230 98 H252 M245 91 L252 98 L245 105"/>
+
+<rect class="step" x="262" y="24" width="198" height="148" rx="10"/>
+<text class="t n" x="280" y="52">2</text>
+<text class="t ttl" x="280" y="76">Clone</text>
+<text class="t m mono" x="280" y="100">lab template → clone</text>
+<text class="t s" x="280" y="128">a fresh copy for every</text>
+<text class="t s" x="280" y="146">trial; never production</text>
+<path class="ar" d="M468 98 H490 M483 91 L490 98 L483 105"/>
+
+<rect class="step" x="500" y="24" width="198" height="148" rx="10"/>
+<text class="t n" x="518" y="52">3</text>
+<text class="t ttl" x="518" y="76">Probes + attacks</text>
+<text class="t m mono" x="518" y="100">ATK-001 … ATK-005b</text>
+<text class="t s" x="518" y="128">read/write probes every</text>
+<text class="t s" x="518" y="146">10 ms; known failures tried</text>
+<path class="ar" d="M706 98 H728 M721 91 L728 98 L721 105"/>
+
+<rect class="step" x="738" y="24" width="198" height="148" rx="10"/>
+<text class="t n" x="756" y="52">4</text>
+<text class="t ttl" x="756" y="76">Change Proof</text>
+<g transform="translate(752 88)" style="font-size:12px">
+  <rect class="rb" x="0" y="0" width="45" height="22" rx="4"/>
+  <circle class="rs" cx="10" cy="11" r="5" fill="none" stroke-width="1.5"/>
+  <path class="rs" d="M7.8 8.8 L12.2 13.2 M12.2 8.8 L7.8 13.2" stroke-width="1.5"/>
+  <text class="t rf b" x="19" y="15">Red</text>
+  <rect class="ab" x="49" y="0" width="60" height="22" rx="4"/>
+  <path class="as" d="M59 6 L64 15.5 H54 Z" fill="none" stroke-width="1.4" stroke-linejoin="round"/>
+  <text class="t af b" x="68" y="15">Amber</text>
+  <rect class="gb" x="113" y="0" width="58" height="22" rx="4"/>
+  <circle class="gs" cx="123" cy="11" r="5" fill="none" stroke-width="1.5"/>
+  <path class="gs" d="M120.6 11.2 L122.4 13 L125.6 9.2" fill="none" stroke-width="1.5"/>
+  <text class="t gf b" x="132" y="15">Green</text>
+</g>
+<text class="t s" x="756" y="128">verdict computed by code</text>
+<text class="t s" x="756" y="146">from numbered observations</text>
+<path class="ar" d="M944 98 H966 M959 91 L966 98 L959 105"/>
+
+<rect class="last" x="976" y="24" width="198" height="148" rx="10"/>
+<text class="t n" x="994" y="52">5</text>
+<text class="t ttl" x="994" y="76">DBA approval</text>
+<text class="t m mono" x="994" y="100">digest + manifest</text>
+<text class="t s" x="994" y="128">a DBA who is not the</text>
+<text class="t s" x="994" y="146">author approves the proof</text>
+</svg>

@@ -1,0 +1,67 @@
+<!doctype html>
+<!--
+  Source of docs/assets/social-preview.png (1280x640, GitHub's recommended social preview size).
+  Render it with any headless browser in dark color scheme at device scale 1, for example with Playwright:
+    page = browser.newPage({ viewport: { width: 1280, height: 640 }, colorScheme: "dark" })
+    page.goto("file://<repo>/docs/assets/social-preview.html"); page.screenshot({ path: "social-preview.png" })
+  Numbers on the two proof cards come from docs/case-studies/ecommerce-migrations.md (V3 and V7).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>pgairlock social preview</title>
+<style>
+  :root {
+    --bg: #0b1220; --fg: #e2e8f0; --muted: #94a3b8; --surface: #111a2e; --border: #1e293b; --primary: #93c5fd;
+    --red-fg: #fca5a5; --red-bg: #2a1215; --red-border: #7f1d1d;
+    --green-fg: #86efac; --green-bg: #0f2a1a; --green-border: #14532d;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    padding: 60px 64px 0;
+  }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  header { display: flex; align-items: center; gap: 18px; }
+  .mark { width: 56px; height: 56px; }
+  h1 { font-size: 60px; line-height: 1; font-weight: 700; letter-spacing: -0.02em; }
+  .tagline { margin-top: 20px; font-size: 34px; line-height: 44px; font-weight: 500; max-width: 1120px; }
+  .tagline em { font-style: normal; color: var(--primary); }
+  .strip { display: block; margin-top: 34px; width: 1152px; height: auto; }
+  .verdicts { display: flex; gap: 16px; margin-top: 28px; }
+  .proof { flex: 1; display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 8px; border: 1px solid; font-size: 18px; }
+  .proof b { font-weight: 600; }
+  .proof .detail { display: block; margin-top: 4px; color: var(--fg); opacity: .9; font-size: 16px; }
+  .red { background: var(--red-bg); border-color: var(--red-border); color: var(--red-fg); }
+  .green { background: var(--green-bg); border-color: var(--green-border); color: var(--green-fg); }
+  .proof svg { flex: none; width: 26px; height: 26px; }
+</style>
+</head>
+<body>
+  <header>
+    <!-- Mark: two airlock doors with a checked chamber between them. -->
+    <svg class="mark" viewBox="0 0 56 56" aria-hidden="true">
+      <rect x="2" y="2" width="52" height="52" rx="12" fill="#111a2e" stroke="#334155" stroke-width="2"/>
+      <rect x="12" y="14" width="6" height="28" rx="2" fill="#93c5fd"/>
+      <rect x="38" y="14" width="6" height="28" rx="2" fill="#86efac"/>
+      <path d="M22.5 28.5 L26.5 32.5 L33.5 24" fill="none" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <h1>pgairlock</h1>
+  </header>
+  <p class="tagline">Rehearse every Postgres migration on a clone, attack it, and <em>approve only the proof.</em></p>
+  <img class="strip" src="how-it-works.svg" alt="Migration, clone, probes and attacks, Change Proof, DBA approval">
+  <div class="verdicts">
+    <div class="proof red">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 9l6 6M15 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span><b>Red: do not approve</b><span class="detail mono">write stall 15,285 ms vs budget 200 ms</span></span>
+    </div>
+    <div class="proof green">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12.5l2.7 2.7L16.5 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span><b>Green: evidence holds</b><span class="detail mono">write stall 3.2 ms vs budget 200 ms</span></span>
+    </div>
+  </div>
+</body>
+</html>
