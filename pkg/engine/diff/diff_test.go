@@ -129,7 +129,7 @@ func TestTypeChangeNeedingUsingIsUnknown(t *testing.T) {
 
 // Review #135 round 3: a dropped table's foreign key goes before a replaced
 // key of the table it references, and new tables with inline foreign keys
-// are created after the new tables they reference.
+// are created before their foreign keys are attached.
 func TestDroppedChildAndNewInlineReferences(t *testing.T) {
 	r := run("CREATE TABLE public.p (id int);\nCREATE TABLE public.c (pid int);\n"+
 		"ALTER TABLE ONLY public.p ADD CONSTRAINT p_old PRIMARY KEY (id);\n"+
@@ -143,18 +143,18 @@ func TestDroppedChildAndNewInlineReferences(t *testing.T) {
 	r = run("", "CREATE TABLE public.a_child (pid int REFERENCES public.m_mid (id));\n"+
 		"CREATE TABLE public.m_mid (id int PRIMARY KEY, zid int, CONSTRAINT m_fk FOREIGN KEY (zid) REFERENCES public.z_parent (id));\n"+
 		"CREATE TABLE public.z_parent (id int PRIMARY KEY);")
-	if got := sqls(r); !strings.HasPrefix(got, "CREATE TABLE public.z_parent") || !strings.Contains(got, "m_mid (id int PRIMARY KEY, zid int, CONSTRAINT m_fk FOREIGN KEY (zid) REFERENCES public.z_parent (id));\nCREATE TABLE public.a_child") {
+	if got := sqls(r); len(r.Unknown) != 0 || !strings.HasPrefix(got, "CREATE TABLE public.a_child (pid int);") || !strings.Contains(got, "ALTER TABLE public.m_mid ADD CONSTRAINT m_fk FOREIGN KEY") {
 		t.Errorf("create order:\n%s", got)
 	}
 	r = run("", "CREATE TABLE public.a (id int PRIMARY KEY, bid int REFERENCES public.b (id));\nCREATE TABLE public.b (id int PRIMARY KEY, aid int REFERENCES public.a (id));")
-	if len(r.Unknown) != 2 || !strings.Contains(r.Unknown[0].Reason, "cycle") {
+	if len(r.Unknown) != 0 || len(r.Statements) != 4 {
 		t.Errorf("cycle: %+v", r.Unknown)
 	}
 }
 
 // Review #135 round 4: a type change of a table that a statement diff does
 // not model (a view, a function, …) refers to is unknown, and an added
-// column with an inline foreign key waits for the other added columns and keys.
+// column is added immediately while its foreign key waits for columns and keys.
 func TestTypeChangeUnderViewAndAddedColumnReferences(t *testing.T) {
 	r := run("CREATE TABLE public.t (a int);\nCREATE TABLE public.t2 (a int);\nCREATE VIEW public.v AS SELECT a FROM public.t;",
 		"CREATE TABLE public.t (a bigint);\nCREATE TABLE public.t2 (a bigint);\nCREATE VIEW public.v AS SELECT a FROM public.t;")
@@ -163,8 +163,29 @@ func TestTypeChangeUnderViewAndAddedColumnReferences(t *testing.T) {
 	}
 	r = run("CREATE TABLE public.a_child (id int);\nCREATE TABLE public.z_parent (id int);",
 		"CREATE TABLE public.a_child (id int, pid int REFERENCES public.z_parent (code));\nCREATE TABLE public.z_parent (id int, code int UNIQUE);")
-	want := "ALTER TABLE public.z_parent ADD COLUMN code int UNIQUE;\nALTER TABLE public.a_child ADD COLUMN pid int REFERENCES public.z_parent (code);\n"
+	want := "ALTER TABLE public.a_child ADD COLUMN pid int;\nALTER TABLE public.z_parent ADD COLUMN code int UNIQUE;\nALTER TABLE public.a_child ADD FOREIGN KEY (pid) REFERENCES public.z_parent (code);\n"
 	if got := sqls(r); got != want {
 		t.Errorf("got\n%s", got)
+	}
+}
+
+func TestInlineForeignKeysDeferredWithoutTheirColumns(t *testing.T) {
+	for _, old := range []string{"", "CREATE TABLE public.child(id int);"} {
+		r := run(old, "CREATE TABLE public.child(id int, pid int REFERENCES public.parent(id), CONSTRAINT positive CHECK(pid > 0), CONSTRAINT uq UNIQUE(pid)); CREATE INDEX child_pid ON public.child(pid); CREATE TABLE public.parent(id int); ALTER TABLE public.parent ADD CONSTRAINT pk PRIMARY KEY(id);")
+		if len(r.Unknown) != 0 {
+			t.Fatalf("unknown: %+v", r.Unknown)
+		}
+		found := false
+		for i, s := range r.Statements {
+			if strings.Contains(s.SQL, "REFERENCES") {
+				found = true
+				if s.Op != AddConstraint || i != len(r.Statements)-1 {
+					t.Errorf("FK must be a final ADD CONSTRAINT: %+v", r.Statements)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("missing FK")
+		}
 	}
 }
