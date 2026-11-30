@@ -60,6 +60,9 @@ Exit codes: 0 green, 1 red or lint errors, 2 usage, 3 amber, 4 policy refusal, 5
 				return renderProof(d, start, proofPath, format, asJSON)
 			case out != "" && proofPath == "":
 				lo.resolve(d)
+				if err := validateChangeID(lo.changeID); err != nil {
+					return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "Pass the change request id as --cr CR-<n>, e.g. --cr CR-1."), 0, nil)
+				}
 				return proveFiles(cmd, d, start, &lo, out, files, asJSON)
 			default:
 				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "use either --proof FILE --format md|sarif|json, or --out DIR -- FILE...",

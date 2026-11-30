@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,6 +227,17 @@ func (o *labOptions) register(c *cobra.Command) {
 	c.Flags().StringVar(&o.changeID, "cr", "CR-1", "change request id recorded in the proof")
 }
 
+// changeIDPattern is the change id pattern of schema/proof.v1.json (change.id).
+var changeIDPattern = regexp.MustCompile(`^CR-[1-9][0-9]*$`)
+
+// validateChangeID refuses a --cr value the proof schema would reject later.
+func validateChangeID(id string) error {
+	if !changeIDPattern.MatchString(id) {
+		return fmt.Errorf("--cr %q: want a change request id CR-<n> with n >= 1 (e.g. CR-1)", id)
+	}
+	return nil
+}
+
 func (o *labOptions) resolve(d *Deps) {
 	if o.dsn == "" {
 		o.dsn = d.Getenv(EnvLabDSN)
@@ -327,6 +339,9 @@ func loadQueries(dir string) ([]attack.Query, error) {
 
 // runRehearsal runs the engine pipeline on the lab.
 func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *rehearse.File) (rehearse.Result, error) {
+	if err := validateChangeID(o.changeID); err != nil { // every caller (CLI, MCP) before the lab is touched
+		return rehearse.Result{}, &labError{envelope.CodeUsage, err}
+	}
 	budget, err := o.budgetMS()
 	if err != nil {
 		return rehearse.Result{}, &labError{envelope.CodeUsage, err}
