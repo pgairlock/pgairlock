@@ -113,7 +113,7 @@ The web console is where developers propose changes and DBAs decide on them. The
 ## Quickstart
 
 ### Rehearse a migration (CLI)
-From a clone of this repository (Go 1.27+ and Docker; there is no published release yet):
+From a clone of this repository (Go 1.27+ and Docker). The demo migrations below are in `docs/demo/`; a release binary from the releases page works too:
 
 ```sh
 go build -o bin/pgairlock ./cmd/pgairlock && export PATH="$PWD/bin:$PATH"
@@ -173,7 +173,7 @@ Without Docker: `scripts/build-console.sh` builds `bin/pgairlock` with the conso
 ## Interfaces
 Three entry points, one proof:
 - **CLI**: `lint`, `plan`, `rehearse`, `prove`, `diff`; every command takes `--json` (shared envelope) and exits 0 green, 1 red or findings, 2 usage, 3 amber, 4 refused, 5 environment. `lint` prints a `fix:` line with the safe alternative under findings that have one; `diff OLD.sql NEW.sql` derives the DDL between two schema dumps and runs it through plan and lint.
-- **GitHub Action**: `uses: pgairlock/pgairlock/action@<sha>` rehearses the changed migration on a Postgres service, comments the proof on the pull request and uploads SARIF. Until the first release, build the binary in the job and pass `binary-path` (see [action/README.md](action/README.md)).
+- **GitHub Action**: `uses: pgairlock/pgairlock/action@<sha>` rehearses the changed migration on a Postgres service, comments the proof on the pull request and uploads SARIF. It takes the binary from `binary-path` (built or installed earlier in the job, for example for `pgairlock lab init`) or downloads the release given as `version` (for example `v0.1.1`) and verifies it against the release `checksums.txt` (see [action/README.md](action/README.md)).
 - **MCP**: `pgairlock mcp` gives coding agents propose-only tools (`lint_migration`, `propose_change`, `rehearse_change`, `get_proof`, …). Claude Code: `claude mcp add pgairlock -- pgairlock mcp` (add `-e PGAIRLOCK_TEMPLATE=myapp_tpl` and the lab variables above if you changed them).
 
 The REST API (OpenAPI 3.1, [api/openapi.json](api/openapi.json)) and the web console serve change requests and approvals. MCP has no approve or apply tools.

@@ -36,12 +36,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Until the first release: build pgairlock from a pinned commit (afterwards use `version:` below).
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27"
-      - name: Build pgairlock
-        run: GOBIN="$RUNNER_TEMP/bin" go install github.com/pgairlock/pgairlock/cmd/pgairlock@<commit-sha>
+      # The release binary, verified against checksums.txt. `pgairlock lab init` needs it before the action runs.
+      - name: Install pgairlock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          gh release download v0.1.1 -R pgairlock/pgairlock -p pgairlock_0.1.1_linux_amd64.tar.gz -p checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          tar -xzf pgairlock_0.1.1_linux_amd64.tar.gz pgairlock
       - name: Lab roles (and the demo template) on the service
         run: '"$RUNNER_TEMP/bin/pgairlock" lab init --rows 100000'
       - name: Your template
@@ -54,13 +57,15 @@ jobs:
         run: echo "files=$(git diff --name-only --diff-filter=AM origin/${GITHUB_BASE_REF}...HEAD -- 'migrations/*.sql' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
       - uses: pgairlock/pgairlock/action@<commit-sha> # pin by SHA
         with:
-          binary-path: ${{ runner.temp }}/bin/pgairlock   # after the first release: version: vX.Y.Z
+          binary-path: ${{ runner.temp }}/bin/pgairlock
           files: ${{ steps.changed.outputs.files }}
           pg-version: "17"
           fail-on: red             # red | amber | never
 ```
 
 v0.1 rehearses one forward migration per run (plus its `U…` undo file): pass the changed migration with `files`, not the whole history. The template must already contain the schema the migration expects, and every table the migration touches needs a sentinel row with primary key `id = 0` (the read and write probes use it). `pgairlock lab init` creates the least-privilege lab roles migrations run as; skip it and rehearsals fail with "lab roles not configured".
+
+The action needs a pgairlock binary: set `binary-path` or `version`; with neither, it fails. `binary-path` takes precedence. With `version: v0.1.1` the action downloads `pgairlock_<version without v>_<os>_<arch>.tar.gz` for the runner (Linux or macOS, amd64 or arm64) from the GitHub release, checks it against the release `checksums.txt` and uses that binary. The example installs the binary itself and passes `binary-path`, because `pgairlock lab init` must run on the service before the action; use `version` when the lab roles and their config file are prepared another way. To run an unreleased commit, build it in the job (`go install github.com/pgairlock/pgairlock/cmd/pgairlock@<commit-sha>`) and pass `binary-path`.
 
 Model keys are optional. If you pass one, expose it only to this step's environment; the action never forwards `GITHUB_TOKEN` to model calls.
 
@@ -69,7 +74,7 @@ Model keys are optional. If you pass one, expose it only to this step's environm
 | Input | Default | Meaning |
 |---|---|---|
 | `binary-path` | — | Executable built earlier in the job. Takes precedence over `version`. |
-| `version` | — | Release tag; the archive is verified against the release `checksums.txt` before use. |
+| `version` | — | Release tag (for example `v0.1.1`) to download for the runner platform; the archive is verified against the release `checksums.txt` before use. |
 | `files` | — | Migration files separated by spaces or newlines (no glob expansion). Takes precedence over `pattern`. |
 | `pattern` | `migrations/**/*.sql` | Bash globstar pattern (Linux runners). |
 | `pg-version` | `17` | Postgres major version of the lab service. |

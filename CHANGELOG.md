@@ -2,6 +2,35 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-11-30
+
+### Added
+
+- **proof:** Change class and one-way statements (#177)
+- **schema:** `plan.v1.json` for `pgairlock plan` output (#181)
+- **engine:** Record the declared workload in the manifest and proof (#182)
+
+### Fixed
+
+- **store:** Count running rehearsals by heartbeat, not age (#176)
+- **proof:** Unobserved locked tables are amber; no 42P01 before-observations for new tables (#173)
+- **spike:** Terminate the cancelled convoy DDL before releasing its lock (#178)
+- **engine:** Cancel cancelled statements on the server (#180)
+- **lint:** Findings from the e-commerce rehearsal (PGA006 timeout, new tables, UNIQUE constraints) (#174)
+- **diff:** Defer inline foreign keys so derived DDL applies (#179)
+- SARIF verdict, `--cr` validation, ATK-003 `IF NOT EXISTS` re-run (#140 follow-ups) (#183)
+- **plan:** Tracking follow-ups for renames, constraints and qualification (#184)
+
+### Documentation
+
+- **case-study:** Rehearse real e-commerce migrations (#175)
+- **readme:** Problem-first intro, what it catches, console screenshots and GIFs (#172)
+- **action:** Document the release download with `version` (#185)
+
+### Maintenance
+
+- **web:** Fail on schema/type drift (#165)
+
 ## [0.1.0] - 2026-11-29
 
 ### Added
