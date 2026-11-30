@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useId, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -144,7 +145,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
           <Input id={titleId} value={title} disabled={locked || !meta.enabled} aria-describedby={meta.enabled ? undefined : `${titleId}-meta`} onChange={(e) => setTitle(e.target.value)} />
           {!meta.enabled && (
             <p id={`${titleId}-meta`} className="text-xs text-muted-foreground">
-              {meta.reason}
+              {displayText(meta.reason)}
             </p>
           )}
         </div>
@@ -174,7 +175,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
 
       {error && (
         <div role="alert" className="rounded-lg border border-red-border bg-red-bg p-3 text-sm text-red-fg">
-          {error}
+          {displayText(error)}
         </div>
       )}
 
@@ -190,7 +191,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
               .finally(() => setBusy(null));
           }}
         >
-          Lint {step.id} again
+          Lint {displayText(step.id)} again
         </Button>
       )}
 
@@ -201,9 +202,9 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
           </h2>
           <p className="text-xs text-muted-foreground">
             <a className="font-mono text-primary underline underline-offset-2" href={`${basepath}/changes/${step.id}`}>
-              {step.id}
+              {displayText(step.id)}
             </a>{" "}
-            is {step.status.replace(/_/g, " ")}. Findings never decide the verdict; the rehearsal does.
+            is {displayText(step.status.replace(/_/g, " "))}. Findings never decide the verdict; the rehearsal does.
           </p>
           {step.findings.length === 0 ? (
             <p className="text-sm">No lint findings.</p>
@@ -211,7 +212,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
             <ul className="space-y-1 text-sm">
               {step.findings.map((f) => (
                 <li key={`${f.rule}-${f.statement}-${f.message}`}>
-                  <span className="font-mono font-semibold">{f.rule}</span> · statement {f.statement}: {f.message}
+                  <span className="font-mono font-semibold">{displayText(f.rule)}</span> · statement {f.statement}: {displayText(f.message)}
                 </li>
               ))}
             </ul>
@@ -222,7 +223,7 @@ export function ChangeForm({ projectId, onRehearsed, edit }: ChangeFormProps) {
           </GuardedButton>
           {busy === "rehearsing" && (
             <p role="status" className="text-sm">
-              Rehearsing {step.id} on a clone: building the clone, running the workload and the attacks. This can take a few minutes.
+              Rehearsing {displayText(step.id)} on a clone: building the clone, running the workload and the attacks. This can take a few minutes.
             </p>
           )}
         </section>
@@ -245,7 +246,7 @@ export function NewChangePage({ projectId }: { projectId: string }) {
     <div className="max-w-3xl space-y-4">
       <p className="text-xs text-muted-foreground">
         <a className="text-primary underline underline-offset-2" href={`${basepath}/projects/${projectId}`}>
-          {project.data?.name ?? "Project"}
+          {displayText(project.data?.name ?? "Project")}
         </a>
       </p>
       <h1 className="text-xl font-semibold">New change request</h1>
@@ -272,13 +273,13 @@ export function EditChangePage({ id }: { id: string }) {
   return (
     <div className="max-w-3xl space-y-4">
       <h1 className="text-xl font-semibold">
-        Edit <span className="font-mono">{d.request.id}</span> {d.request.title}
+        Edit <span className="font-mono">{displayText(d.request.id)}</span> {displayText(d.request.title)}
       </h1>
       {allowed.enabled ? (
         <ChangeForm projectId={d.project_id} onRehearsed={openProof} edit={{ id: d.request.id, version: d.version, title: d.request.title ?? "", intent: d.request.intent ?? "", files, had_proof: Boolean(d.request.proof_digest) }} />
       ) : (
         <p role="note" className="text-sm">
-          {allowed.reason}
+          {displayText(allowed.reason)}
         </p>
       )}
     </div>

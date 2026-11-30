@@ -124,3 +124,26 @@ describe("change request that is missing or belongs to another team", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });
+
+it("exposes invisible text in change metadata, SQL, notes and errors without mutating evidence", async () => {
+  const api = createFixtureApi("dba");
+  const detail = await api.getChange("CR-1");
+  const raw = "before\u202e\u200b\u0600\x1bafter";
+  const safe = "before\\u{202E}\\u{200B}\\u{600}\\u{1B}after";
+  detail.request.title = raw;
+  detail.request.intent = raw;
+  detail.proof!.change.statements[0]!.sql = raw;
+  detail.proof!.ai_notes = [{ text: raw, cites: [] }];
+  detail.proof!.observations[0]!.error = raw;
+  const original = JSON.stringify(detail);
+  const { container } = render(
+    <ApiProvider api={api}>
+      <QueryClientProvider client={new QueryClient()}>
+        <ProofView detail={detail} viewer={fixtureViewers.dba} />
+      </QueryClientProvider>
+    </ApiProvider>,
+  );
+  expect(container.textContent).not.toMatch(/[\p{Cf}\u001b]/u);
+  expect(container.textContent?.split(safe)).toHaveLength(6);
+  expect(JSON.stringify(detail)).toBe(original);
+});

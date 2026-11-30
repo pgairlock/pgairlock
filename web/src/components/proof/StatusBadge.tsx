@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { CircleCheck, CircleDashed, OctagonX, TriangleAlert, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -32,7 +33,7 @@ export function StatusBadge({ tone, label, ariaLabel, size = "sm", className }: 
   return (
     <span
       data-tone={tone}
-      aria-label={ariaLabel}
+      aria-label={displayText(ariaLabel)}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-sm border font-medium whitespace-nowrap",
         size === "lg" ? "px-3 py-1.5 text-lg" : "px-2 py-0.5 text-xs",
@@ -41,7 +42,7 @@ export function StatusBadge({ tone, label, ariaLabel, size = "sm", className }: 
       )}
     >
       <Icon aria-hidden="true" className={size === "lg" ? "size-5" : "size-3.5"} />
-      <span>{label}</span>
+      <span>{displayText(label)}</span>
     </span>
   );
 }

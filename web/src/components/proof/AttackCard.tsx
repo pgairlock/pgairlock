@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import type { Attack } from "@/schema";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AttackStatusBadge } from "./StatusBadge";
@@ -34,11 +35,11 @@ export function AttackCard({ attack }: { attack: Attack }) {
       <CardHeader className="flex-row items-start justify-between gap-2">
         <div>
           <CardTitle>
-            <span className="font-mono">{attack.id}</span>
+            <span className="font-mono">{displayText(attack.id)}</span>
           </CardTitle>
           <p className="text-xs text-muted-foreground">
             {attack.origin === "catalog" ? "Catalog attack" : "Adversary-chosen parameters"} · checks{" "}
-            <span className="font-mono break-all">{attack.invariant}</span>
+            <span className="font-mono break-all">{displayText(attack.invariant)}</span>
           </p>
         </div>
         <AttackStatusBadge status={attack.status} />
@@ -47,16 +48,16 @@ export function AttackCard({ attack }: { attack: Attack }) {
         {parts ? (
           <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
             <dt className="font-medium">Tried</dt>
-            <dd>{parts.tried}</dd>
+            <dd>{displayText(parts.tried)}</dd>
             <dt className="font-medium">Expected</dt>
-            <dd>{parts.expected}</dd>
+            <dd>{displayText(parts.expected)}</dd>
             <dt className="font-medium">Got</dt>
-            <dd>{parts.got}</dd>
+            <dd>{displayText(parts.got)}</dd>
           </dl>
         ) : (
           <p>
             <span className="font-medium">Report: </span>
-            {attack.report}
+            {displayText(attack.report)}
           </p>
         )}
         {params.length > 0 && (
@@ -64,7 +65,7 @@ export function AttackCard({ attack }: { attack: Attack }) {
             Parameters:{" "}
             {params.map(([k, v]) => (
               <span key={k} className="mr-2 font-mono">
-                {k}={Array.isArray(v) ? v.join(",") : String(v)}
+                {displayText(k)}={Array.isArray(v) ? v.join(",") : String(v)}
               </span>
             ))}
           </p>

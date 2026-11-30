@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import type { Proof } from "@/schema";
 import { EvidenceLinks } from "./EvidenceLinks";
 
@@ -11,8 +12,8 @@ export function NotCheckedList({ items }: { items: Proof["not_checked"] }) {
         <ul className="list-disc space-y-1 pl-5 text-sm">
           {items.map((n) => (
             <li key={n.what}>
-              <span className="font-medium">{n.what}</span>
-              <span className="text-muted-foreground"> — {n.why}</span>
+              <span className="font-medium">{displayText(n.what)}</span>
+              <span className="text-muted-foreground"> — {displayText(n.why)}</span>
             </li>
           ))}
         </ul>
@@ -31,7 +32,7 @@ export function WarningsList({ items }: { items: Proof["warnings"] }) {
         <ul className="list-disc space-y-1 pl-5 text-sm">
           {items.map((w) => (
             <li key={w.what}>
-              {w.what} <EvidenceLinks ids={w.evidence} />
+              {displayText(w.what)} <EvidenceLinks ids={w.evidence} />
             </li>
           ))}
         </ul>
@@ -47,7 +48,7 @@ export function AiNotesList({ items }: { items: Proof["ai_notes"] }) {
     <ul className="space-y-1 text-sm">
       {items.map((n, i) => (
         <li key={i}>
-          {n.text} <EvidenceLinks ids={n.cites} />
+          {displayText(n.text)} <EvidenceLinks ids={n.cites} />
         </li>
       ))}
     </ul>

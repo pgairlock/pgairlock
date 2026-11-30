@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useApi } from "@/api/context";
@@ -37,7 +38,7 @@ export function ChangeListPage() {
                     search={(prev) => prev}
                     className="font-medium text-primary underline underline-offset-2"
                   >
-                    <span className="font-mono">{c.request.id}</span> {c.request.title}
+                    <span className="font-mono">{displayText(c.request.id)}</span> {displayText(c.request.title)}
                   </Link>
                 </TableCell>
                 <TableCell>{c.verdict ? <VerdictBadge verdict={c.verdict} /> : "—"}</TableCell>
@@ -45,11 +46,11 @@ export function ChangeListPage() {
                   <ChangeStatusBadge status={c.request.status} />
                 </TableCell>
                 <TableCell>
-                  {c.team} / {c.request.project}
+                  {displayText(c.team)} / {displayText(c.request.project)}
                 </TableCell>
-                <TableCell>{c.author_label}</TableCell>
+                <TableCell>{displayText(c.author_label)}</TableCell>
                 <TableCell className="text-xs text-muted-foreground">
-                  <time dateTime={c.updated_at}>{c.updated_at}</time>
+                  <time dateTime={c.updated_at}>{displayText(c.updated_at)}</time>
                 </TableCell>
               </TableRow>
             ))}

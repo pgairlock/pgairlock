@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { GuardedButton } from "@/components/GuardedButton";
@@ -35,7 +36,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className="space-y-2">
       <h2 id={id} className="text-lg font-semibold">
-        {title}
+        {displayText(title)}
       </h2>
       {children}
     </section>
@@ -60,12 +61,12 @@ function PlanTable({ proof }: { proof: Proof }) {
         {proof.change.statements.map((s) => (
           <TableRow key={s.n}>
             <TableCell>{s.n}</TableCell>
-            <TableCell className="font-mono text-xs">{s.operation}</TableCell>
-            <TableCell className="font-mono text-xs font-semibold">{s.lock}</TableCell>
-            <TableCell className="font-mono text-xs">{s.subjects.join(", ")}</TableCell>
-            <TableCell className="font-mono text-xs">{s.requires.join(", ")}</TableCell>
+            <TableCell className="font-mono text-xs">{displayText(s.operation)}</TableCell>
+            <TableCell className="font-mono text-xs font-semibold">{displayText(s.lock)}</TableCell>
+            <TableCell className="font-mono text-xs">{displayText(s.subjects.join(", "))}</TableCell>
+            <TableCell className="font-mono text-xs">{displayText(s.requires.join(", "))}</TableCell>
             <TableCell>
-              <pre className="max-w-xl overflow-x-auto font-mono text-xs whitespace-pre-wrap">{s.sql}</pre>
+              <pre className="max-w-xl overflow-x-auto font-mono text-xs whitespace-pre-wrap">{displayText(s.sql)}</pre>
             </TableCell>
           </TableRow>
         ))}
@@ -114,12 +115,12 @@ function ChangeSteps({ detail, viewer, onDeleted }: { detail: ChangeDetail; view
           Rehearse on a clone
         </GuardedButton>
         {edit.enabled && (
-          <a className="inline-flex h-8 items-center text-sm text-primary underline underline-offset-2" href={`${basepath}/changes/${r.id}/edit`} aria-label={`Edit ${r.id}`}>
+          <a className="inline-flex h-8 items-center text-sm text-primary underline underline-offset-2" href={`${basepath}/changes/${r.id}/edit`} aria-label={displayText(`Edit ${r.id}`)}>
             Edit files
           </a>
         )}
         {del.enabled && (
-          <GuardedButton variant="destructive" size="sm" state={del} aria-label={`Delete ${r.id}`} onClick={() => setConfirmDelete(true)}>
+          <GuardedButton variant="destructive" size="sm" state={del} aria-label={displayText(`Delete ${r.id}`)} onClick={() => setConfirmDelete(true)}>
             Delete draft
           </GuardedButton>
         )}
@@ -129,7 +130,7 @@ function ChangeSteps({ detail, viewer, onDeleted }: { detail: ChangeDetail; view
       </div>
       {confirmDelete && (
         <ConfirmDialog
-          title={`Delete ${r.id}?`}
+          title={displayText(`Delete ${r.id}?`)}
           confirmLabel="Delete draft"
           onCancel={() => setConfirmDelete(false)}
           onConfirm={async () => {
@@ -144,17 +145,17 @@ function ChangeSteps({ detail, viewer, onDeleted }: { detail: ChangeDetail; view
       )}
       {busy === "rehearse" && (
         <p role="status" className="text-sm">
-          Rehearsing {r.id} on a clone: building the clone, running the workload and the attacks.
+          Rehearsing {displayText(r.id)} on a clone: building the clone, running the workload and the attacks.
         </p>
       )}
       {findings && (
         <p className="text-sm">
-          {findings.length === 0 ? "Lint: no findings." : `Lint: ${findings.map((f) => `${f.rule} (statement ${f.statement}): ${f.message}`).join("; ")}`}
+          {displayText(findings.length === 0 ? "Lint: no findings." : `Lint: ${findings.map((f) => `${f.rule} (statement ${f.statement}): ${f.message}`).join("; ")}`)}
         </p>
       )}
       {error && (
         <p role="alert" className="rounded-md border border-red-border bg-red-bg p-2 text-sm text-red-fg">
-          {error}
+          {displayText(error)}
         </p>
       )}
     </div>
@@ -174,16 +175,16 @@ export function ProofView({ detail, viewer: signedIn, onDeleted = openProject }:
     <div className="space-y-6">
       <div className="space-y-2">
         <p className="text-xs text-muted-foreground">
-          {detail.team} / {r.project} · author: {detail.author_label}
+          {displayText(detail.team)} / {displayText(r.project)} · author: {displayText(detail.author_label)}
         </p>
         <h1 className="text-xl font-semibold">
-          <span className="font-mono">{r.id}</span> {r.title}
+          <span className="font-mono">{displayText(r.id)}</span> {displayText(r.title)}
         </h1>
         <div className="flex flex-wrap items-center gap-3">
           <ChangeStatusBadge status={r.status} />
           <StatusTimeline status={r.status} />
         </div>
-        {r.intent && <p className="text-sm">Intent: {r.intent}</p>}
+        {r.intent && <p className="text-sm">Intent: {displayText(r.intent)}</p>}
         <ChangeSteps detail={detail} viewer={viewer} onDeleted={onDeleted} />
         {r.status === "stale" && (
           <p role="note" className="rounded-md border border-amber-border bg-amber-bg p-3 text-sm text-amber-fg">
@@ -200,11 +201,11 @@ export function ProofView({ detail, viewer: signedIn, onDeleted = openProject }:
               <ul className="space-y-1 text-sm">
                 {verdictReasons(proof).map((l) => (
                   <li key={l.text}>
-                    {l.text} {l.evidence.length > 0 && <EvidenceLinks ids={l.evidence} />}
+                    {displayText(l.text)} {l.evidence.length > 0 && <EvidenceLinks ids={l.evidence} />}
                   </li>
                 ))}
               </ul>
-              <p className="text-xs font-medium">Label: {proof.label}</p>
+              <p className="text-xs font-medium">Label: {displayText(proof.label)}</p>
             </div>
           ) : (
             <EmptyState title="No proof yet">Rehearse this change to produce a proof.</EmptyState>
@@ -286,7 +287,7 @@ export function ChangeDetailPage({ id }: { id: string }) {
         <h1 id="not-found-title" className="text-xl font-semibold">
           Change request not found
         </h1>
-        <p className="text-sm">{q.error.message}</p>
+        <p className="text-sm">{displayText(q.error.message)}</p>
         <a href={`${basepath}/changes`} className="text-sm text-primary underline underline-offset-2">
           Back to the change queue
         </a>

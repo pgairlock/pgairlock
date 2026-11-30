@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import type { Observation } from "@/schema";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StatusBadge } from "./StatusBadge";
@@ -18,12 +19,12 @@ export function ObservationValue({ obs }: { obs: Observation }) {
   if (obs.lower_bound) {
     return (
       <span className="font-mono tabular-nums">
-        <span aria-hidden="true">≥ {text}</span>
-        <span className="sr-only">at least {text} (lower bound)</span>
+        <span aria-hidden="true">≥ {displayText(text)}</span>
+        <span className="sr-only">at least {displayText(text)} (lower bound)</span>
       </span>
     );
   }
-  return <span className="font-mono tabular-nums">{text}</span>;
+  return <span className="font-mono tabular-nums">{displayText(text)}</span>;
 }
 
 export function ObservationTable({ observations }: { observations: Observation[] }) {
@@ -43,17 +44,17 @@ export function ObservationTable({ observations }: { observations: Observation[]
       <TableBody>
         {observations.map((o) => (
           <TableRow key={o.id} id={`obs-${o.id}`} className="target:bg-muted">
-            <TableCell className="font-mono text-xs">{o.id}</TableCell>
-            <TableCell className="font-mono text-xs">{o.type}</TableCell>
-            <TableCell>{o.probe ?? "—"}</TableCell>
-            <TableCell className="font-mono text-xs">{o.subject}</TableCell>
+            <TableCell className="font-mono text-xs">{displayText(o.id)}</TableCell>
+            <TableCell className="font-mono text-xs">{displayText(o.type)}</TableCell>
+            <TableCell>{displayText(o.probe ?? "—")}</TableCell>
+            <TableCell className="font-mono text-xs">{displayText(o.subject)}</TableCell>
             <TableCell>
               <ObservationValue obs={o} />
             </TableCell>
             <TableCell className="text-xs text-muted-foreground">
-              <time dateTime={o.scheduled_at}>{o.scheduled_at}</time>
+              <time dateTime={o.scheduled_at}>{displayText(o.scheduled_at)}</time>
               <br />
-              <time dateTime={o.started_at}>{o.started_at}</time>
+              <time dateTime={o.started_at}>{displayText(o.started_at)}</time>
             </TableCell>
           </TableRow>
         ))}

@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/display";
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -49,7 +50,7 @@ export function LoginPage() {
             </div>
             {error && (
               <p role="alert" className="text-sm text-destructive">
-                {error}
+                {displayText(error)}
               </p>
             )}
             <Button type="submit" className="w-full" disabled={busy}>

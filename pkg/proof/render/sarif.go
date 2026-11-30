@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
@@ -161,7 +163,7 @@ func SARIF(in SARIFInput) ([]byte, error) {
 		if _, ok := rules[f.RuleID]; !ok {
 			rules[f.RuleID] = derivedRule(f.RuleID)
 		}
-		loc := sarifPhysical{ArtifactLocation: sarifArtifact{URI: f.File}}
+		loc := sarifPhysical{ArtifactLocation: sarifArtifact{URI: artifactURI(f.File)}}
 		if f.StartLine > 0 {
 			loc.Region = &sarifRegion{StartLine: f.StartLine}
 		}
@@ -172,7 +174,7 @@ func SARIF(in SARIFInput) ([]byte, error) {
 		results = append(results, sarifResult{
 			RuleID:              f.RuleID,
 			Level:               level,
-			Message:             sarifText{Text: f.Message},
+			Message:             sarifText{Text: displayText(f.Message)},
 			Locations:           []sarifLocation{{PhysicalLocation: loc}},
 			PartialFingerprints: map[string]string{FingerprintKey: Fingerprint(f.RuleID, f.File, f.Statement)},
 		})
@@ -192,7 +194,7 @@ func SARIF(in SARIFInput) ([]byte, error) {
 		}
 		index[id] = i
 		driverRules = append(driverRules, sarifRule{
-			ID: r.ID, Name: r.Name, ShortDescription: sarifText{Text: r.Short}, HelpURI: r.HelpURI,
+			ID: r.ID, Name: displayText(r.Name), ShortDescription: sarifText{Text: displayText(r.Short)}, HelpURI: r.HelpURI,
 			DefaultConfiguration: sarifConfig{Level: lvl},
 		})
 	}
@@ -275,4 +277,17 @@ type sarifArtifact struct {
 }
 type sarifRegion struct {
 	StartLine int `json:"startLine"`
+}
+
+// Encode unsafe filename characters rather than renaming the referenced artifact.
+func artifactURI(file string) string {
+	var b strings.Builder
+	for _, r := range file {
+		if unicode.Is(unicode.Cf, r) || unicode.IsControl(r) {
+			b.WriteString(url.PathEscape(string(r)))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
