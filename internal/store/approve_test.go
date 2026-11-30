@@ -4,6 +4,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -412,12 +413,28 @@ func TestApprove_ConcurrentBudgetUpdate(t *testing.T) {
 			t.Fatalf("live approvals on old inputs: %d %v", n, err)
 		}
 	}
-	blocked := func(done <-chan struct{}) bool {
-		select {
-		case <-done:
-			return false
-		case <-time.After(300 * time.Millisecond):
-			return true
+	// The held transaction is the barrier. Release it only once Postgres
+	// reports the contender blocked on its project SELECT, not after a delay.
+	blocked := func(t *testing.T, f *fx, tx pgx.Tx, done <-chan struct{}) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+		defer cancel()
+		for {
+			select {
+			case <-done:
+				t.Fatal("contender completed before the project barrier was released")
+			default:
+			}
+			var waiting bool
+			err := f.s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
+                AND wait_event_type='Lock' AND query LIKE '%FROM projects%')`, tx.Conn().PgConn().PID()).Scan(&waiting)
+			if err != nil {
+				t.Fatalf("project lock barrier: %v", err)
+			}
+			if waiting {
+				return
+			}
 		}
 	}
 
@@ -428,15 +445,14 @@ func TestApprove_ConcurrentBudgetUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer tx.Rollback(f.ctx)
 		if err := f.s.SetBudgetTx(f.ctx, tx, userActor(f.B), f.PA.ID, budgetKey, 300); err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan struct{})
 		var derr error
 		go func() { defer close(done); _, derr = f.s.Decide(f.ctx, userActor(f.B2), approveReq(c, p, f.envA)) }()
-		if !blocked(done) {
-			t.Fatalf("approval did not wait for the project lock (err %v)", derr)
-		}
+		blocked(t, f, tx, done)
 		if err := tx.Commit(f.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -458,15 +474,14 @@ func TestApprove_ConcurrentBudgetUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer tx.Rollback(f.ctx)
 		if _, err := f.s.DecideTx(f.ctx, tx, userActor(f.B), approveReq(c, p, f.envA)); err != nil {
 			t.Fatal(err)
 		}
 		done := make(chan struct{})
 		var berr error
 		go func() { defer close(done); berr = f.s.SetBudget(f.ctx, userActor(f.B), f.PA.ID, budgetKey, 300) }()
-		if !blocked(done) {
-			t.Fatalf("budget update did not wait for the approval (err %v)", berr)
-		}
+		blocked(t, f, tx, done)
 		if err := tx.Commit(f.ctx); err != nil {
 			t.Fatal(err)
 		}
