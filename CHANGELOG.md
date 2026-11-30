@@ -2,6 +2,27 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.2] - 2026-11-30
+
+### Added
+
+- **lint:** PGA011 unsafe `NOT NULL` changes; diff derives nullability (#193)
+
+### Fixed
+
+- **render:** Show bidi, zero-width and control characters as visible escapes (#186)
+- **clone:** Lease edge cases — name reuse, fencing, crash window, template checks (#194)
+- **render:** Show held measurements in Markdown, filter console measures by probe and subject (#191)
+
+### Documentation
+
+- **readme:** Skimmable README with diagram, catch table, comparison and install (#187)
+- **assets:** Architecture diagram, how-it-works strip, social preview, landing page (#188)
+- **readme:** Architecture diagram in Components (#189)
+- **demo:** Lint and diff terminal GIF (#190)
+- **brand:** Checked-chamber logo, two-tone wordmark and favicons (#192)
+- **agents:** Test DSN comes from `PGAIRLOCK_TEST_DSN`, loopback only (#195)
+
 ## [0.1.1] - 2026-11-30
 
 ### Added
