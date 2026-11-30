@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Fast local gate before a push: build, vet and the short unit tests (no database).
+# CI and the ruleset remain the real gate; this only catches a red push early.
+# Emergency bypass (say why in the PR): PGAIRLOCK_SKIP_PREPUSH=1 git push ...  (or git push --no-verify)
+set -uo pipefail
+if [[ "${PGAIRLOCK_SKIP_PREPUSH:-0}" == "1" ]]; then
+  echo "pre-push: skipped (PGAIRLOCK_SKIP_PREPUSH=1)" >&2
+  exit 0
+fi
+root="$(git rev-parse --show-toplevel)" || exit 1
+cd "$root" || exit 1
+command -v go >/dev/null || { echo "pre-push: go not found; install Go or bypass with PGAIRLOCK_SKIP_PREPUSH=1" >&2; exit 1; }
+for step in "go build ./..." "go vet ./..." "go test -short ./..."; do
+  echo "pre-push: $step" >&2
+  if ! $step >&2; then
+    echo "pre-push: '$step' failed; push refused. Fix it, or bypass in an emergency with PGAIRLOCK_SKIP_PREPUSH=1." >&2
+    exit 1
+  fi
+done

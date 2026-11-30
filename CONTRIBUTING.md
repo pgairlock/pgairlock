@@ -21,9 +21,11 @@ A PR takes the strictest class of any path it changes.
 
 ## Local setup
 ```
-scripts/install-git-hooks.sh     # private-check + gitleaks pre-commit, Conventional Commit messages
+scripts/install-git-hooks.sh     # private-check + gitleaks pre-commit, Conventional Commit messages, pre-push build/vet/go test -short
 docker run -d --name pgairlock-lab -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=lab postgres:17 -c log_lock_waits=on -c deadlock_timeout=10ms
 ```
+
+The pre-push hook refuses a push whose build, vet or short unit tests fail. In an emergency, bypass it with `PGAIRLOCK_SKIP_PREPUSH=1 git push` (or `git push --no-verify`) and say why in the PR; CI still runs every check.
 
 ## Lessons and friction
 Recurring problems go to `.ai/lessons.md` (context, problem, rule, applies to; 8 KB limit, checked by `scripts/check-agents.sh`). A new candidate goes to its inbox section first and becomes an entry only after it recurs.
