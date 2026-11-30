@@ -19,11 +19,13 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **lint:** Findings from the e-commerce rehearsal (PGA006 timeout, new tables, UNIQUE constraints) (#174)
 - **diff:** Defer inline foreign keys so derived DDL applies (#179)
 - SARIF verdict, `--cr` validation, ATK-003 `IF NOT EXISTS` re-run (#140 follow-ups) (#183)
+- **plan:** Tracking follow-ups for renames, constraints and qualification (#184)
 
 ### Documentation
 
 - **case-study:** Rehearse real e-commerce migrations (#175)
 - **readme:** Problem-first intro, what it catches, console screenshots and GIFs (#172)
+- **action:** Document the release download with `version` (#185)
 
 ### Maintenance
 
