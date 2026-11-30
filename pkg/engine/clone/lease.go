@@ -558,7 +558,7 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 		}
 		defer unlock()
 		var isTemplate bool
-		err = lab.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
+		err = lab.QueryRow(ctx, `SELECT datistemplate AND NOT datallowconn FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isTemplate) {
 			return fmt.Errorf("%w: %q", ErrNotLabTemplate, template)
 		}

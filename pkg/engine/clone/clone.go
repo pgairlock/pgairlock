@@ -46,13 +46,14 @@ type Clone struct {
 // from template with STRATEGY FILE_COPY. admin must be connected to the
 // maintenance database (postgres). The lease stays held by the admin session,
 // bound to name, until Drop(name) on the same session. The template must be
-// marked datistemplate.
+// marked datistemplate and disallow connections. Connection registration must
+// be validated by the caller against its application registry.
 func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name string) (Clone, error) {
 	if err := checkName(name); err != nil {
 		return Clone{}, err
 	}
 	var isTemplate bool
-	err := admin.QueryRow(ctx, `SELECT datistemplate FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
+	err := admin.QueryRow(ctx, `SELECT datistemplate AND NOT datallowconn FROM pg_database WHERE datname = $1`, template).Scan(&isTemplate)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !isTemplate) {
 		return Clone{}, fmt.Errorf("%w: %q", ErrNotLabTemplate, template)
 	}
