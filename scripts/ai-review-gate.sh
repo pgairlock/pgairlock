@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# AI review gate (spec .ai/specs/2026-11-29-delivery-workflow.md, W7/W9). The verdict is computed here, never by the model.
+# AI review gate (spec .ai/specs/2026-11-29-delivery-workflow.md, W6/W7/W9). The verdict is computed here, never by the model.
+# On pull_request it judges the reviewer's output; in the merge queue (merge_group) it only checks recorded evidence.
 #   family   <login>                 print claude|codex|unknown for a PR author login
 #   review   <output.json> <head>    reviewer JSON: fail if it does not match .ai/review-output.schema.json (all
 #                                    required fields, no unknown property), is not for <head>, or a blocker has file+line
@@ -23,13 +24,31 @@
 #                                    unless listed; an empty list trusts nobody (fail closed). <threads.json> is the
 #                                    slurped GraphQL reviewThreads pages. The workflow drops these comments from .inline.
 #   diff     <file>                  fail on an empty diff
-#   merge-group                      always fails until the merge queue is enabled (W6)
+#   merge-group <group.json>         merge queue (W6/W7), no model call: {event, compare, refs, pulls, evidence} where
+#                                    event = merge_group {head_sha, base_sha, head_ref, base_ref}; compare = the compare
+#                                    API for base_sha...head_sha; refs = the gh-readonly-queue/<base>/ refs; pulls and
+#                                    evidence are keyed by PR number. The group must be a linear chain of squash commits
+#                                    from base_sha to head_sha, each commit the tip of exactly one queue ref
+#                                    pr-<N>-<sha> (the head commit's ref is head_ref); every such PR must be open against
+#                                    <base> and pass `evidence` for its current head SHA. Anything else fails closed
 # Exit codes: 0 pass, 1 fail, 2 usage.
 set -uo pipefail
 codex_bot='chatgpt-codex-connector[bot]'
 schema="$(cd "$(dirname "$0")/.." && pwd)/.ai/review-output.schema.json"
 die() { echo "ai-review: $*"; exit 1; }
 json() { [[ -s "$1" ]] || die "review output missing or empty"; jq -e . "$1" >/dev/null 2>&1 || die "review output invalid: not JSON"; }
+# latest($sha; $cur) on {check_runs, workflow_runs}: status or conclusion of the latest ai-review check run for $sha.
+# Trust a check run only through its check suite's workflow run: this workflow file, a PR event, the same head;
+# the workflow run $cur (the current one) is excluded.
+evidence_jq='def latest($sha; $cur):
+  if (.check_runs | type) != "array" or (.workflow_runs | type) != "array" then "invalid" else
+  (.workflow_runs | map(select(.path == ".github/workflows/ai-review.yml" and .name == "ai-review"
+    and (.event | IN("pull_request", "pull_request_review")) and .head_sha == $sha and (.id | tostring) != $cur)
+    | {key: (.check_suite_id | tostring), value: true}) | from_entries) as $trusted
+  | [.check_runs[] | select(.name == "ai-review" and .app.slug == "github-actions" and .head_sha == $sha
+      and $trusted[(.check_suite.id | tostring)] == true)]
+  | sort_by(.id) | last
+  | if . == null then "none" elif .status != "completed" then .status else .conclusion // "none" end end;'
 
 case "${1:-}" in
   family)
@@ -112,21 +131,54 @@ case "${1:-}" in
   evidence)
     [[ $# -eq 3 || $# -eq 4 ]] || exit 2
     json "$2"
-    # Trust a check run only through its check suite's workflow run: this workflow file, a PR event, the same head.
-    c="$(jq -r --arg sha "$3" --arg cur "${4:-}" '
-      if (.check_runs | type) != "array" or (.workflow_runs | type) != "array" then "invalid" else
-      (.workflow_runs | map(select(.path == ".github/workflows/ai-review.yml" and .name == "ai-review"
-        and (.event | IN("pull_request", "pull_request_review")) and .head_sha == $sha and (.id | tostring) != $cur)
-        | {key: (.check_suite_id | tostring), value: true}) | from_entries) as $trusted
-      | [.check_runs[] | select(.name == "ai-review" and .app.slug == "github-actions" and .head_sha == $sha
-          and $trusted[(.check_suite.id | tostring)] == true)]
-      | sort_by(.id) | last
-      | if . == null then "none" elif .status != "completed" then .status else .conclusion // "none" end end' "$2")"
+    c="$(jq -r --arg sha "$3" --arg cur "${4:-}" "$evidence_jq"' latest($sha; $cur)' "$2")"
     [[ "$c" == success ]] || die "no successful ai-review for $3 (latest: $c)"
     echo "ai-review: latest ai-review for $3 succeeded" ;;
   diff)
     [[ $# -eq 2 ]] || exit 2
     if ! grep -q '[^[:space:]]' "$2" 2>/dev/null; then die "empty diff or failed diff fetch"; fi ;;
-  merge-group) die "merge queue not enabled for ai-review yet" ;;
+  merge-group)
+    [[ $# -eq 2 ]] || exit 2
+    json "$2"
+    # Prints "ok <pr> <head>" per PR in the group, or a single "fail <reason>" line.
+    r="$(jq -r "$evidence_jq"'
+      def hex40: type == "string" and test("^[0-9a-f]{40}$");
+      .event as $e | .compare as $c | .refs as $_refs | .pulls as $pulls | .evidence as $ev
+      | if (.refs | type) != "array" or (.pulls | type) != "object" or (.evidence | type) != "object"
+          or ($e | type) != "object" or ($c | type) != "object" or ($c.commits | type) != "array"
+        then "fail input malformed" else
+      ($e.head_ref | if type == "string" then (capture("^refs/heads/gh-readonly-queue/(?<b>[A-Za-z0-9._/-]+)/pr-(?<n>[1-9][0-9]*)-[0-9a-f]{40}$"))? // null else null end) as $hr
+      | if ($e.head_sha | hex40 | not) or ($e.base_sha | hex40 | not) or $hr == null then "fail merge_group event malformed"
+        elif $e.base_ref != "refs/heads/\($hr.b)" then "fail base_ref \($e.base_ref) does not match head_ref"
+        elif $c.status != "ahead" or $c.behind_by != 0 or $c.total_commits != ($c.commits | length)
+          or ($c.commits | length) == 0 or ($c.commits | length) > 100 then "fail compare of base...head is not a short fast-forward"
+        elif ([range(0; $c.commits | length) as $i | $c.commits[$i]
+              | (.sha | hex40) and ((.parents | type) == "array") and ((.parents | length) == 1)
+                and .parents[0].sha == (if $i == 0 then $e.base_sha else $c.commits[$i - 1].sha end)] | all | not)
+          or $c.commits[-1].sha != $e.head_sha then "fail group is not a linear chain of squash commits from base_sha to head_sha"
+        else
+          ("refs/heads/gh-readonly-queue/\($hr.b)/") as $pre
+          | [$c.commits[] | .sha as $s
+              | [$_refs[] | select((.object.sha? == $s) and ((.ref? // "") | startswith($pre)))]
+              | if length != 1 then {err: "commit \($s) is the tip of \(length) queue refs, want 1"}
+                else .[0].ref as $ref | (($ref | capture("^refs/heads/gh-readonly-queue/.+/pr-(?<n>[1-9][0-9]*)-[0-9a-f]{40}$"))? // null) as $m
+                  | if $m == null then {err: "queue ref \($ref) malformed"} else {sha: $s, ref: $ref, n: $m.n} end end] as $g
+          | if any($g[]; has("err")) then "fail \([$g[] | select(has("err")) | .err][0])"
+            elif $g[-1].ref != $e.head_ref then "fail head_ref \($e.head_ref) does not point at head_sha"
+            elif ($g | map(.n) | unique | length) != ($g | length) then "fail a PR appears twice in the group"
+            else [$g[] | .n as $n | $pulls[$n] as $p
+                | if ($p | type) != "object" or ($p.number | tostring) != $n then "fail PR #\($n): details missing"
+                  elif $p.state != "open" then "fail PR #\($n) is \($p.state)"
+                  elif $p.base.ref != $hr.b then "fail PR #\($n) targets \($p.base.ref), not \($hr.b)"
+                  elif ($p.head.sha | hex40 | not) then "fail PR #\($n): head SHA malformed"
+                  else $p.head.sha as $h | ($ev[$n] | if type == "object" then latest($h; "") else "missing" end) as $l
+                    | if $l == "success" then "ok \($n) \($h)" else "fail PR #\($n) head \($h): no successful ai-review (latest: \($l))" end end]
+              | (map(select(startswith("fail"))) | if length > 0 then .[0] else empty end) // .[] end end end
+    ' "$2")" \
+      || die "merge group input malformed"
+    [[ -n "$r" ]] || die "merge group: no PR found"
+    if grep -qv '^ok ' <<<"$r"; then die "merge group: $(grep -v '^ok ' <<<"$r" | head -1 | sed 's/^fail //')"; fi
+    while read -r _ n h; do echo "ai-review: PR #$n head $h has a successful ai-review"; done <<<"$r"
+    echo "ai-review: every PR in merge group $(jq -r .event.head_sha "$2") has ai-review evidence" ;;
   *) echo "usage: $0 family|review|codex|evidence|diff|merge-group ..." >&2; exit 2 ;;
 esac

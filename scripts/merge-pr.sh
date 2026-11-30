@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deterministic merge gate for the maintainer's orchestrator. Merges a PR only if:
-#   - every required check is present and green (enforced here while branch rulesets are unavailable),
+# Deterministic merge gate for the maintainer's orchestrator. Adds a PR to the merge queue on main (W6) only if:
+#   - every required check is present and green (also enforced by the main ruleset; checked here before enqueueing),
 #   - label ai-review:changes is absent and trusted approval markers exist for the CURRENT head commit,
 #   - risk:high PRs carry approvals from two distinct reviewers,
 #   - the PR is not a draft and is mergeable.
@@ -36,7 +36,7 @@ n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.autho
 bad="$(jq -r --argjson override "$n" '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))
       | select(($override > 0 and ((.name // .context) | test("^(ai-review|ai-review prepare|claude-review)$"))) | not)] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
-# Branch rulesets are unavailable for private repositories on the free plan, so required checks are enforced here.
+# The main ruleset requires the same checks on pull_request and merge_group; this list fails fast before enqueueing.
 required=("build + unit" "integration (postgres 17)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
 for c in "${required[@]}"; do
   ok="$(jq --arg c "$c" '[.statusCheckRollup[] | select((.name // .context) == $c) | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
@@ -71,4 +71,7 @@ if [[ -n "$head_ref" && -n "$base_ref" ]]; then
   children="$(gh pr list --base "$head_ref" --state open --limit 1000 --json number --jq '.[].number')" || { echo "refuse: cannot list stacked PRs on $head_ref"; exit 1; }
   for c in $children; do gh pr edit "$c" --base "$base_ref" >/dev/null || { echo "refuse: cannot retarget #$c to $base_ref"; exit 1; }; echo "retargeted #$c -> $base_ref"; done
 fi
-gh pr merge "$pr" --squash --delete-branch --match-head-commit "$head_sha"
+# main requires a merge queue: `--auto` enqueues the PR (the queue squashes it after the required checks pass on the
+# merge group commit; ai-review there needs the green ai-review of this head, so a maintainer marker alone does not
+# land a PR whose ai-review is red). The head branch is deleted by the repository setting, not by --delete-branch.
+gh pr merge "$pr" --squash --auto --match-head-commit "$head_sha"

@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group: # required checks must also run on the merge queue's commit (W6)
 permissions:
   contents: read
 concurrency:
@@ -29,6 +30,13 @@ jobs:
           PGAIRLOCK_PRIVATE_OPTIONAL: ${{ github.event.pull_request.head.repo.fork == true && '1' || '0' }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-private.sh --commits "$BASE_SHA..$HEAD_SHA"
+      - name: scan the merge queue's commit messages (the squash message is what lands on main)
+        if: github.event_name == 'merge_group'
+        env:
+          PGAIRLOCK_PRIVATE_PATTERNS: ${{ secrets.PRIVATE_PATTERNS }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: scripts/check-private.sh --commits "$BASE_SHA..$HEAD_SHA"
 
   secrets:
@@ -65,6 +73,7 @@ jobs:
 
   pr-title:
     name: conventional PR title
+    # PR-only: on merge_group the skipped job reports success; the title was checked on the PR.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
