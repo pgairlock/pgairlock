@@ -23,3 +23,4 @@ Issue: #140, #173, #174   Spec: .ai/specs/2026-11-28-rehearsal.md   Branch: fix/
 
 ## Friction log
 - Item 1: regression failed for both seeded and created indexes, then passed after transferring resolved index rename keys. Rename locking remains unknown.
+- Items 3/4: unresolved and duplicate-owner regressions failed on old code; full plan suite passed after deferring owner registration and preserving existing owners.

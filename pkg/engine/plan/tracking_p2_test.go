@@ -19,3 +19,24 @@ func TestIndexRenameTracking(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexOwnerRequiresResolvedNonconflictingCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql string
+		options   Options
+		want      string
+		unknown   bool
+	}{
+		{name: "unresolved", sql: "CREATE INDEX idx ON orders (id); DROP INDEX public.idx;", unknown: true},
+		{name: "duplicate", sql: "CREATE INDEX idx ON public.scratch (id); DROP INDEX public.idx;", options: Options{Indexes: map[string]string{"public.idx": "public.orders"}}, want: "public.orders"},
+		{name: "resolved", sql: "CREATE INDEX idx ON orders (id); DROP INDEX public.idx;", options: Options{PublicSearchPath: true}, want: "public.orders"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := BuildWith(parse.ParseFile("V.sql", tc.sql), tc.options)
+			s := p.Statements[1]
+			if s.Unknown != tc.unknown || (tc.want != "" && !slices.Equal(s.Subjects, []string{tc.want})) {
+				t.Fatalf("drop: %+v", s)
+			}
+		})
+	}
+}
