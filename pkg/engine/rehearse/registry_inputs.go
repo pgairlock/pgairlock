@@ -6,8 +6,9 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
-// RegistryInputs identifies the whole catalog, including templates not selected
-// for this migration. Legacy attacks are version 1; versioned templates may
+// RegistryInputs identifies the whole catalog: every lint rule (Rules) and
+// every attack template (AttackRegistry), including those not selected for
+// this migration. Legacy attacks are version 1; versioned templates may
 // implement Version() string when their behavior changes.
 func RegistryInputs() proof.Manifest {
 	m := proof.Manifest{EngineVersion: EngineVersion}
@@ -19,7 +20,7 @@ func RegistryInputs() proof.Manifest {
 		if versioned, ok := a.(interface{ Version() string }); ok {
 			v = versioned.Version()
 		}
-		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: a.ID(), Version: v})
+		m.AttackRegistry = append(m.AttackRegistry, proof.ComponentRef{ID: a.ID(), Version: v})
 	}
 	return m
 }

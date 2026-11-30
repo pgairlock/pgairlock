@@ -430,7 +430,7 @@ func budgetInvariants(pl plan.Plan) []string {
 func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serverVersion int, pa planned) proof.Manifest {
 	r := &run{o: o}
 	m := proof.Manifest{Schema: proof.SchemaManifestV1, GoldenSchemaSHA: golden, FixtureSeed: o.FixtureSeed,
-		WorkloadSHA: workloadSHA(o.Workload), Workload: declaredWorkload(o.Workload), Attacks: RegistryInputs().Attacks, AttackParams: pa.params, Budgets: map[string]int64{},
+		WorkloadSHA: workloadSHA(o.Workload), Workload: declaredWorkload(o.Workload), Attacks: pa.refs, AttackRegistry: RegistryInputs().AttackRegistry, AttackParams: pa.params, Budgets: map[string]int64{},
 		ServerVersionNum: serverVersion, EngineVersion: EngineVersion, Rules: []proof.ComponentRef{},
 		Files: []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}
 	for _, rule := range lint.Rules() {

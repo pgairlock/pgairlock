@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -253,10 +254,13 @@ func (e *Engine) Rehearse(ctx context.Context, c app.Change, m proof.Manifest) (
 	return res.Proof, err
 }
 
-// OverlayManifest refreshes binary-owned inputs without connecting to the lab.
+// OverlayManifest refreshes binary-owned inputs without connecting to the lab:
+// engine version, rule and attack registries, and the adversary entry. The
+// selected attacks (and their params) stay as the rehearsal recorded them.
 func (e *Engine) OverlayManifest(m *proof.Manifest) {
 	inputs := rehearse.RegistryInputs()
-	m.EngineVersion, m.Rules, m.Attacks = inputs.EngineVersion, inputs.Rules, inputs.Attacks
+	m.EngineVersion, m.Rules, m.AttackRegistry = inputs.EngineVersion, inputs.Rules, inputs.AttackRegistry
+	m.Attacks = slices.DeleteFunc(slices.Clone(m.Attacks), func(r proof.ComponentRef) bool { return r.ID == "adversary" })
 	if e.cfg.Adversary != nil {
 		m.Attacks = append(m.Attacks, proof.ComponentRef{ID: "adversary", Version: e.cfg.Adversary.Label})
 	}

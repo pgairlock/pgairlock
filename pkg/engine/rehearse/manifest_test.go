@@ -141,9 +141,25 @@ func mustSHA(t *testing.T, m proof.Manifest) string {
 	return s
 }
 
-func TestManifestIncludesEntireAttackRegistry(t *testing.T) {
-	m := buildManifest(Options{}, plan.Plan{}, nil, "", 0, planned{})
-	if len(m.Attacks) != len(attack.All()) || len(m.Attacks) == 0 {
-		t.Fatalf("manifest has %d attacks, registry has %d", len(m.Attacks), len(attack.All()))
+// Manifest.attacks lists the attacks selected for this change (with their
+// params); attack_registry fingerprints the whole catalog, so a version bump of
+// any registered attack, selected or not, changes the sha (P-AC26).
+func TestManifestAttacksAreSelectedAndRegistryIsFingerprinted(t *testing.T) {
+	selected := []proof.ComponentRef{{ID: "ATK-005a", Version: "1"}}
+	m := buildManifest(Options{}, plan.Plan{}, nil, "", 0, planned{refs: selected})
+	if !reflect.DeepEqual(m.Attacks, selected) {
+		t.Fatalf("manifest attacks %+v, want the selected %+v", m.Attacks, selected)
+	}
+	if len(m.AttackRegistry) != len(attack.All()) || len(m.AttackRegistry) < 2 {
+		t.Fatalf("attack registry has %d entries, registry has %d", len(m.AttackRegistry), len(attack.All()))
+	}
+	before := mustSHA(t, m)
+	for i := range m.AttackRegistry {
+		bumped := m
+		bumped.AttackRegistry = slices.Clone(m.AttackRegistry)
+		bumped.AttackRegistry[i].Version += ".1"
+		if mustSHA(t, bumped) == before {
+			t.Fatalf("bumping registered attack %s must change the manifest sha", m.AttackRegistry[i].ID)
+		}
 	}
 }

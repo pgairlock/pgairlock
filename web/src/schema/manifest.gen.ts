@@ -10,9 +10,16 @@ export type Components = {
   version: string;
 }[];
 /**
- * Attacks used.
+ * Attacks used: the attacks selected for this change (with attack_params), plus the adversary entry when one is configured.
  */
 export type Components1 = {
+  id: string;
+  version: string;
+}[];
+/**
+ * Every registered attack template and its version, selected for this change or not (optional; omitted when empty). A fingerprint of the catalog, not a list of attacks that ran: changing any entry changes manifest_sha and makes earlier proofs stale. rules already lists every registered lint rule.
+ */
+export type Components2 = {
   id: string;
   version: string;
 }[];
@@ -34,7 +41,7 @@ export type Transformation1 =
     };
 
 /**
- * Everything that determines a rehearsal's outcome. manifest_sha = sha256 of the canonical JSON (sorted keys, no insignificant whitespace, rules and attacks sorted by id then version). Clone names and timestamps are deliberately absent: the same inputs on a different clone or day give the same sha.
+ * Everything that determines a rehearsal's outcome. manifest_sha = sha256 of the canonical JSON (sorted keys, no insignificant whitespace, rules, attacks and attack_registry sorted by id then version). Clone names and timestamps are deliberately absent: the same inputs on a different clone or day give the same sha.
  */
 export interface Manifest {
   schema: "pgairlock.manifest/v1";
@@ -70,6 +77,7 @@ export interface Manifest {
   concurrency: number;
   rules: Components;
   attacks: Components1;
+  attack_registry?: Components2;
   /**
    * Parameters per attack id.
    */

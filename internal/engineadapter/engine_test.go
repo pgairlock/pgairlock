@@ -2,7 +2,13 @@ package engineadapter
 
 import (
 	"context"
+	"reflect"
 	"testing"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/attack"
+	"github.com/pgairlock/pgairlock/pkg/engine/lint"
+	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
+	"github.com/pgairlock/pgairlock/pkg/proof"
 
 	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/internal/store"
@@ -52,5 +58,25 @@ func TestUnconfiguredEngineRefusesRehearsal(t *testing.T) {
 	e := New(Config{})
 	if _, err := e.Manifest(context.Background(), change(store.File{Kind: "V", Name: "V1.sql", Body: []byte("SELECT 1;")})); err == nil {
 		t.Fatal("manifest without a lab DSN must fail")
+	}
+}
+
+// The overlay refreshes binary-owned inputs only: the selected attacks stay as
+// recorded; the registry fingerprint and the adversary entry are current.
+func TestOverlayKeepsSelectedAttacks(t *testing.T) {
+	e := New(Config{Adversary: &rehearse.AdversaryOptions{Label: "fake:new"}})
+	m := proof.Manifest{EngineVersion: "old", Attacks: []proof.ComponentRef{{ID: "ATK-005a", Version: "1"}, {ID: "adversary", Version: "fake:old"}}}
+	e.OverlayManifest(&m)
+	want := []proof.ComponentRef{{ID: "ATK-005a", Version: "1"}, {ID: "adversary", Version: "fake:new"}}
+	if !reflect.DeepEqual(m.Attacks, want) {
+		t.Fatalf("attacks %+v, want %+v", m.Attacks, want)
+	}
+	if len(m.AttackRegistry) != len(attack.All()) || m.EngineVersion != rehearse.EngineVersion || len(m.Rules) != len(lint.Rules()) {
+		t.Fatalf("overlay = %+v", m)
+	}
+	off := New(Config{})
+	off.OverlayManifest(&m)
+	if !reflect.DeepEqual(m.Attacks, want[:1]) {
+		t.Fatalf("adversary off: attacks %+v", m.Attacks)
 	}
 }

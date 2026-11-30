@@ -23,7 +23,7 @@ func TestRegistryUpgradeSameEngine(t *testing.T) {
 				if kind == "rule" {
 					m.Rules = []proof.ComponentRef{{ID: "PGA001", Version: "2"}}
 				} else {
-					m.Attacks = []proof.ComponentRef{{ID: "ATK-003", Version: "2"}}
+					m.AttackRegistry = []proof.ComponentRef{{ID: "ATK-001", Version: "2"}}
 				}
 			}
 			if n, err := f.s.SweepEngineUpgrade(f.ctx, "0.1.0"); err != nil || n != 1 {
