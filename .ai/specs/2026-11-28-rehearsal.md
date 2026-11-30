@@ -57,6 +57,7 @@ Out of scope (v0.1):
 - **Stall** of a sample = `finished_at − scheduled_at` (measured from the scheduled time so waiting probes cannot hide queued slots).
 - Probe `statement_timeout` is **60 s**. A timed-out sample records `value = 60000`, `lower_bound: true`.
 - A **gap** is a slot whose start lag (`started_at − max(scheduled_at, previous finished_at)`) exceeds `gap_tolerance_ms` (placeholder 5 ms), or a 10 ms slot inside the migration window with no sample. Gaps are recorded as `probe_gap` observations.
+- Stall and start lag are judged on the samples whose `[scheduled_at, finished_at]` intersects the migration window (or the attack window), widened by the coverage tolerance; a late or slow sample wholly in the warm-up or settle window, when the migration holds no lock, is neither a gap nor a stall. A probe error or a timed-out sample anywhere in the series still counts.
 - Probing runs from a warm-up window before the migration (placeholder 2 s) to a settle window after it (placeholder 1 s).
 - **Sampler** (attribution only, never verdict): `pg_stat_activity` every 10 ms, `pg_blocking_pids()` only for waiting backends. No frequent `pg_locks` queries.
 - Invariant `write_stall_budget.<table>` / `read_stall_budget.<table>` (budget per table from `lock_budgets`, default placeholder 200 ms):
