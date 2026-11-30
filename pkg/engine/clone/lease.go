@@ -2,6 +2,7 @@ package clone
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -71,6 +72,7 @@ type Config struct {
 
 // Hooks let tests pause the protocol at the points the spec names.
 type Hooks struct {
+	AfterStaleRead       func()                         // after observing an expired holder, before cancellation
 	AfterValidate        func()                         // inside Step, after validation, before the first heartbeat
 	BeforeHeartbeat      func()                         // before every periodic heartbeat (may block)
 	BeforeTakeoverUpdate func() error                   // after the advisory lock, before the conditional update; an error aborts the takeover
@@ -96,11 +98,8 @@ func (c *Config) defaults() {
 }
 
 func (c *Config) appName() string {
-	h := c.Holder
-	if len(h) > 40 {
-		h = h[:40]
-	}
-	return appNamePrefix + h
+	// Scope backend identity to the server as well as the run.
+	return fmt.Sprintf("%s%x", appNamePrefix, sha256.Sum256([]byte(c.Server+"\x00"+c.Holder)))[:63]
 }
 
 // Lease is a held clone lease. Its connections belong to it alone.
@@ -228,35 +227,42 @@ func (l *Lease) lockAdvisory(ctx context.Context, admin *pgx.Conn, deadline time
 // stopped heartbeating): it cancels, then terminates, the stale holder's lab
 // backends and its lock backend, and waits until they are gone.
 func (l *Lease) fenceStaleHolder(ctx context.Context, admin *pgx.Conn) error {
-	var holder, cloneName, pending *string
+	// Freeze backend identities in the same snapshot that observes expiry.
+	// Never re-query the advisory key after waiting: it may belong to a winner.
+	var holder *string
 	var expired bool
-	err := admin.QueryRow(ctx, `SELECT holder_run, clone_name, pending_drop, expires_at <= now()
-		FROM pgairlock_clone_leases WHERE server = $1`, l.cfg.Server).Scan(&holder, &cloneName, &pending, &expired)
+	var identities []string
+	err := admin.QueryRow(ctx, `SELECT holder_run, expires_at <= now()
+  FROM pgairlock_clone_leases WHERE server = $1`, l.cfg.Server).Scan(&holder, &expired)
+	// The holder name is needed to derive its application identity. Take a new
+	// snapshot guarded by that holder and the expiry predicate.
+	if err == nil && expired && holder != nil {
+		stale := Config{Server: l.cfg.Server, Holder: *holder}
+		err = admin.QueryRow(ctx, `SELECT ARRAY(SELECT a.pid::text || '/' || a.backend_start::text
+   FROM pg_stat_activity a WHERE a.pid <> pg_backend_pid() AND (a.application_name = $3
+    OR (left(clone_name, length($4)) = $4 AND a.datid::bigint = clone_oid)
+    OR (left(pending_drop, length($4)) = $4 AND a.datid::bigint = pending_oid)))
+   FROM pgairlock_clone_leases WHERE server=$1 AND holder_run=$2 AND expires_at <= now()`,
+			l.cfg.Server, *holder, stale.appName(), Prefix).Scan(&identities)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // no row yet: the lock holder is setting up; keep waiting
+		return nil
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-		return nil // table not created yet
+		return nil
 	}
 	if err != nil {
 		return err
 	}
 	if !expired || holder == nil {
-		return nil // live holder (or released row): never fence a live holder
+		return nil
 	}
-	stale := Config{Holder: *holder}
-	victims := `SELECT pid FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND (application_name = $1
-		OR datname = ANY($2::text[]))
-		UNION SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1
-		AND ((classid::bigint << 32) | objid::bigint) = $3 AND pid <> pg_backend_pid()`
-	dbs := []string{}
-	for _, n := range []*string{cloneName, pending} {
-		if n != nil && strings.HasPrefix(*n, Prefix) {
-			dbs = append(dbs, *n)
-		}
+	if l.cfg.Hooks.AfterStaleRead != nil {
+		l.cfg.Hooks.AfterStaleRead()
 	}
-	args := []any{stale.appName(), dbs, l.cfg.Key}
+	victims := `SELECT pid FROM pg_stat_activity WHERE pid::text || '/' || backend_start::text = ANY($1::text[])`
+	args := []any{identities}
 	// Cancel running statements first; after the grace period terminate whatever
 	// remains (an idle lock connection does not end on cancel).
 	if _, err := admin.Exec(ctx, "SELECT pg_cancel_backend(pid) FROM ("+victims+") v", args...); err != nil {

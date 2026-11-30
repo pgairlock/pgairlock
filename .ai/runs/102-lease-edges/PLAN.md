@@ -24,3 +24,4 @@ Issue: #102 (majors from #82)   Spec: .ai/specs/2026-11-28-rehearsal.md, Clone s
 ## Friction log
 - Default Go cache is outside writable roots; use a dedicated /tmp cache.
 - Item 1 RED: `TestDropWaitsForNameLockAndRechecksOID` failed with `drop bypassed name lock: <nil>`; GREEN after common name locking across create/drop and pending cleanup. Advisory locking protects cooperating name reusers, not arbitrary administrator SQL.
+- Item 2 RED: delayed waiter terminated the successor (`lease_lost`, SQLSTATE 57P01). GREEN: snapshot backend identities (PID + backend_start) under the expired-holder predicate; never rediscover victims by advisory key after waiting. Backend application identities include server and holder. Two-waiter test checks increasing tokens and stale-step refusal; existing stale-holder test passes.
