@@ -21,6 +21,7 @@ pgairlock: a Go tool that rehearses every Postgres migration on a clone, attacks
 - Never edit the protected oracle to make a check pass: all of `lab/regression/**`; under `pkg/engine/attack/**`, files named `invariant*`, `bad.sql`, `good.sql`, `doc.md`, and anything under `testdata/` at any depth. A hook blocks these; implementation and adversary code remain editable.
 - Never add approve or apply capabilities to MCP or to agent tokens.
 - Never connect to a database other than the local lab (`127.0.0.1:55432`) or CI services.
+  In tests, take the DSN from `PGAIRLOCK_TEST_DSN` and only check that the host is loopback (`127.0.0.1`, `localhost`, `::1`); never hard-code port 55432 (CI uses `localhost:5432`).
 - Never commit secrets, internal references or anything outside the project's scope. The private-check gate blocks this.
 - Never merge your own PR.
 
