@@ -2,6 +2,7 @@ package plan
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
@@ -65,6 +66,39 @@ func TestUnqualifiedCreateNeedsConfirmedPublicPath(t *testing.T) {
 		s := p.Statements[len(p.Statements)-1]
 		if s.NewTable || !s.Unknown {
 			t.Errorf("unconfirmed path: %+v", s)
+		}
+	}
+}
+
+func TestCreateTableNamedConstraints(t *testing.T) {
+	for _, definition := range []string{
+		"id int, CONSTRAINT c CHECK (id > 0)",
+		"id int CONSTRAINT c CHECK (id > 0)",
+		"id int, CONSTRAINT c UNIQUE (id)",
+		"id int CONSTRAINT c PRIMARY KEY",
+		"id int, CONSTRAINT c FOREIGN KEY (id) REFERENCES public.customers(id)",
+		"id int CONSTRAINT c REFERENCES public.customers(id)",
+	} {
+		for _, action := range []string{"DROP", "VALIDATE"} {
+			sql := "CREATE TABLE public.orders (" + definition + "); ALTER TABLE public.orders " + action + " CONSTRAINT c;"
+			s := Build(parse.ParseFile("V.sql", sql)).Statements[1]
+			if s.Unknown {
+				t.Errorf("%s: constraint unknown", sql)
+			}
+			if strings.Contains(definition, "REFERENCES") && !slices.Contains(s.Subjects, "public.customers") {
+				t.Errorf("%s: missing FK subject: %v", sql, s.Subjects)
+			}
+		}
+	}
+	for _, create := range []string{
+		"CREATE TABLE IF NOT EXISTS public.orders (id int CONSTRAINT c CHECK (id > 0));",
+		"CREATE TABLE orders (id int CONSTRAINT c CHECK (id > 0));",
+		"CREATE TABLE public.orders (id int CHECK (id > 0));",
+		"CREATE TABLE public.orders (id int CONSTRAINT c CHECK (id > 0)) INHERITS (public.base);",
+	} {
+		s := Build(parse.ParseFile("V.sql", create+"ALTER TABLE public.orders DROP CONSTRAINT c;")).Statements[1]
+		if !s.Unknown {
+			t.Errorf("%s: uncertain constraint resolved", create)
 		}
 	}
 }

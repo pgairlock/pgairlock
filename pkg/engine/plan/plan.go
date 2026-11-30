@@ -333,12 +333,17 @@ func BuildWith(f parse.File, o Options) Plan {
 			}
 		}
 		// The same holds for constraints; a created table (even IF NOT
-		// EXISTS) also forgets the old ones: its own are not tracked.
+		// EXISTS) also forgets the old ones before registering its own.
 		for key := range st.constraints {
 			table, _, _ := strings.Cut(key, "\x00")
 			gone := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, table)
 			if gone || (ps.Kind == parse.KindCreateTable && ps.Table == table) || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
 				delete(st.constraints, key)
+			}
+		}
+		if ct := ps.Create; ps.Kind == parse.KindCreateTable && ct != nil && !ct.IfNotExists && !s.Unknown {
+			for _, c := range ct.Constraints {
+				st.constraints[constraintKey(ps.Table, c.Name)] = constraint{op: c.Op, ref: c.RefTable}
 			}
 		}
 		if (s.Operation == CreateIndexConcurrently || s.Operation == DropIndexConcurrentlyOp) && s.InTransaction {

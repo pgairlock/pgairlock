@@ -81,6 +81,7 @@ type Statement struct {
 
 // CreateTable describes CREATE TABLE.
 type CreateTable struct {
+	Constraints []AlterCmd // explicitly named constraints; generated names are not inferred
 	IfNotExists bool
 	Temp        bool     // TEMP/TEMPORARY or created in pg_temp: not a permanent table
 	Refs        []string // tables referenced by inline or table-level foreign keys (qualified)
@@ -478,28 +479,38 @@ func facts(s *Statement, n *pg.Node) {
 		case x.GetOfTypename() != nil:
 			ct.Unsupported = "OF type"
 		}
-		addRef := func(k *pg.Constraint) {
-			if k.GetContype() == pg.ConstrType_CONSTR_FOREIGN {
-				if r := s.qualify(k.GetPktable()); r != "" && !slices.Contains(ct.Refs, r) {
-					ct.Refs = append(ct.Refs, r)
+		addConstraint := func(k *pg.Constraint) {
+			c := AlterCmd{Name: k.GetConname()}
+			switch k.GetContype() {
+			case pg.ConstrType_CONSTR_CHECK:
+				c.Op = AddCheck
+			case pg.ConstrType_CONSTR_UNIQUE, pg.ConstrType_CONSTR_PRIMARY:
+				c.Op = AddUnique
+			case pg.ConstrType_CONSTR_FOREIGN:
+				c.Op, c.RefTable = AddForeignKey, s.qualify(k.GetPktable())
+				if c.RefTable != "" && !slices.Contains(ct.Refs, c.RefTable) {
+					ct.Refs = append(ct.Refs, c.RefTable)
 				}
+			}
+			if c.Name != "" && c.Op != "" {
+				ct.Constraints = append(ct.Constraints, c)
 			}
 		}
 		for _, e := range x.GetTableElts() {
 			if col := e.GetColumnDef(); col != nil {
 				for _, cn := range col.GetConstraints() {
-					addRef(cn.GetConstraint())
+					addConstraint(cn.GetConstraint())
 				}
 			}
 			if k := e.GetConstraint(); k != nil {
-				addRef(k)
+				addConstraint(k)
 			}
 			if e.GetTableLikeClause() != nil && ct.Unsupported == "" {
 				ct.Unsupported = "LIKE"
 			}
 		}
 		for _, k := range x.GetConstraints() {
-			addRef(k.GetConstraint())
+			addConstraint(k.GetConstraint())
 		}
 		s.Create = ct
 	case n.GetDeleteStmt() != nil:
