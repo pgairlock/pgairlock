@@ -73,15 +73,15 @@ Release binaries (Linux, macOS, Windows; amd64 and arm64) come with `checksums.t
 
 ```sh
 # Linux amd64; replace with darwin_arm64, linux_arm64, … as needed
-gh release download v0.1.2 -R pgairlock/pgairlock -p 'pgairlock_0.1.2_linux_amd64.tar.gz' -p checksums.txt
+gh release download v0.1.3 -R pgairlock/pgairlock -p 'pgairlock_0.1.3_linux_amd64.tar.gz' -p checksums.txt
 sha256sum --check --ignore-missing checksums.txt     # macOS: shasum -a 256 --check --ignore-missing checksums.txt
-tar -xzf pgairlock_0.1.2_linux_amd64.tar.gz pgairlock && sudo mv pgairlock /usr/local/bin/
+tar -xzf pgairlock_0.1.3_linux_amd64.tar.gz pgairlock && sudo mv pgairlock /usr/local/bin/
 ```
 
 Container image (distroless, non-root):
 
 ```sh
-docker run --rm ghcr.io/pgairlock/pgairlock:0.1.2 --help
+docker run --rm ghcr.io/pgairlock/pgairlock:0.1.3 --help
 ```
 
 From source (Go 1.27+): `go build -o bin/pgairlock ./cmd/pgairlock`. `scripts/build-console.sh` builds the binary with the web console embedded.
