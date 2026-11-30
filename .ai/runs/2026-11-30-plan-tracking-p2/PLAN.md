@@ -26,3 +26,4 @@ Issue: #140, #173, #174   Spec: .ai/specs/2026-11-28-rehearsal.md   Branch: fix/
 - Items 3/4: unresolved and duplicate-owner regressions failed on old code; full plan suite passed after deferring owner registration and preserving existing owners.
 - Item 5: DROP SCHEMA CASCADE, DROP OWNED and SET SCHEMA regressions failed then passed; full plan suite green. Unmodeled relation effects clear registries, disable subsequent created exemptions and conservatively return no NewTables.
 - Item 6: both aliasing regressions and PGA006 missing-warning test failed before the fix; plan/lint suites now pass. Three non-oracle legacy tests now require a confirmed public path or expect the warning.
+- Item 7: unqualified DROP/CREATE rename warning failed before the fix; lint suite passes. Unsupported CREATE forms remain excluded and plan unknown status is preserved. PGA010 fixtures untouched.
