@@ -160,3 +160,48 @@ func TestMixWeightsAndIdentity(t *testing.T) {
 		}
 	}
 }
+
+// A replay worker reuses its connection, so a template must be exactly one
+// statement and must not control transactions: an explicit transaction cut
+// short by statement_timeout would leave the connection aborted (25P02).
+func TestLoadRejectsMultiStatementAndTransactionControl(t *testing.T) {
+	sqlLine := "sql: SELECT name FROM customers WHERE id = $1"
+	for name, sql := range map[string]string{
+		"batch":             "'BEGIN; SELECT pg_sleep(2); COMMIT'",
+		"two selects":       "'SELECT 1; SELECT $1'",
+		"begin":             "BEGIN",
+		"start transaction": "start transaction",
+		"commit":            "'COMMIT;'",
+		"end":               "END",
+		"rollback":          "ROLLBACK",
+		"abort":             "abort",
+		"savepoint":         "SAVEPOINT s",
+		"release":           "RELEASE SAVEPOINT s",
+		"prepare txn":       "PREPARE TRANSACTION 'x'",
+		"after comment":     `"/* c */ -- line\n  BEGIN"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := loadText(t, strings.Replace(valid, sqlLine, "sql: "+sql, 1))
+			if err == nil || !strings.Contains(err.Error(), "read_customer") {
+				t.Fatalf("got %v, want a rejection naming the query", err)
+			}
+		})
+	}
+	for name, sql := range map[string]string{
+		"trailing semicolon":  "'SELECT name FROM customers WHERE id = $1;  '",
+		"semicolon in string": `'SELECT ''a;b'' FROM customers WHERE id = $1'`,
+		"semicolon in ident":  `'SELECT 1 AS "x;y" FROM customers WHERE id = $1'`,
+		"semicolon comment":   "'SELECT 1 FROM customers WHERE id = $1 -- a; b'",
+		"semicolon block":     "'SELECT /* a; b */ 1 FROM customers WHERE id = $1'",
+		"dollar quoted":       "'SELECT $q$a;b$q$ FROM customers WHERE id = $1'",
+		"begin in string":     "'SELECT ''BEGIN'' FROM customers WHERE id = $1'",
+		"ending column":       "'SELECT ending FROM customers WHERE id = $1'",
+		"update":              "UPDATE customers SET name = name WHERE id = $1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := loadText(t, strings.Replace(valid, sqlLine, "sql: "+sql, 1)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

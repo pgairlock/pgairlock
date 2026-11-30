@@ -219,10 +219,29 @@ func (r *Replayer) exec(conn *pgx.Conn, cfg *pgx.ConnConfig, j job) (*pgx.Conn, 
 	ctx, cancel := context.WithTimeout(r.ctx, r.o.Timeout+clientMargin)
 	defer cancel()
 	_, err := conn.Exec(ctx, r.wl.Mix[j.query].SQL, j.args...)
+	conn = r.reset(conn)
 	if err != nil {
 		return conn, errCode(r.ctx, err)
 	}
 	return conn, ""
+}
+
+// reset returns conn ready for the next query: idle, outside any transaction.
+// A template that left a transaction open or aborted (workload.Load rejects
+// transaction control, but Start does not re-check) is rolled back; a
+// connection that cannot be rolled back is closed and nil is returned, so
+// the next exec reconnects.
+func (r *Replayer) reset(conn *pgx.Conn) *pgx.Conn {
+	if conn.IsClosed() || conn.PgConn().TxStatus() == 'I' {
+		return conn
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), r.o.Timeout+clientMargin)
+	defer cancel()
+	if _, err := conn.Exec(ctx, "ROLLBACK"); err != nil || conn.PgConn().TxStatus() != 'I' {
+		closeConn(conn)
+		return nil
+	}
+	return conn
 }
 
 func errCode(ctx context.Context, err error) string {

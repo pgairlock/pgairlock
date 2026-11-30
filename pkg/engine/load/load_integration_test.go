@@ -156,3 +156,34 @@ func TestReplayConnectFailure(t *testing.T) {
 		t.Fatalf("%d sessions left", n)
 	}
 }
+
+// A connection left inside a transaction (here an explicit batch cut short by
+// statement_timeout; workload.Load rejects such templates, Start does not
+// re-check) is rolled back before its next query, so no later query fails
+// with 25P02 (in_failed_sql_transaction).
+func TestReplayConnectionUsableAfterAbortedTransaction(t *testing.T) {
+	_, cfg := env(t)
+	w := wl(100, 1,
+		workload.Query{Name: "batch", SQL: "BEGIN; SELECT pg_sleep(0.2); COMMIT", Weight: 50},
+		workload.Query{Name: "plain", SQL: "SELECT 1", Weight: 50})
+	r, err := load.Start(context.Background(), cfg, w, load.Options{Timeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	res := r.Stop()
+	for _, s := range res.Stats {
+		if s.Errors["25P02"] != 0 {
+			t.Fatalf("%s/%s: %+v, a query ran on an aborted transaction", s.Query, s.Phase, s)
+		}
+		if s.Phase != load.Baseline {
+			continue
+		}
+		if s.Query == "plain" && s.Succeeded == 0 {
+			t.Fatalf("plain: %+v, want successes", s)
+		}
+		if s.Query == "batch" && s.Errors["57014"] == 0 {
+			t.Fatalf("batch: %+v, want statement timeouts", s)
+		}
+	}
+}
