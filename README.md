@@ -73,15 +73,15 @@ Release binaries (Linux, macOS, Windows; amd64 and arm64) come with `checksums.t
 
 ```sh
 # Linux amd64; replace with darwin_arm64, linux_arm64, … as needed
-gh release download v0.1.1 -R pgairlock/pgairlock -p 'pgairlock_0.1.1_linux_amd64.tar.gz' -p checksums.txt
+gh release download v0.1.2 -R pgairlock/pgairlock -p 'pgairlock_0.1.2_linux_amd64.tar.gz' -p checksums.txt
 sha256sum --check --ignore-missing checksums.txt     # macOS: shasum -a 256 --check --ignore-missing checksums.txt
-tar -xzf pgairlock_0.1.1_linux_amd64.tar.gz pgairlock && sudo mv pgairlock /usr/local/bin/
+tar -xzf pgairlock_0.1.2_linux_amd64.tar.gz pgairlock && sudo mv pgairlock /usr/local/bin/
 ```
 
 Container image (distroless, non-root):
 
 ```sh
-docker run --rm ghcr.io/pgairlock/pgairlock:0.1.1 --help
+docker run --rm ghcr.io/pgairlock/pgairlock:0.1.2 --help
 ```
 
 From source (Go 1.27+): `go build -o bin/pgairlock ./cmd/pgairlock`. `scripts/build-console.sh` builds the binary with the web console embedded.
@@ -256,7 +256,7 @@ Details and the tests behind each claim: [security-notes.md](security-notes.md).
 
 ## Status and limitations
 
-Early (v0.1.x). A proof is **evidence from this workload on this clone**, not a guarantee about production. The measured traffic is the probe series (a declared `--workload` is recorded in the manifest, not replayed), and locks come from the plan, not from `pg_locks` during the run. See [v0.1.1 release notes](.github/release-notes/v0.1.1.md#limitations-in-v011) and [v0.1.0 limitations](.github/release-notes/v0.1.0.md#limitations-in-v01).
+Early (v0.1.x). A proof is **evidence from this workload on this clone**, not a guarantee about production. The measured traffic is the probe series (a declared `--workload` is recorded in the manifest, not replayed), and locks come from the plan, not from `pg_locks` during the run. See [v0.1.2 release notes](.github/release-notes/v0.1.2.md#limitations-in-v012) and [v0.1.0 limitations](.github/release-notes/v0.1.0.md#limitations-in-v01).
 
 ## Contributing
 
