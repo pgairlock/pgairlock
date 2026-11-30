@@ -41,6 +41,9 @@ func rehearseCommand(d *Deps) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			start := d.Now()
 			lo.resolve(d)
+			if err := validateChangeID(lo.changeID); err != nil {
+				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "Pass the change request id as --cr CR-<n>, e.g. --cr CR-1."), 0, nil)
+			}
 			if file == "" {
 				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "--file is required", "Pass the forward migration with --file V….sql."), 0, nil)
 			}

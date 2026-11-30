@@ -4,7 +4,8 @@
   "runs": [
     {
       "properties": {
-        "label": "evidence from this workload on this clone"
+        "label": "evidence from this workload on this clone",
+        "verdict": "red"
       },
       "tool": {
         "driver": {

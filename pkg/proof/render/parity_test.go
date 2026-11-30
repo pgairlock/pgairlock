@@ -8,8 +8,9 @@ package render
 //
 // Rules for every surface:
 //   - verdict, invariant list (status, budget) and attack list (status) match exactly;
-//     SARIF carries only what broke: its proof results name exactly the broken invariants
-//     and the attacks that broke, and it has results if and only if the verdict is red;
+//     SARIF carries the verdict in runs[0].properties.verdict and only what broke as
+//     results: its proof results name exactly the broken invariants and the attacks that
+//     broke, and it has results if and only if the verdict is red;
 //   - every "<label> [≥ ]<n> ms vs budget <m> ms" a surface shows matches a summary entry,
 //     and every entry of an invariant that is not held is shown. Measurements of held
 //     invariants may be omitted (Markdown omits them; the console shows them on green).
@@ -244,12 +245,15 @@ func TestParitySARIF(t *testing.T) {
 		t.Run(v, func(t *testing.T) {
 			s := loadSummary(t, v)
 			p := loadExample(t, v)
-			out, err := SARIF(SARIFInput{Findings: ProofFindings(p, exampleLines(p))})
+			out, err := SARIF(SARIFInput{Verdict: p.Verdict, Findings: ProofFindings(p, exampleLines(p))})
 			if err != nil {
 				t.Fatal(err)
 			}
 			var log struct {
 				Runs []struct {
+					Properties struct {
+						Verdict string `json:"verdict"`
+					} `json:"properties"`
 					Results []struct {
 						RuleID  string `json:"ruleId"`
 						Message struct {
@@ -264,7 +268,11 @@ func TestParitySARIF(t *testing.T) {
 			const surface = "sarif"
 			results := log.Runs[0].Results
 
-			// SARIF has no verdict field: results exist if and only if something broke.
+			// Amber and green both have zero results, so the verdict must be stated explicitly.
+			if got := log.Runs[0].Properties.Verdict; got != s.Verdict {
+				mismatch(t, surface, s.Proof, "verdict (runs[0].properties.verdict)", got, s.Verdict)
+			}
+			// Results exist if and only if something broke.
 			if got, want := len(results) > 0, s.Verdict == "red"; got != want {
 				mismatch(t, surface, s.Proof, "verdict (results present iff red)", fmt.Sprintf("%d results", len(results)), s.Verdict)
 			}

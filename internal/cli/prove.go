@@ -60,6 +60,9 @@ Exit codes: 0 green, 1 red or lint errors, 2 usage, 3 amber, 4 policy refusal, 5
 				return renderProof(d, start, proofPath, format, asJSON)
 			case out != "" && proofPath == "":
 				lo.resolve(d)
+				if err := validateChangeID(lo.changeID); err != nil {
+					return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "Pass the change request id as --cr CR-<n>, e.g. --cr CR-1."), 0, nil)
+				}
 				return proveFiles(cmd, d, start, &lo, out, files, asJSON)
 			default:
 				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "use either --proof FILE --format md|sarif|json, or --out DIR -- FILE...",
@@ -105,7 +108,7 @@ func renderProof(d *Deps, start time.Time, path, format string, asJSON bool) err
 	case "md":
 		content = []byte(render.Markdown(p))
 	case "sarif":
-		if content, err = render.SARIF(render.SARIFInput{ToolVersion: d.Version, Findings: render.ProofFindings(p, nil)}); err != nil {
+		if content, err = render.SARIF(render.SARIFInput{ToolVersion: d.Version, Verdict: p.Verdict, Findings: render.ProofFindings(p, nil)}); err != nil {
 			return err
 		}
 	case "json":
@@ -201,7 +204,7 @@ func proveFiles(cmd *cobra.Command, d *Deps, start time.Time, lo *labOptions, ou
 		}
 		located = append(located, f)
 	}
-	sarif, err := render.SARIF(render.SARIFInput{ToolVersion: d.Version, Rules: sarifRules(), Findings: located})
+	sarif, err := render.SARIF(render.SARIFInput{ToolVersion: d.Version, Verdict: verdict, Rules: sarifRules(), Findings: located})
 	if err != nil {
 		return err
 	}
