@@ -123,6 +123,9 @@ func Evaluate(p Proof) (Verdict, []string) {
 	if len(required) == 0 {
 		amber = append(amber, "no required invariant was checked")
 	}
+	if mode == EvalLockWaitV1 {
+		amber = append(amber, seriesWithoutLockWait(p)...)
+	}
 
 	// requiredAttacks are the attacks some statement requires. A required
 	// attack that broke is a failed requirement, whatever the optional flag

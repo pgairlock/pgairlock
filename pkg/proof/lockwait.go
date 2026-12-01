@@ -169,6 +169,33 @@ func uncitedLockGaps(label string, inv Invariant, bk budgetKind, subject string,
 	return red, amber
 }
 
+// seriesWithoutLockWait lists, under lock_wait/v1, every probe series (a
+// probe_stall_ms observation) of a trial that has no probe_lock_wait_ms of the
+// same probe and subject in the same trial: lock-wait evidence of one trial
+// never covers another (review of #287), so the budget is unobserved.
+func seriesWithoutLockWait(p Proof) []string {
+	byID := map[string]Observation{}
+	for _, o := range p.Observations {
+		byID[o.ID] = o
+	}
+	var out []string
+	for _, t := range p.Trials {
+		has := map[string]bool{}
+		for _, id := range t.ObservationIDs {
+			if o, ok := byID[id]; ok && o.Type == ObsProbeLockWait {
+				has[string(o.Probe)+"|"+o.Subject] = true
+			}
+		}
+		for _, id := range t.ObservationIDs {
+			if o, ok := byID[id]; ok && o.Type == "probe_stall_ms" && !has[string(o.Probe)+"|"+o.Subject] {
+				out = append(out, fmt.Sprintf("%s %s probe series %s has no probe_lock_wait_ms in its trial (%s): its stall budget is unobserved (evaluation lock_wait/v1)",
+					o.Subject, o.Probe, o.ID, t.Clone))
+			}
+		}
+	}
+	return out
+}
+
 // StallWarnings lists, for a lock_wait/v1 proof, every required stall budget
 // whose total probe latency is over the budget while no lock wait over it is
 // proven: informational (the writer stores them in warnings), never a

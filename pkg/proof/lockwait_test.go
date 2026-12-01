@@ -93,6 +93,16 @@ func TestEvaluate_LockWaitV1(t *testing.T) {
 			p.Observations = append(p.Observations, lockObs("O-4", 1, 1, false))
 			p.Trials[0].ObservationIDs = append(p.Trials[0].ObservationIDs, "O-4")
 		}, VerdictAmber, "O-4 (not cited)"},
+		// Review of #287: lock-wait evidence of one trial does not cover another
+		// trial's probe series on the same table.
+		{"second trial without lock-wait evidence is unobserved", func(p *Proof) {
+			o5 := *obsByID(p, "O-1")
+			o5.ID = "O-5"
+			p.Observations = append(p.Observations, o5)
+			t2 := p.Trials[0]
+			t2.Clone, t2.ObservationIDs = t2.Clone+"_2", []string{"O-5"}
+			p.Trials = append(p.Trials, t2)
+		}, VerdictAmber, "O-5 has no probe_lock_wait_ms in its trial"},
 		{"value must repeat lower_bound_ms", func(p *Proof) {
 			obsByID(p, "O-3").Value = num(0)
 		}, VerdictAmber, "value 0 is not its lower_bound_ms 12"},
