@@ -20,13 +20,14 @@ The metric is **observed heavyweight-lock waiting by the probe backends**, whate
 
 ### Sampler
 - Each probe connection reports its backend PID at connect and on every reconnect; the sampler keeps a (probe, connection generation, PID) table.
-- The sampler connection polls every 5 ms in autocommit, so each poll reads a fresh snapshot (no transaction-scoped activity snapshot), with `SELECT pid, wait_event_type, wait_event, state, query_start, clock_timestamp() FROM pg_stat_activity WHERE pid = ANY($1)`, plus `pg_blocking_pids` for PIDs in a lock wait.
+- The sampler connection polls every 5 ms in autocommit, so each poll reads a fresh snapshot (no transaction-scoped activity snapshot), with `SELECT pid, wait_event_type, wait_event, state, query_start, clock_timestamp() FROM pg_stat_activity WHERE pid = ANY($1)`, plus, for PIDs in a lock wait, their ungranted rows in `pg_locks` with `waitstart` (the time the backend began waiting for that lock, available from PostgreSQL 14) and `pg_blocking_pids`.
 - It starts before the first probe execution that the trial will judge and stops only after every in-flight probe sample has finished (the same widened window `RecordProbeIn` uses), so no judged sample has an unsampled head or tail.
 - A poll that does not return a row for a live probe PID, returns a different `query_start` than the probe's current execution, or is later than 3× the interval marks the probe sample's coverage as **incomplete**. Missing data is unknown, never zero.
 
 ### Estimator and uncertainty
 For each probe sample, from the polls covering its execution interval:
-- **lower bound** = sum over lock-wait episodes of (last poll seeing the wait − first poll seeing it);
+- an **episode** is identified by (PID, lock target, `waitstart`): two polls belong to the same episode only when they report the same ungranted lock with the same `waitstart`, so leaving a wait and entering another between polls is always two episodes;
+- **lower bound** = sum over episodes of (the latest poll's `clock_timestamp()` that still saw the episode − its `waitstart`). This is time the server itself reports as spent waiting, not an interpolation between polls; a poll that sees `wait_event_type = 'Lock'` without a matching `pg_locks` row adds nothing to the lower bound;
 - **upper bound** = sum over episodes of (first poll after the episode − last poll before it), clipped to the sample's execution interval; with incomplete coverage, upper bound = the sample's total latency.
 A sample's lock wait is reported as `[lower, upper]`.
 
@@ -55,6 +56,7 @@ For `read_stall_budget` / `write_stall_budget`:
 - **L-AC2** Given `CREATE INDEX CONCURRENTLY` with a bounded load generator on the lab server (measured CPU and I/O load recorded in the test log), When the trial runs 3 times on fresh clones, Then no run is broken; a run is held or, when the sampler could not keep coverage, unobserved with the reason; and at least one run must contain a sample whose total latency exceeds the budget without lock waits, otherwise the test is reported as not exercising its claim.
 - **L-AC3** Given fault injection that drops the sampler (a) before any observation, (b) mid-window, (c) after a proven over-budget lock wait, Then the invariant is (a) unobserved, (b) unobserved, (c) broken.
 - **L-AC4** Given a sample whose lock-wait lower bound is under the budget and upper bound over it (straddling, by poll-phase injection), Then unobserved; given several short waits in one sample summing over the budget, Then the bounds add up across episodes.
+- **L-AC4b** Given an injected poll sequence where a probe leaves a lock wait and enters another between two polls (same `query_start`, different `waitstart`), Then they are two episodes and the lower bound counts only server-reported waiting time.
 - **L-AC5** Given a probe reconnect mid-window, a PID row missing from a poll, or a stale `query_start`, Then the affected sample's coverage is incomplete and never contributes to held.
 - **L-AC6** Given historical red, amber and green v1 proofs (frozen fixtures), Then `prove render` gives the same verdicts and output as today.
 - **L-AC7** Given an advisory-lock and a relation-extension wait on a probe, Then both are counted as lock waits with their `wait_event`.
@@ -70,7 +72,7 @@ For `read_stall_budget` / `write_stall_budget`:
 |---|---|---|
 | L-AC1 | `TestLockWait_ControlledBlockerBreaks` | integration |
 | L-AC2 | `TestRehearse_ConcurrentIndexHoldsUnderLoad` (pass^3, replaces the timing-sensitive assertions in `TestRehearse_ConcurrentIndexIsGreenWhenItRecovers`) | integration |
-| L-AC3, L-AC4, L-AC5 | `TestLockSampler_FaultInjection` table test with an injected poll source | unit |
+| L-AC3, L-AC4, L-AC4b, L-AC5 | `TestLockSampler_FaultInjection` table test with an injected poll source | unit |
 | L-AC6 | `TestVerdict_FrozenV1Proofs` through `prove render` | unit |
 | L-AC7 | `TestLockWait_AdvisoryAndExtension` | integration |
 
@@ -80,4 +82,5 @@ For `read_stall_budget` / `write_stall_budget`:
 
 ## Changelog
 - 2026-12-01: draft.
+- 2026-12-01: PR review: episodes identified by `pg_locks.waitstart`; the lower bound uses server-reported wait start, not poll interpolation (L-AC4b).
 - 2026-12-01: round 1 review by the other model family (`reviews/2026-12-01-lock-attributed-stalls-round1.md`): explicit evaluation mode, lower/upper bounds with three outcomes, coverage tracking, sampler lifetime, timeout rule, metric defined as observed lock waiting, deterministic tests, contract issue.
