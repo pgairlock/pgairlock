@@ -26,6 +26,7 @@ pr() {
 red_ai='{"__typename":"CheckRun","name":"ai-review","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2025-11-24T10:00:00Z"}'
 old_red='{"__typename":"CheckRun","name":"build + unit","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2025-11-24T09:00:00Z"}'
 running='{"__typename":"CheckRun","name":"integration (postgres 17)","status":"IN_PROGRESS","conclusion":null,"startedAt":"2025-11-24T11:00:00Z"}'
+stale_status='{"__typename":"CheckRun","name":"private-check","status":"IN_PROGRESS","conclusion":"SUCCESS","startedAt":"2025-11-24T10:00:00Z"}'
 status_red='{"__typename":"StatusContext","context":"ext","state":"ERROR","createdAt":"2025-11-24T10:00:00Z"}'
 {
   pr 1 aaaaaaa1 aaaaaaa1 '[]' "[$ok]"
@@ -40,6 +41,7 @@ status_red='{"__typename":"StatusContext","context":"ext","state":"ERROR","creat
   pr 10 aaaaa10 aaaaa10 '[]' "[$old_red,$ok]"
   pr 11 aaaaa11 aaaaa11 '[]' "[$ok,$status_red]"
   pr 12 aaaaa12 aaaaa12 '[]' "[$ok]" UNKNOWN
+  pr 13 aaaaa13 aaaaa13 '[]' "[$ok,$stale_status]"
 } | jq -s '{data:{repository:{pullRequests:{nodes:.}}}}' > "$FAKE_GQL"
 
 out="$(bash "$root/scripts/pr-queue.sh" o/r)" || { echo "FAIL pr-queue.sh exited $?"; exit 1; }
@@ -61,7 +63,8 @@ expect 9 ci "no checks on the head" "checks of an older commit do not count"
 expect 10 maintainer "all checks green" "an older failed run is superseded by a newer success"
 expect 11 author "red: ext" "a failed commit status counts as red"
 expect 12 ci "mergeability" "unknown mergeability is not ready"
+expect 13 maintainer "all checks green" "a check with a conclusion is done even if still reported IN_PROGRESS"
 [[ "$(awk -F'\t' '$1 == "#1" {print $2 "\t" $3}' <<<"$out")" == $'aaaaaaa\t4h' ]] && echo "ok   head and age columns" || { echo "FAIL head/age: $out"; fail=1; }
-jq -e 'length == 12 and .[0].next == "maintainer" and .[6].unresolved == 2' <<<"$(bash "$root/scripts/pr-queue.sh" --json o/r)" >/dev/null \
+jq -e 'length == 13 and .[0].next == "maintainer" and .[6].unresolved == 2' <<<"$(bash "$root/scripts/pr-queue.sh" --json o/r)" >/dev/null \
   && echo "ok   --json output" || { echo "FAIL --json output"; fail=1; }
 exit $fail
