@@ -67,20 +67,23 @@ func lockConcerns(inv proof.Invariant, kind, subject string, obs map[string]proo
 	tot := totals(inv, kind, subject, obs, "; ")
 	var lines []Concern
 	for _, o := range citedOfType(inv, kind, subject, proof.ObsProbeLockWait, obs) {
-		if o.Error != "" {
-			lines = append(lines, Concern{inv.ID, false, fmt.Sprintf("%s lock sampler error: %s (%s)", label, o.Error, o.ID), []string{o.ID}})
-			continue
-		}
 		lo, okL := rat(o.LowerBoundMS)
 		up, okU := rat(o.UpperBoundMS)
 		over := okL && lo.Cmp(budget) > 0
+		if o.Error != "" && !over {
+			lines = append(lines, Concern{inv.ID, false, fmt.Sprintf("%s lock sampler error: %s (%s)", label, o.Error, o.ID), []string{o.ID}})
+			continue
+		}
 		risk := !okU || up.Cmp(budget) > 0 || o.Coverage != proof.CoverageComplete
 		if !over && !risk && inv.Status == proof.StatusHeld {
 			continue
 		}
 		cov := ""
-		if o.Coverage != proof.CoverageComplete {
+		if o.Coverage != proof.CoverageComplete && o.Coverage != "" {
 			cov = ", coverage incomplete: " + o.CoverageReason
+		}
+		if o.Error != "" { // a proven break stands; the later sampler error is reported with it (review of #287)
+			cov += ", lock sampler error: " + o.Error
 		}
 		text := fmt.Sprintf("%s lock wait %s–%s ms vs budget %s ms%s (%s)%s", label, numText(o.LowerBoundMS), numText(o.UpperBoundMS),
 			formatNumber(proof.Number(fmt.Sprint(*inv.BudgetMS))), cov, o.ID, tot)

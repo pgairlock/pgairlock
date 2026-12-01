@@ -55,6 +55,21 @@ func TestConcerns_LockWaitV1(t *testing.T) {
 		{"incomplete", setLock("1", "1", proof.CoverageIncomplete), proof.StatusUnobserved, false,
 			"write lock wait 1–1 ms vs budget 200 ms, coverage incomplete: probe reconnected (O-3); total 350 ms (O-1)"},
 	}
+	// Review of #287: a sampler error after a proven break keeps the break.
+	errAfterBreak := setLock("250", "260", proof.CoverageComplete)
+	for i, o := range errAfterBreak.Observations {
+		if o.Type == proof.ObsProbeLockWait {
+			errAfterBreak.Observations[i].Error = "sampler connection lost"
+		}
+	}
+	cases = append(cases, struct {
+		name   string
+		p      proof.Proof
+		status proof.InvariantStatus
+		broken bool
+		text   string
+	}{"sampler error after a proven break", errAfterBreak, proof.StatusHeld, true,
+		"write lock wait 250–260 ms vs budget 200 ms, lock sampler error: sampler connection lost (O-3); total 350 ms (O-1)"})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			c.p.Invariants[0].Status = c.status
