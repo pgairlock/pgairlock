@@ -63,6 +63,9 @@ func Markdown(p proof.Proof) string {
 	}
 	w("### pgairlock %s: %s\n\n", Text(p.Change.ID), head)
 	w("_%s_\n\n", proof.Label)
+	if p.Evaluation == proof.EvalLockWaitV1 {
+		w("_Stall budgets judge the longest heavyweight-lock wait of a probe (%s); total latency is shown, not budgeted._\n\n", Text(proof.EvalLockWaitV1))
+	}
 
 	concerns := Concerns(p)
 	var broken, risk []Concern
@@ -118,7 +121,7 @@ func Markdown(p proof.Proof) string {
 			if !inv.Required {
 				req = " (optional)"
 			}
-			w("| %s | %s%s | %s | %s | %s |\n", strings.ToUpper(string(inv.Status)), code(inv.ID), req, budget, measuredCell(inv, obs), strings.Join(inv.Evidence, ", "))
+			w("| %s | %s%s | %s | %s | %s |\n", strings.ToUpper(string(inv.Status)), code(inv.ID), req, budget, measuredFor(p, inv, obs), strings.Join(inv.Evidence, ", "))
 		}
 		w("\n")
 	}

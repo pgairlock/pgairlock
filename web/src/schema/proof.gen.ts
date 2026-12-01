@@ -39,6 +39,82 @@ export type Trial1 =
       fixture_seed: unknown;
       observation_ids?: unknown;
     };
+/**
+ * One numbered measurement taken during a rehearsal. Verdicts and AI notes may only refer to observations by their id.
+ */
+export type PgairlockObservationV1 = {
+  /**
+   * Stable id inside one proof: O-<n>, n starting at 1.
+   */
+  id: string;
+  /**
+   * What was measured, snake_case. Types ending in _ms are durations in milliseconds. Under evaluation total_latency/v1 (the proof has no evaluation field), stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Under lock_wait/v1 they judge probe_lock_wait_ms of the matching probe and subject (the longest single heavyweight-lock wait of a probe sample, with lower_bound_ms, upper_bound_ms, cumulative_ms, poll_ms and coverage), and probe_stall_ms (longest total latency) stays an observation that only a timeout turns into a gap. lab_noise_ms is the p99 probe latency of the warm-up window before the migration (the machine, not the migration). Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).
+   */
+  type: string;
+  /**
+   * Which probe produced the observation, when it came from a probe.
+   */
+  probe?: "read" | "write";
+  /**
+   * The object observed, e.g. a schema-qualified table name.
+   */
+  subject: string;
+  /**
+   * The measured value, kept as its JSON literal (integers above 2^53 are exact). Null only when error is set. Counts and durations are never negative: a negative value is unusable evidence (amber).
+   */
+  value: number | null;
+  /**
+   * True when the measurement was cut off (e.g. the probe was still blocked when the trial ended), so the real value is at least value.
+   */
+  lower_bound: boolean;
+  scheduled_at: string;
+  started_at: string;
+  /**
+   * sha256 of the raw samples behind this observation.
+   */
+  sha: string;
+  /**
+   * Set when the probe, sampler or connection failed. An observation with an error is never a short stall: it makes the proof amber.
+   */
+  error?: string;
+  /**
+   * probe_lock_wait_ms only: proven lower bound on the longest single heavyweight-lock wait of a probe sample, maximised over the series (the value repeats it). Over the budget breaks the invariant, whatever the coverage.
+   */
+  lower_bound_ms?: number;
+  /**
+   * probe_lock_wait_ms only: upper bound on the longest single lock wait, including an episode no poll saw (bounded by the poll gap). Within the budget with complete coverage is needed for held.
+   */
+  upper_bound_ms?: number;
+  /**
+   * probe_lock_wait_ms only: the largest per-sample sum of observed lock-wait lower bounds. Reported, never budgeted.
+   */
+  cumulative_ms?: number;
+  /**
+   * probe_lock_wait_ms only: achieved lock-sampler poll interval.
+   */
+  poll_ms?: {
+    median: number;
+    max: number;
+  };
+  /**
+   * probe_lock_wait_ms only: complete when every judged probe sample was covered by the lock sampler; incomplete makes the invariant unobserved unless a lower bound proves a break.
+   */
+  coverage?: "complete" | "incomplete";
+  /**
+   * Why coverage is incomplete.
+   */
+  coverage_reason?: string;
+  /**
+   * pg_stat_activity wait_event of the longest observed lock wait.
+   */
+  wait_event?: string;
+  /**
+   * pg_blocking_pids seen during the longest observed lock wait (evidence of who held the lock, not proof of cause).
+   *
+   * @minItems 1
+   */
+  blockers?: [number, ...number[]];
+};
 export type Verdict = "red" | "amber" | "green";
 
 /**
@@ -55,6 +131,10 @@ export interface Proof {
    */
   manifest_sha: string;
   label: "evidence from this workload on this clone";
+  /**
+   * How stall budgets are judged, chosen by the writer and covered by proof_digest. Absent means total_latency/v1: read_stall_budget and write_stall_budget compare probe_stall_ms (longest total probe latency). lock_wait/v1: they judge probe_lock_wait_ms (broken when lower_bound_ms exceeds the budget; held only with complete coverage, upper_bound_ms within the budget and no probe error or gap; otherwise unobserved; a timed-out probe sample is broken only by a proven lock wait), and total latency over the budget without a lock wait over it is a warning. A lock_wait/v1 proof with a stall budget invariant must carry probe_lock_wait_ms evidence; code also requires each such invariant to cite it. Readers older than this field reject such proofs.
+   */
+  evaluation?: "total_latency/v1" | "lock_wait/v1";
   change: Change;
   trials: Trial[];
   observations: PgairlockObservationV1[];
@@ -177,45 +257,6 @@ export interface Workload {
     }[]
   ];
 }
-/**
- * One numbered measurement taken during a rehearsal. Verdicts and AI notes may only refer to observations by their id.
- */
-export interface PgairlockObservationV1 {
-  /**
-   * Stable id inside one proof: O-<n>, n starting at 1.
-   */
-  id: string;
-  /**
-   * What was measured, snake_case. Types ending in _ms are durations in milliseconds. Stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).
-   */
-  type: string;
-  /**
-   * Which probe produced the observation, when it came from a probe.
-   */
-  probe?: "read" | "write";
-  /**
-   * The object observed, e.g. a schema-qualified table name.
-   */
-  subject: string;
-  /**
-   * The measured value, kept as its JSON literal (integers above 2^53 are exact). Null only when error is set. Counts and durations are never negative: a negative value is unusable evidence (amber).
-   */
-  value: number | null;
-  /**
-   * True when the measurement was cut off (e.g. the probe was still blocked when the trial ended), so the real value is at least value.
-   */
-  lower_bound: boolean;
-  scheduled_at: string;
-  started_at: string;
-  /**
-   * sha256 of the raw samples behind this observation.
-   */
-  sha: string;
-  /**
-   * Set when the probe, sampler or connection failed. An observation with an error is never a short stall: it makes the proof amber.
-   */
-  error?: string;
-}
 export interface Invariant {
   /**
    * <kind>[.<subject>], e.g. write_stall_budget.public.orders.
@@ -223,7 +264,7 @@ export interface Invariant {
   id: string;
   required: boolean;
   /**
-   * Duration budget, allowed only on *_stall_budget invariants. Stall budgets compare only to probe_stall_ms of the matching probe and subject (read_stall_budget: read probe, write_stall_budget: write probe); other evidence is supplementary and never compared. A *_stall_budget kind without a probe in code is unverified (amber).
+   * Duration budget, allowed only on *_stall_budget invariants. Under total_latency/v1 (no evaluation field), stall budgets compare only to probe_stall_ms of the matching probe and subject (read_stall_budget: read probe, write_stall_budget: write probe); other evidence is supplementary and never compared. Under lock_wait/v1 they judge probe_lock_wait_ms of the matching probe and subject instead (see evaluation). A *_stall_budget kind without a probe in code is unverified (amber).
    */
   budget_ms?: number;
   status: "held" | "broken" | "unobserved";

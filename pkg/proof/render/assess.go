@@ -84,7 +84,9 @@ func Concerns(p proof.Proof) []Concern {
 		}
 		kind, subject := proof.SplitInvariantID(inv.ID)
 		var lines []Concern
-		if inv.BudgetMS != nil && strings.HasSuffix(kind, "_budget") {
+		if lockStall(p, kind) && inv.BudgetMS != nil {
+			lines = lockConcerns(inv, kind, subject, obs)
+		} else if inv.BudgetMS != nil && strings.HasSuffix(kind, "_budget") {
 			budget := big.NewRat(*inv.BudgetMS, 1)
 			for _, id := range inv.Evidence {
 				o, ok := obs[id]

@@ -55,6 +55,7 @@ func TestDigestChangesWithContent(t *testing.T) {
 		"ManifestSHA":  func(p *Proof) { p.ManifestSHA = sha('9') },
 		"AINotes":      func(p *Proof) { p.AINotes = []AINote{{Text: "x", Cites: []string{"O-1"}}} },
 		"NotChecked":   func(p *Proof) { p.NotChecked = []NotChecked{{What: "a", Why: "b"}} },
+		"Evaluation":   func(p *Proof) { p.Evaluation = EvalLockWaitV1 },
 	}
 	typ := reflect.TypeOf(Proof{})
 	for i := 0; i < typ.NumField(); i++ {

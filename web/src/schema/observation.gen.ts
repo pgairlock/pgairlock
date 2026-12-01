@@ -4,13 +4,13 @@
 /**
  * One numbered measurement taken during a rehearsal. Verdicts and AI notes may only refer to observations by their id.
  */
-export interface Observation {
+export type Observation = {
   /**
    * Stable id inside one proof: O-<n>, n starting at 1.
    */
   id: string;
   /**
-   * What was measured, snake_case. Types ending in _ms are durations in milliseconds. Stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).
+   * What was measured, snake_case. Types ending in _ms are durations in milliseconds. Under evaluation total_latency/v1 (the proof has no evaluation field), stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Under lock_wait/v1 they judge probe_lock_wait_ms of the matching probe and subject (the longest single heavyweight-lock wait of a probe sample, with lower_bound_ms, upper_bound_ms, cumulative_ms, poll_ms and coverage), and probe_stall_ms (longest total latency) stays an observation that only a timeout turns into a gap. lab_noise_ms is the p99 probe latency of the warm-up window before the migration (the machine, not the migration). Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).
    */
   type: string;
   /**
@@ -39,4 +39,41 @@ export interface Observation {
    * Set when the probe, sampler or connection failed. An observation with an error is never a short stall: it makes the proof amber.
    */
   error?: string;
-}
+  /**
+   * probe_lock_wait_ms only: proven lower bound on the longest single heavyweight-lock wait of a probe sample, maximised over the series (the value repeats it). Over the budget breaks the invariant, whatever the coverage.
+   */
+  lower_bound_ms?: number;
+  /**
+   * probe_lock_wait_ms only: upper bound on the longest single lock wait, including an episode no poll saw (bounded by the poll gap). Within the budget with complete coverage is needed for held.
+   */
+  upper_bound_ms?: number;
+  /**
+   * probe_lock_wait_ms only: the largest per-sample sum of observed lock-wait lower bounds. Reported, never budgeted.
+   */
+  cumulative_ms?: number;
+  /**
+   * probe_lock_wait_ms only: achieved lock-sampler poll interval.
+   */
+  poll_ms?: {
+    median: number;
+    max: number;
+  };
+  /**
+   * probe_lock_wait_ms only: complete when every judged probe sample was covered by the lock sampler; incomplete makes the invariant unobserved unless a lower bound proves a break.
+   */
+  coverage?: "complete" | "incomplete";
+  /**
+   * Why coverage is incomplete.
+   */
+  coverage_reason?: string;
+  /**
+   * pg_stat_activity wait_event of the longest observed lock wait.
+   */
+  wait_event?: string;
+  /**
+   * pg_blocking_pids seen during the longest observed lock wait (evidence of who held the lock, not proof of cause).
+   *
+   * @minItems 1
+   */
+  blockers?: [number, ...number[]];
+};

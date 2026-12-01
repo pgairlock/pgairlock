@@ -226,13 +226,20 @@ func collect(label string, ids []string, obs map[string]Observation) (ev []Obser
 
 // verify checks inv's kind over usable evidence. Dispatch is by kind only:
 // budget_ms is read for stall-budget kinds and ignored for every other kind.
-func verify(label string, inv Invariant, ev []Observation) (red, amber []string) {
+func verify(mode, label string, inv Invariant, ev []Observation) (red, amber []string) {
 	kind, subject := SplitInvariantID(inv.ID)
 	if bk, ok := budgetKinds[kind]; ok {
 		if inv.BudgetMS == nil {
 			return nil, []string{fmt.Sprintf("%s is a stall budget without budget_ms", label)}
 		}
-		return checkBudget(label, inv, bk, subject, ev)
+		switch mode {
+		case EvalTotalLatencyV1:
+			return checkBudget(label, inv, bk, subject, ev)
+		case EvalLockWaitV1:
+			return checkLockBudget(label, inv, bk, subject, ev)
+		default:
+			return nil, []string{fmt.Sprintf("%s: %s", label, unknownMode(mode))}
+		}
 	}
 	if isBudgetKind(kind) {
 		return nil, []string{fmt.Sprintf("%s: stall budget kind %q has no probe in code (unverified)", label, kind)}
@@ -255,7 +262,7 @@ func verify(label string, inv Invariant, ev []Observation) (red, amber []string)
 // also checked against every applicable measurement it does not cite (stall
 // budgets and predicates alike), so leaving an unfavourable measurement out
 // of the evidence, or citing none, cannot make it hold.
-func evaluateInvariant(inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
+func evaluateInvariant(mode string, inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
 	label := "required invariant " + inv.ID
 	switch inv.Status {
 	case StatusBroken:
@@ -274,8 +281,8 @@ func evaluateInvariant(inv Invariant, obs map[string]Observation, all []Observat
 		ev, a = collect(label, inv.Evidence, obs)
 		amber = append(amber, a...)
 	}
-	r2, a2 := verifyWithUncited(label, inv, ev, uncitedPredicateObs(inv, obs, all))
-	r3, a3 := uncitedBudgetGaps(label, inv, obs, all)
+	r2, a2 := verifyWithUncited(mode, label, inv, ev, uncitedPredicateObs(inv, obs, all))
+	r3, a3 := uncitedBudgetGaps(mode, label, inv, obs, all)
 	return append(append(red, r2...), r3...), append(append(amber, a2...), a3...)
 }
 
@@ -284,12 +291,12 @@ func evaluateInvariant(inv Invariant, obs map[string]Observation, all []Observat
 // uncited applicable observations added. Uncited observations can only add
 // findings (a contradiction, a lower bound); they never stand in for evidence
 // the invariant failed to cite.
-func verifyWithUncited(label string, inv Invariant, ev, uncited []Observation) (red, amber []string) {
-	red, amber = verify(label, inv, ev)
+func verifyWithUncited(mode, label string, inv Invariant, ev, uncited []Observation) (red, amber []string) {
+	red, amber = verify(mode, label, inv, ev)
 	if len(uncited) == 0 {
 		return red, amber
 	}
-	r, a := verify(label, inv, append(slices.Clone(ev), uncited...))
+	r, a := verify(mode, label, inv, append(slices.Clone(ev), uncited...))
 	return union(red, r), union(amber, a)
 }
 
@@ -339,11 +346,18 @@ func uncitedPredicateObs(inv Invariant, obs map[string]Observation, all []Observ
 // (probe_stall_ms of the kind's probe and inv's subject) that inv does not
 // cite, or cites only by an ambiguous id, with its budget: over budget is red,
 // a lower bound within budget is amber.
-func uncitedBudgetGaps(label string, inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
+func uncitedBudgetGaps(mode, label string, inv Invariant, obs map[string]Observation, all []Observation) (red, amber []string) {
 	kind, subject := SplitInvariantID(inv.ID)
 	bk, ok := budgetKinds[kind]
 	if !ok || inv.BudgetMS == nil {
 		return nil, nil
+	}
+	switch mode {
+	case EvalLockWaitV1:
+		return uncitedLockGaps(label, inv, bk, subject, obs, all)
+	case EvalTotalLatencyV1:
+	default:
+		return nil, nil // verify reports the unknown mode
 	}
 	budget := decimalOf(*inv.BudgetMS)
 	for _, o := range all {

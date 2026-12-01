@@ -20,6 +20,10 @@
       "$ref": "#/$defs/sha256"
     },
     "label": { "const": "evidence from this workload on this clone" },
+    "evaluation": {
+      "description": "How stall budgets are judged, chosen by the writer and covered by proof_digest. Absent means total_latency/v1: read_stall_budget and write_stall_budget compare probe_stall_ms (longest total probe latency). lock_wait/v1: they judge probe_lock_wait_ms (broken when lower_bound_ms exceeds the budget; held only with complete coverage, upper_bound_ms within the budget and no probe error or gap; otherwise unobserved; a timed-out probe sample is broken only by a proven lock wait), and total latency over the budget without a lock wait over it is a warning. A lock_wait/v1 proof with a stall budget invariant must carry probe_lock_wait_ms evidence; code also requires each such invariant to cite it. Readers older than this field reject such proofs.",
+      "enum": ["total_latency/v1", "lock_wait/v1"]
+    },
     "change": { "$ref": "#/$defs/change" },
     "trials": { "type": "array", "items": { "$ref": "#/$defs/trial" } },
     "observations": { "type": "array", "items": { "$ref": "observation.v1.json" } },
@@ -81,6 +85,16 @@
         }
       }
     }
+  },
+  "if": {
+    "required": ["evaluation", "invariants"],
+    "properties": {
+      "evaluation": { "const": "lock_wait/v1" },
+      "invariants": { "contains": { "required": ["id"], "properties": { "id": { "pattern": "^(read|write)_stall_budget(\\.|$)" } } } }
+    }
+  },
+  "then": {
+    "properties": { "observations": { "contains": { "required": ["type"], "properties": { "type": { "const": "probe_lock_wait_ms" } } } } }
   },
   "$defs": {
     "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
@@ -200,7 +214,7 @@
         "id": { "type": "string", "description": "<kind>[.<subject>], e.g. write_stall_budget.public.orders.", "pattern": "^[a-z][a-z0-9_]*(\\..+)?$" },
         "required": { "type": "boolean" },
         "budget_ms": {
-          "description": "Duration budget, allowed only on *_stall_budget invariants. Stall budgets compare only to probe_stall_ms of the matching probe and subject (read_stall_budget: read probe, write_stall_budget: write probe); other evidence is supplementary and never compared. A *_stall_budget kind without a probe in code is unverified (amber).",
+          "description": "Duration budget, allowed only on *_stall_budget invariants. Under total_latency/v1 (no evaluation field), stall budgets compare only to probe_stall_ms of the matching probe and subject (read_stall_budget: read probe, write_stall_budget: write probe); other evidence is supplementary and never compared. Under lock_wait/v1 they judge probe_lock_wait_ms of the matching probe and subject instead (see evaluation). A *_stall_budget kind without a probe in code is unverified (amber).",
           "type": "integer",
           "minimum": 0
         },

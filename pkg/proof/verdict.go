@@ -14,8 +14,10 @@ type budgetKind struct {
 }
 
 // budgetKinds maps stall-budget invariant kinds (the part of an invariant id
-// before the first '.') to the observation that measures them. A
-// *_stall_budget kind not listed here cannot be verified (amber).
+// before the first '.') to the observation that measures them under
+// total_latency/v1 and their probe; lock_wait/v1 judges probe_lock_wait_ms of
+// the same probe instead (lockwait.go). A *_stall_budget kind not listed here
+// cannot be verified (amber).
 var budgetKinds = map[string]budgetKind{
 	"read_stall_budget":  {obsType: "probe_stall_ms", probe: ProbeRead},
 	"write_stall_budget": {obsType: "probe_stall_ms", probe: ProbeWrite},
@@ -43,6 +45,10 @@ func ComputeVerdict(p Proof) Verdict {
 func Evaluate(p Proof) (Verdict, []string) {
 	var red, amber []string
 
+	mode, known := evaluationMode(p)
+	if !known {
+		amber = append(amber, unknownMode(mode))
+	}
 	obs, dups := indexObservations(p.Observations)
 	for _, id := range dups {
 		amber = append(amber, fmt.Sprintf("observation id %s is not unique; its evidence is ambiguous", id))
@@ -58,6 +64,9 @@ func Evaluate(p Proof) (Verdict, []string) {
 			amber = append(amber, fmt.Sprintf("observation %s has no value and no error", o.ID))
 		case !ok:
 			amber = append(amber, fmt.Sprintf("observation %s has unusable value %s (negative or not a JSON number)", o.ID, o.Value))
+		}
+		if mode == EvalLockWaitV1 {
+			amber = append(amber, lockWaitShapeGaps(o)...)
 		}
 	}
 
@@ -107,12 +116,15 @@ func Evaluate(p Proof) (Verdict, []string) {
 			continue
 		}
 		required[inv.ID] = true
-		r, a := evaluateInvariant(inv, obs, p.Observations)
+		r, a := evaluateInvariant(mode, inv, obs, p.Observations)
 		red = append(red, r...)
 		amber = append(amber, a...)
 	}
 	if len(required) == 0 {
 		amber = append(amber, "no required invariant was checked")
+	}
+	if mode == EvalLockWaitV1 {
+		amber = append(amber, seriesWithoutLockWait(p)...)
 	}
 
 	// requiredAttacks are the attacks some statement requires. A required
@@ -139,11 +151,11 @@ func Evaluate(p Proof) (Verdict, []string) {
 			if requiredAttacks[atk.ID] || required[atk.Invariant] || !declared {
 				red = append(red, fmt.Sprintf("attack %s broke %s", atk.ID, atk.Invariant))
 			}
-			amber = append(amber, brokeAttackFindings(atk, byID, obs)...)
+			amber = append(amber, brokeAttackFindings(mode, atk, byID, obs)...)
 		case AttackInconclusive:
 			amber = append(amber, fmt.Sprintf("attack %s is inconclusive", atk.ID))
 		case AttackHeld:
-			r, a := heldAttackGaps(atk, byID, obs, p.Observations, requiredAttacks[atk.ID])
+			r, a := heldAttackGaps(mode, atk, byID, obs, p.Observations, requiredAttacks[atk.ID])
 			red = append(red, r...)
 			amber = append(amber, a...)
 		default:
@@ -173,7 +185,7 @@ func Evaluate(p Proof) (Verdict, []string) {
 		r, a := concurrentGaps(st, fs)
 		red = append(red, r...)
 		amber = append(amber, a...)
-		amber = append(amber, lockCoverageGaps(st, byID, p.Observations)...)
+		amber = append(amber, lockCoverageGaps(mode, st, byID, p.Observations)...)
 		for _, req := range st.Requires {
 			if isAttackID(req) {
 				if !ran[req] {
@@ -225,7 +237,7 @@ func indexObservations(list []Observation) (map[string]Observation, []string) {
 // invariant's budget when it is declared. A contradiction is red, unusable or
 // unrelated evidence is amber. For an invariant declared optional, a
 // contradiction is only amber, unless a statement requires the attack.
-func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observation, all []Observation, requiredAttack bool) (red, amber []string) {
+func heldAttackGaps(mode string, atk Attack, byID map[string]Invariant, obs map[string]Observation, all []Observation, requiredAttack bool) (red, amber []string) {
 	label := fmt.Sprintf("attack %s (held, %s)", atk.ID, atk.Invariant)
 	var noEvidence []string
 	if len(atk.Evidence) == 0 {
@@ -242,9 +254,9 @@ func heldAttackGaps(atk Attack, byID map[string]Invariant, obs map[string]Observ
 	amber = append(noEvidence, amber...)
 	// Like an invariant, a held attack is checked against every applicable
 	// measurement, cited or not.
-	r, a := verifyWithUncited(label, check, ev, uncitedPredicateObs(check, obs, all))
+	r, a := verifyWithUncited(mode, label, check, ev, uncitedPredicateObs(check, obs, all))
 	amber = append(amber, a...)
-	r2, a2 := uncitedBudgetGaps(label, check, obs, all)
+	r2, a2 := uncitedBudgetGaps(mode, label, check, obs, all)
 	r, amber = append(r, r2...), append(amber, a2...)
 	if ok && !declared.Required && !requiredAttack {
 		return nil, append(amber, r...)
@@ -328,7 +340,7 @@ func concurrentGaps(st Statement, fs []ChangeFile) (red, amber []string) {
 // amber: whether the break is red is decided by the caller (required attack,
 // required or undeclared invariant). A broke attack always yields at least one
 // finding, so it is never green.
-func brokeAttackFindings(atk Attack, byID map[string]Invariant, obs map[string]Observation) []string {
+func brokeAttackFindings(mode string, atk Attack, byID map[string]Invariant, obs map[string]Observation) []string {
 	label := fmt.Sprintf("attack %s (broke) %s", atk.ID, atk.Invariant)
 	if len(atk.Evidence) == 0 {
 		return []string{fmt.Sprintf("attack %s (broke, %s) cites no evidence", atk.ID, atk.Invariant)}
@@ -338,7 +350,7 @@ func brokeAttackFindings(atk Attack, byID map[string]Invariant, obs map[string]O
 	if declared, ok := byID[atk.Invariant]; ok {
 		check.BudgetMS = declared.BudgetMS
 	}
-	r, a := verify(label, check, ev)
+	r, a := verify(mode, label, check, ev)
 	out := append(append(gaps, r...), a...)
 	if len(r) == 0 && len(a) == 0 && len(gaps) == 0 {
 		out = append(out, label+": the evidence does not show the break (the invariant's check holds on it)")
@@ -365,7 +377,7 @@ var blockedProbes = map[string][]string{
 // have the stall invariant of each blocked probe declared required, and a
 // measured probe series of that probe on the table. Otherwise the stall on
 // that table was not observed: amber.
-func lockCoverageGaps(st Statement, byID map[string]Invariant, all []Observation) []string {
+func lockCoverageGaps(mode string, st Statement, byID map[string]Invariant, all []Observation) []string {
 	var gaps []string
 	for _, kind := range blockedProbes[st.Lock] {
 		bk := budgetKinds[kind]
@@ -379,7 +391,7 @@ func lockCoverageGaps(st Statement, byID map[string]Invariant, all []Observation
 			}
 			if !slices.ContainsFunc(all, func(o Observation) bool {
 				_, usable := measure(o)
-				return o.Type == bk.obsType && o.Probe == bk.probe && o.Subject == s && o.Error == "" && o.Value != nil && usable
+				return o.Type == stallSeriesType(mode) && o.Probe == bk.probe && o.Subject == s && o.Error == "" && o.Value != nil && usable
 			}) {
 				gaps = append(gaps, fmt.Sprintf("statement %d locks %s (%s), but %s is unobserved: no %s probe series of the table", st.N, s, st.Lock, id, bk.probe))
 			}
