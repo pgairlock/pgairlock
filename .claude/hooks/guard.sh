@@ -7,6 +7,10 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 input="$(cat)"
+# Fold Unicode look-alikes before matching gates (#226): case-insensitive APFS opens
+# U+212A (Kelvin sign) as "k" and U+017F (long s) as "s". NFKC + casefold also folds
+# compatibility forms such as fullwidth letters (stricter than APFS, never looser).
+fold() { python3 -c 'import sys, unicodedata as u; print(u.normalize("NFKC", u.normalize("NFKC", sys.argv[1]).casefold()))' "$1"; }
 
 tool="$(jq -r '.tool_name // ""' <<<"$input")"
 case "$tool" in
@@ -46,13 +50,14 @@ attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc
 lint_fixtures='pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)'
 protected="^(lab/regression/.*|$attack_oracle|$lint_fixtures)$"
 rel="${path#"$root"/}"
+folded_rel="$(fold "$rel")"
 # Git internals (refs, config, a worktree's .git file) decide what origin/main is, and
 # so which gate files count as new: never writable through a file tool (PR #227).
-if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$rel"; then
+if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$folded_rel"; then
   echo "Blocked by guard: $rel is inside Git internals, a protected gate (refs decide which gate files are new). Use git commands that do not move refs; open an issue labelled needs-human if you need this." >&2
   exit 2
 fi
-if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"; then
+if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$folded_rel"; then
   # Creation exemption (#67): allowed only for a gate file that origin/main does not
   # have. Regression tree and testdata never qualify. Any doubt (no repository, no
   # origin/main, symlinked path, Git error) blocks.
@@ -64,6 +69,9 @@ import sys
 
 root, rel = sys.argv[1:]
 if os.environ.get("PGAIRLOCK_GUARD_NO_CREATE", "") not in ("", "0"):
+    sys.exit(1)
+# Gate file names are ASCII: a non-ASCII name that folds onto a gate is never "new" (#226).
+if not rel.isascii():
     sys.exit(1)
 folded = rel.casefold()
 parts = folded.split("/")
@@ -109,10 +117,15 @@ import shlex
 import sys
 
 import subprocess
+import unicodedata
+
+def fold(value):
+    # Same folding as the shell fold() above (#226).
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", value).casefold())
 
 root, command = sys.argv[1:]
 real_root = root
-root = root.lower()
+root = fold(root)
 
 def git_dirs():
     # The repository's own Git directories; a worktree's live outside its root.
@@ -126,13 +139,13 @@ def git_dirs():
     for line in out.splitlines():
         if line:
             full = os.path.join(real_root, line)
-            dirs += [os.path.normpath(full).lower(), os.path.realpath(full).lower()]
+            dirs += [fold(os.path.normpath(full)), fold(os.path.realpath(full))]
     return dirs
 
 GIT_DIRS = git_dirs()
 
 def git_internal(value):
-    path = os.path.normpath(os.path.join(root, os.path.expanduser(value))).lower()
+    path = fold(os.path.normpath(os.path.join(root, os.path.expanduser(value))))
     parts = path.split("/")
     if ".git" in parts or parts[-1] == ".gitconfig" or path.endswith("/git/config"):
         return True
@@ -230,7 +243,7 @@ def protected(value):
     if git_internal(value):
         return True
     # Normalize literal absolute/relative operands, including //, /./ and /../.
-    path = os.path.normpath(os.path.join(root, value)).lower()
+    path = fold(os.path.normpath(os.path.join(root, value)))
     if path == root or root.startswith(path.rstrip("/") + "/"):
         return True
     if not path.startswith(root + "/"):
@@ -389,7 +402,7 @@ fi
 # Legacy shell matching: cd-relative writes and dynamic expansions remain heuristic.
 # Strip literal absolute repo prefixes, then require a path-token boundary.
 # Bare regression tree targets must match too (rm/checkout need no trailing slash).
-shell_text="${text//"$root"\//}"
+shell_text="$(fold "${text//"$root"\//}")"
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
 oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"

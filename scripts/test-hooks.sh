@@ -46,6 +46,25 @@ for path in \
   json="$(jq -nc --arg command "echo x > $path" '{tool_name:"Bash",tool_input:{command:$command}}')"
   run 2 "Bash protects $path" "$json" "protected gate"
 done
+# Unicode look-alikes (#226): APFS folds case per Unicode, so U+212A (Kelvin sign) opens "k" and
+# U+017F (long s) opens "s"; the guard folds paths (NFKC + casefold) before matching. Paths are
+# JSON strings so the escapes also work in bash 3.2.
+for p in '"pkg/engine/attac\u212a/atk005/invariant.go"' '"lab/regre\u017fsion/case.sql"' \
+  '"pkg/engine/attack/atk005/deci\uff44e.go"' '"pkg/engine/lint/rules/pga001/\u212aBAD.sql/../bad.sql"' \
+  '"pkg/engine/attack/atk005/te\u017ftdata/x.json"' '"pkg/engine/attack/atk005/DOC.MD"'; do
+  json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
+  run 2 "Write protects look-alike $p" "$json" "protected gate"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("echo x > " + $p)}}')"
+  run 2 "Bash protects look-alike $p" "$json" "protected gate"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("rm " + $p)}}')"
+  run 2 "Bash rm protects look-alike $p" "$json" "protected gate"
+done
+for p in '"docs/za\u017c\u00f3\u0142\u0107.md"' '"pkg/engine/attack/atk005/r\u00e9sum\u00e9.go"'; do
+  json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
+  run 0 "Write allows non-ASCII $p" "$json"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("echo x > " + $p)}}')"
+  run 0 "Bash allows non-ASCII $p" "$json"
+done
 for path in pkg/engine/attack/atk005/attack.go pkg/engine/attack/adversary/adversary.go \
   pkg/engine/attack/atk005/bad.sql.go docs/site/pkg/engine/attack/x.md \
   docs/site/pkg/engine/attack/atk005/bad.sql docs/site/lab/regression/case.sql \
