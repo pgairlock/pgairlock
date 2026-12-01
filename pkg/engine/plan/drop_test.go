@@ -61,12 +61,15 @@ func TestPlan_DropResolvedFromEarlierStatements(t *testing.T) {
 
 // The re-runnable form of a concurrent build drops the index first:
 // DROP INDEX CONCURRENTLY IF EXISTS i; CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON t.
-// On a re-run after an interrupted build the drop removes the invalid index i,
-// which can only be the index this file creates, so it locks that table. The
-// rule needs IF EXISTS, a later CREATE INDEX of the same name on one resolved
-// table, and nothing in between that makes names unresolved.
+// When the catalog confirms that i does not exist before the file
+// (IndexesComplete), a re-run's drop can only remove the index this file
+// creates, so it locks that table. The rule needs the complete catalog, IF
+// EXISTS, a later CREATE INDEX of the same name on one resolved table, and
+// nothing in between that makes names unresolved. An existing i keeps its
+// real owner, whatever the file creates later.
 func TestPlan_DropIfExistsOfAnIndexTheFileCreatesLater(t *testing.T) {
 	const nt = "-- pgairlock:no-transaction\n"
+	catalog := Options{PublicSearchPath: true, IndexesComplete: true, Indexes: map[string]string{"public.ci_kind_idx": ci}}
 	cases := []struct {
 		name, sql string
 		opts      Options
@@ -75,21 +78,25 @@ func TestPlan_DropIfExistsOfAnIndexTheFileCreatesLater(t *testing.T) {
 		unknown   bool
 	}{
 		{"drop-first rerunnable form", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);",
-			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "public.customers", false},
+			catalog, DropIndexConcurrentlyOp, "public.customers", false},
 		{"qualified names", nt + "DROP INDEX CONCURRENTLY IF EXISTS public.q_idx;\nCREATE INDEX CONCURRENTLY q_idx ON public.customers (name);",
-			Options{}, DropIndexConcurrentlyOp, "public.customers", false},
+			Options{IndexesComplete: true}, DropIndexConcurrentlyOp, "public.customers", false},
+		{"absence not confirmed by a catalog", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+		{"the name exists on another table", nt + "DROP INDEX CONCURRENTLY IF EXISTS ci_kind_idx;\nCREATE INDEX CONCURRENTLY ci_kind_idx ON customers (name);",
+			catalog, DropIndexConcurrentlyOp, ci, false},
 		{"without IF EXISTS", nt + "DROP INDEX CONCURRENTLY q_idx;\nCREATE INDEX CONCURRENTLY q_idx ON customers (name);",
-			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+			catalog, DropIndexConcurrentlyOp, "", true},
 		{"another name later", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY r_idx ON customers (name);",
-			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+			catalog, DropIndexConcurrentlyOp, "", true},
 		{"same name on two tables", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON orgs (name);",
-			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+			catalog, DropIndexConcurrentlyOp, "", true},
 		{"search_path changed before the create", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nSET search_path = other;\nCREATE INDEX CONCURRENTLY q_idx ON customers (name);",
-			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+			catalog, DropIndexConcurrentlyOp, "", true},
 		{"unconfirmed search_path", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY q_idx ON customers (name);",
-			Options{}, DropIndexConcurrentlyOp, "", true},
+			Options{IndexesComplete: true}, DropIndexConcurrentlyOp, "", true},
 		{"create only before the drop", nt + "CREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);\nDROP INDEX CONCURRENTLY IF EXISTS q_idx;",
-			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+			catalog, DropIndexConcurrentlyOp, "", true},
 	}
 	for _, c := range cases {
 		p := BuildWith(parse.ParseFile("V.sql", c.sql), c.opts)

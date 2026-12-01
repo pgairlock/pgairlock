@@ -204,6 +204,7 @@ type state struct {
 	constraints     map[string]constraint // table + "\x00" + name -> constraint added earlier
 	indexes         map[string]string     // qualified index name -> table, created earlier or given in Options
 	searchPath      bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
+	indexesComplete bool                  // indexes held every index of the database (Options.IndexesComplete), still true
 	pos             int                   // index of the statement being classified
 	later           map[string]laterIndex // index name -> the CREATE INDEX of it in this file (laterIndexes)
 	temp            map[string]bool       // relation names of temporary tables: an unqualified one may mean either
@@ -230,6 +231,10 @@ type Options struct {
 	// in the file: otherwise the locked tables are not known (unknown).
 	Indexes     map[string]string
 	Constraints map[string]string
+	// IndexesComplete: Indexes lists every index of the database before the
+	// file runs (read from its catalog), so a name missing from it does not
+	// exist. Rehearsal sets it from the clone; lint and plan cannot.
+	IndexesComplete bool
 }
 
 // laterIndex is a CREATE INDEX of a name in the file: its statement index and
@@ -293,6 +298,7 @@ func BuildWith(f parse.File, o Options) Plan {
 		}
 	}
 	st.later = laterIndexes(f, o)
+	st.indexesComplete = o.IndexesComplete
 	explicit := false // inside an explicit BEGIN of a no-transaction file
 	last := len(f.Statements) - 1
 	onlySettings := true // every statement so far is SET or RESET
@@ -305,6 +311,7 @@ func BuildWith(f parse.File, o Options) Plan {
 			clear(st.createdUnq)
 			clear(st.indexes)
 			clear(st.constraints)
+			st.indexesComplete = false
 		}
 		// Only a leading BEGIN (only SET/RESET before it) and a trailing
 		// COMMIT are modeled. Any other
@@ -477,9 +484,10 @@ func classify(ps parse.Statement, st *state) Statement {
 			s.Operations = []Operation{op}
 			for _, n := range ps.Drop.Names {
 				t, ok := st.indexes[n]
-				// DROP INDEX … IF EXISTS of a name the file creates later (the
-				// re-runnable drop-first form) can only drop that index.
-				if l, found := st.later[n]; !ok && ps.Drop.IfExists && found && l.pos > st.pos && l.table != "" {
+				// DROP INDEX … IF EXISTS of a name the catalog confirms absent and
+				// the file creates later (the re-runnable drop-first form) can
+				// only drop that index on a re-run.
+				if l, found := st.later[n]; !ok && st.indexesComplete && ps.Drop.IfExists && found && l.pos > st.pos && l.table != "" {
 					t, ok = l.table, true
 				}
 				if !ok {
