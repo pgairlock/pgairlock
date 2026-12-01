@@ -38,7 +38,7 @@ type predicate func(label string, ev []Observation) (red, amber []string)
 // predicates lists the non-budget kinds the code can verify. Any other
 // non-budget kind is unverified (amber).
 var predicates = map[string]predicate{
-	"no_invalid_index":   zeroCount("invalid_indexes_after_repair"),
+	"no_invalid_index":   noInvalidIndex,
 	"old_app_queries_ok": zeroCount("old_app_query_errors"),
 	"rows_preserved":     rowsPreserved,
 	"data_preserved":     dataPreserved,
@@ -87,7 +87,7 @@ func compareChecksums(label string, before, after []Observation, beforeT, afterT
 // observation of these types for the invariant's subject is applicable,
 // whether or not the invariant cites it.
 var predicateTypes = map[string][]string{
-	"no_invalid_index":   {"invalid_indexes_after_repair"},
+	"no_invalid_index":   {"invalid_indexes_after_repair", "invalid_indexes_after_rerun"},
 	"old_app_queries_ok": {"old_app_query_errors"},
 	"rows_preserved":     {"row_count_before", "row_count_after", ObsDeclaredRowsAdded, ObsDeclaredRowsRemoved},
 	"data_preserved":     {"table_checksum_before", "table_checksum_after"},
@@ -125,6 +125,18 @@ func zeroCount(typ string) predicate {
 		}
 		return red, amber
 	}
+}
+
+// noInvalidIndex holds when the repair left 0 invalid indexes (required) and
+// every re-run of the file, when there is one (CREATE INDEX CONCURRENTLY IF NOT
+// EXISTS, issue #140), left 0 invalid indexes too.
+func noInvalidIndex(label string, ev []Observation) (red, amber []string) {
+	red, amber = zeroCount("invalid_indexes_after_repair")(label, ev)
+	if len(ofType(ev, "invalid_indexes_after_rerun")) > 0 {
+		r, a := zeroCount("invalid_indexes_after_rerun")(label, ev)
+		red, amber = append(red, r...), append(amber, a...)
+	}
+	return red, amber
 }
 
 // rowsPreserved holds when every row_count_before equals every row_count_after.

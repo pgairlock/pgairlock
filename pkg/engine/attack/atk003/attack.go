@@ -88,7 +88,8 @@ func sqlstate(err error) string {
 // cancels it once pg_stat_progress_create_index shows a build phase, and then
 // repairs. Held: the cancel was confirmed (57014), an invalid index was
 // detected, and after DROP INDEX CONCURRENTLY + retry no invalid index is left.
-// Broke: the repair failed or an invalid index remains. Otherwise inconclusive.
+// Broke: the repair failed, an invalid index remains, or (IF NOT EXISTS) a
+// re-run of the file left an invalid index. Otherwise inconclusive.
 func (atk) Invariant(table string) string { return "no_invalid_index." + table }
 
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
@@ -182,28 +183,44 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		return report("expected an invalid index after the cancel in phase %q, got none.", phase)
 	}
 
-	// A real re-run of the file: with IF NOT EXISTS the statement sees the invalid
-	// index as existing and skips it, so the index stays invalid. The documented
-	// repair below drops it first; this observation records what a plain re-run
-	// would leave (a no-op for IF NOT EXISTS, so it does not change the repair).
+	// A real re-run of the file, as an interrupted deploy does it: with IF NOT
+	// EXISTS the CIC sees the invalid index as existing and skips it, so the
+	// index stays invalid unless the file drops it first (DROP INDEX
+	// CONCURRENTLY IF EXISTS before the CIC). An invalid index left by a
+	// successful re-run breaks the invariant; a re-run that fails is only noted,
+	// because the file is then not re-runnable as a whole.
 	var rerunWarning string
+	var rerunLeft []string
+	var rerunObs string
 	if target.Index != nil && target.Index.IfNotExists {
-		rerunErr := exec(ctx, ctl, target.SQL)
+		var rerunErr error
+		if env.Migrate != nil {
+			if m := env.Migrate(ctx, ctl); !m.Completed {
+				rerunErr = fmt.Errorf("statement %d: %s", m.Statement, m.Error)
+				if m.SQLState != "" {
+					rerunErr = &pgconn.PgError{Code: m.SQLState, Message: fmt.Sprintf("statement %d: %s", m.Statement, m.Error)}
+				}
+			}
+		} else {
+			rerunErr = exec(ctx, ctl, target.SQL)
+		}
 		left, err := invalidIndexes(ctx, ctl, table)
 		if err != nil {
 			return report("got %v while checking a re-run of the file.", err)
 		}
 		if rerunErr == nil {
 			now := time.Now()
-			rerunObs := env.Add(proof.Observation{Type: "invalid_indexes_after_rerun", Subject: table, Value: attack.Num(float64(len(left))),
+			rerunObs = env.Add(proof.Observation{Type: "invalid_indexes_after_rerun", Subject: table, Value: attack.Num(float64(len(left))),
 				ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{left})})
 			res.Evidence = append(res.Evidence, rerunObs)
-			if len(left) > 0 {
-				rerunWarning = fmt.Sprintf(" Warning: a re-run of the file as authored (IF NOT EXISTS) skipped the invalid index and left %v invalid (%s); recovery needs DROP INDEX CONCURRENTLY before the re-run.", left, rerunObs)
-			}
+			rerunLeft = left
 		} else {
 			rerunWarning = fmt.Sprintf(" Warning: a re-run of the file as authored (IF NOT EXISTS) failed: %s %v.", sqlstate(rerunErr), rerunErr)
 		}
+	}
+	cancelInvalid := invalid
+	if len(rerunLeft) > 0 {
+		invalid = rerunLeft // the re-run applied the rest of the file; repair what it left
 	}
 
 	// Repair: drop each invalid index concurrently, then retry the statement as authored.
@@ -225,6 +242,14 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{after, fmt.Sprint(repairErr)})})
 	res.Evidence = append(res.Evidence, repairObs)
 	switch {
+	case len(rerunLeft) > 0:
+		res.Status = proof.AttackBroke
+		repairNote := "the documented repair (DROP INDEX CONCURRENTLY, then retry) left 0 invalid"
+		if repairErr != nil || len(after) > 0 {
+			repairNote = fmt.Sprintf("the documented repair also failed (%v, %v invalid)", repairErr, after)
+		}
+		return report("cancelled in phase %q (57014) leaving %v invalid, expected a re-run of the file to leave every index valid, got %v still invalid (%s) because IF NOT EXISTS skips an invalid index; %s (%s). Drop the index first with DROP INDEX CONCURRENTLY IF EXISTS before the CREATE INDEX CONCURRENTLY.",
+			phase, cancelInvalid, rerunLeft, rerunObs, repairNote, repairObs)
 	case repairErr != nil:
 		res.Status = proof.AttackBroke
 		return report("cancelled in phase %q (57014) leaving %d invalid index(es), expected DROP INDEX CONCURRENTLY + retry to succeed, got %s %v.%s", phase, len(invalid), sqlstate(repairErr), repairErr, rerunWarning)
