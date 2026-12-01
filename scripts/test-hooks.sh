@@ -77,9 +77,10 @@ json="$(jq -nc '{tool_name:"Bash",tool_input:{command:"echo x > lab/regression/c
 PATH="$fake:$PATH" run 2 "Bash blocked when fold fails" "$json" "cannot normalize"
 rm -rf "$fake"
 # Large file-tool content is not folded and passes (#273 review: argv limit on Linux).
-big="$(head -c 200000 /dev/zero | tr '\0' 'a')"
-json="$(jq -nc --arg path "$root/docs/large.md" --arg c "$big" '{tool_name:"Write",tool_input:{file_path:$path,content:$c}}')"
-run 0 "Write with 200 KB of content" "$json"
+# The content is built inside jq, never through argv; an empty input would pass vacuously, so check the size.
+json="$(jq -nc --arg path "$root/docs/large.md" '{tool_name:"Write",tool_input:{file_path:$path,content:("a" * 200000)}}')"
+if (( ${#json} > 200000 )); then run 0 "Write with 200 KB of content" "$json"
+else echo "FAIL Write with 200 KB of content: test input not built (${#json} bytes)"; fail=1; fi
 for p in '"docs/za\u017c\u00f3\u0142\u0107.md"' '"pkg/engine/attack/atk005/r\u00e9sum\u00e9.go"'; do
   json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
   run 0 "Write allows non-ASCII $p" "$json"
