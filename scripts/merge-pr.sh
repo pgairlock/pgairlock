@@ -31,7 +31,9 @@ labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 [[ "$(jq -r .mergeable <<<"$j")" == "MERGEABLE" ]] || { echo "refuse: not mergeable"; exit 1; }
 # A trusted maintainer marker (posted after a documented triage, W10/W11) overrides a failed AI review run only;
 # every other check must still be green.
-trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
+# The trusted identity is the pgairlock-reviewer GitHub App (#56; GraphQL login "pgairlock-reviewer"), not the account
+# that opens PRs: markers from any other login are ignored.
+trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the login that records reviews (pgairlock-reviewer)}"
 n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
       | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
 # Author != approver (#56): a marker posted by the PR's own author is a self-approval and overrides nothing.
