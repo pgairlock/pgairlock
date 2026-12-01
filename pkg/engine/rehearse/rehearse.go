@@ -749,7 +749,7 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 	if err != nil {
 		return nil, nil, "", err
 	}
-	drop := func() error { return r.lease.DropClone(context.Background(), name) }
+	drop := r.recordedDrop(name, func() error { return r.lease.DropClone(context.Background(), name) })
 	now := time.Now()
 	r.b.add(proof.Observation{Type: "clone_created_ms", Subject: name, Value: attack.Num(float64(c.Duration.Microseconds()) / 1000),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{name, c.OID})})
@@ -759,6 +759,25 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
 	}
 	return r.sessionConfig(name), drop, name, nil
+}
+
+// recordedDrop wraps the drop of clone name: a failed drop is recorded as a
+// clone_drop_failed observation and a proof warning (issue #101), so the run
+// reports it instead of leaving it for the next run's leftover check. The
+// error is still returned; callers that ignore it lose nothing. Clones are
+// dropped one at a time, like they are created.
+func (r *run) recordedDrop(name string, drop func() error) func() error {
+	return func() error {
+		err := drop()
+		if err != nil {
+			now := attack.Ts(time.Now())
+			id := r.b.add(proof.Observation{Type: "clone_drop_failed", Subject: name, ScheduledAt: now, StartedAt: now,
+				SHA: attack.SHA([]any{name, err.Error()}), Error: err.Error()})
+			r.warnings = append(r.warnings, proof.Warning{What: "clone " + name + " was not dropped: " + err.Error() +
+				"; the next run reports it as a leftover", Evidence: []string{id}})
+		}
+		return err
+	}
 }
 
 // sessionConfig connects to database name as the rehearse role. Trials and
@@ -782,12 +801,12 @@ func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.C
 		return nil, nil, nil, err
 	}
 	workName := name + "_w"
-	dropWork := func() error {
+	dropWork := r.recordedDrop(workName, func() error {
 		return r.lease.Step(context.Background(), func(ctx context.Context, lab *pgx.Conn) error {
 			_, err := lab.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{workName}.Sanitize()+" WITH (FORCE)")
 			return err
 		})
-	}
+	})
 	drop := func() error { return errors.Join(dropWork(), dropRef()) }
 	// The work copy is made from the reference inside a lease step; the
 	// reference is the clone recorded under the lease.
