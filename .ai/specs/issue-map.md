@@ -1,6 +1,6 @@
 # Issue map
 
-Backlog story and epic IDs mapped to GitHub issues in `pgairlock/pgairlock`. Created 2026-11-28; update when issues are added.
+Backlog story and epic IDs mapped to GitHub issues in `pgairlock/pgairlock`. Created 2026-11-28, v0.3.0 stories added 2026-12-01; update when issues are added.
 
 | ID | Issue | Title |
 |---|---|---|
@@ -43,6 +43,27 @@ Backlog story and epic IDs mapped to GitHub issues in `pgairlock/pgairlock`. Cre
 | E10-S01 | #38 | E10-S01 Security notes describe agent boundaries and the prompt injection containment results |
 | E10-S02 | #39 | E10-S02 Authorization tests prove cross-team isolation and refusal of foreign-role actions |
 | E10-S03 | #40 | E10-S03 Integration test covers the full path: sign in, change request, rehearsal, proof, DBA approval |
+| E11-S01 | #233 | E11-S01 `pgairlock doctor` checks the local setup and prints the fix for every failure |
+| E11-S02 | #234 | E11-S02 Integration tests run on PostgreSQL 14, 15, 16, 17 and 18 in CI |
+| E11-S03 | #235 | E11-S03 Homebrew tap, npm and pip packages install the same release binary |
+| E11-S04 | #236 | E11-S04 MCP server is listed in the MCP Registry |
+| E11-S05 | #237 | E11-S05 A clean-machine run reaches the first proof in under 5 minutes |
+| E12-S00 | #238 | E12-S00 Spec: migration sources: one normalised migration unit for every tool |
+| E12-S01 | #239 | E12-S01 Flyway adapter and `pgairlock adopt flyway` |
+| E12-S02 | #240 | E12-S02 Prisma Migrate adapter |
+| E12-S03 | #241 | E12-S03 Drizzle Kit adapter |
+| E12-S04 | #242 | E12-S04 Django and Alembic adapters from generated SQL |
+| E12-S05 | #243 | E12-S05 MikroORM adapter: static extraction of `addSql` from migration classes |
+| E12-S06 | #244 | E12-S06 Spike: Rails migrations |
+| E12-S07 | #245 | E12-S07 Report objects the ORM does not declare |
+| E13-S00 | #246 | E13-S00 Failure gallery format: sealed regression case plus a docs page per public incident |
+| E13-S01 | #247 | E13-S01 Gallery: Railway plain index build on a large table |
+| E13-S02 | #248 | E13-S02 Gallery: GoCardless foreign key locking the referenced table |
+| E13-S03 | #249 | E13-S03 Gallery: GitLab DDL blocked by anti-wraparound autovacuum |
+| E13-S04 | #250 | E13-S04 Gallery: Autumn rollback deadlock and collation change |
+| E14-S01 | #251 | E14-S01 GitLab CI template runs lint and rehearsal and posts the proof on the merge request |
+| E14-S02 | #252 | E14-S02 Example repository uses the GitHub Action on real migrations |
+| E14-S03 | #253 | E14-S03 Comparison pages with dated, sourced claims |
 | E00 (epic) | #42 | E00 Epic: Foundations: harness, proof contract and lab data |
 | E01 (epic) | #43 | E01 Epic: Accounts, roles and tokens |
 | E02 (epic) | #44 | E02 Epic: Projects, connections and lock budgets |
@@ -54,4 +75,9 @@ Backlog story and epic IDs mapped to GitHub issues in `pgairlock/pgairlock`. Cre
 | E08 (epic) | #50 | E08 Epic: CI integration and release |
 | E09 (epic) | #51 | E09 Epic: Documentation site |
 | E10 (epic) | #52 | E10 Epic: Quality and security verification |
-| Sprint status (pinned) | #53 | Sprint status |
+| Sprint status (closed) | #53 | Sprint status |
+| E11 (epic) | #254 | E11 Epic: Install and run in 5 minutes |
+| E12 (epic) | #255 | E12 Epic: Migration sources: ORM and runner adapters |
+| E13 (epic) | #256 | E13 Epic: Failure gallery |
+| E14 (epic) | #257 | E14 Epic: CI and onboarding beyond GitHub |
+| v0.3.0 plan (pinned) | #258 | v0.3.0 plan |
