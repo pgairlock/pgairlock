@@ -75,6 +75,7 @@ jobs:
       - run: scripts/test-weekly-report.sh
       - run: scripts/test-reviewer-eval.sh
       - run: scripts/test-check-ruleset.sh
+      - run: scripts/test-pr-policy.sh
 
   pr-title:
     name: conventional PR title
