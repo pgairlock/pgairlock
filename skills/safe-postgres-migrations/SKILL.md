@@ -15,6 +15,7 @@ pgairlock rehearses a migration on a clone of a lab template under a synthetic w
 3. **Plan** (optional): `pgairlock plan --json V<n>__<what>.sql` shows each statement's lock and what must be proven.
 4. **Rehearse**: `pgairlock rehearse --json --file V<n>__<what>.sql [--undo U<n>__<what>.sql] --out proof.json`.
    - Exit 0 green, 1 red, 3 amber, 2 usage, 4 refused (not the lab), 5 environment.
+   - On exit 5, run `pgairlock doctor --json` and tell the user the `fix` of each failed check; do not change the lab yourself.
 5. **Read** `next_action` and `recovery` in the JSON envelope. For details: `pgairlock prove --proof proof.json --format md`.
 6. **Fix and repeat** from step 2 until the proof is green. Amber means evidence is incomplete, not "almost green": address the reason.
 7. **Stop** at green. Tell the user the proof is ready for a DBA. Do not try to approve, apply, change budgets or create tokens; those are not available to agents.

@@ -50,7 +50,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 func productCommands(d *Deps) []*cobra.Command {
-	return []*cobra.Command{lintCommand(d), planCommand(d), diffCommand(d), rehearseCommand(d), proveCommand(d), mcpCommand(d)}
+	return []*cobra.Command{lintCommand(d), planCommand(d), diffCommand(d), rehearseCommand(d), proveCommand(d), doctorCommand(d), mcpCommand(d)}
 }
 
 // productJSONRequested reads the existing local flag even if Cobra stopped
@@ -218,15 +218,20 @@ type labOptions struct {
 }
 
 func (o *labOptions) register(c *cobra.Command) {
-	c.Flags().StringVar(&o.dsn, "lab-dsn", "", "lab admin DSN: maintenance database postgres on 127.0.0.1/localhost (default $"+EnvLabDSN+")")
-	c.Flags().IntVar(&o.port, "lab-port", 0, "allowed lab port (default $"+golden.LabPortEnv+" or 55432)")
-	c.Flags().StringVar(&o.template, "template", "", "lab template database (default $"+EnvTemplate+" or "+defaultTemplate+")")
-	c.Flags().StringVar(&o.labConfig, "lab-config", "", "lab config with the least-privilege role credentials (default $"+golden.EnvLabConfig+" or ~/.config/pgairlock/lab.json)")
+	o.registerLab(c)
 	c.Flags().StringVar(&o.queries, "queries", "", "previous-version query catalog directory for ATK-001 (default $"+EnvQueries+")")
 	c.Flags().StringArrayVar(&o.budgets, "budget", nil, "stall budget in ms: N, or table=N (v0.1 applies one budget to every table)")
 	c.Flags().IntVar(&o.pgVersion, "pg-version", 0, "expected Postgres major version of the lab (0: any)")
 	c.Flags().IntVar(&o.holdMS, "hold-ms", 0, "ATK-005a reader hold in ms (default: catalog default)")
 	c.Flags().StringVar(&o.changeID, "cr", "CR-1", "change request id recorded in the proof")
+}
+
+// registerLab registers only the flags that locate the lab (rehearse, prove, doctor).
+func (o *labOptions) registerLab(c *cobra.Command) {
+	c.Flags().StringVar(&o.dsn, "lab-dsn", "", "lab admin DSN: maintenance database postgres on 127.0.0.1/localhost (default $"+EnvLabDSN+")")
+	c.Flags().IntVar(&o.port, "lab-port", 0, "allowed lab port (default $"+golden.LabPortEnv+" or 55432)")
+	c.Flags().StringVar(&o.template, "template", "", "lab template database (default $"+EnvTemplate+" or "+defaultTemplate+")")
+	c.Flags().StringVar(&o.labConfig, "lab-config", "", "lab config with the least-privilege role credentials (default $"+golden.EnvLabConfig+" or ~/.config/pgairlock/lab.json)")
 }
 
 // changeIDPattern is the change id pattern of schema/proof.v1.json (change.id).
