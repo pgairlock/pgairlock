@@ -25,15 +25,18 @@ The metric is **observed heavyweight-lock waiting by the probe backends**, whate
 - A poll that does not return a row for a live probe PID, returns a different `query_start` than the probe's current execution, or is later than 3× the interval marks the probe sample's coverage as **incomplete**. Missing data is unknown, never zero.
 
 ### Estimator and uncertainty
+**What the budget bounds:** the longest single heavyweight-lock wait (episode) of any probe sample, i.e. how long one probe query stayed blocked without interruption. This is what "a migration blocks writes" means. A sample's cumulative lock waiting across several episodes is reported but not budgeted, because short waits between polls cannot be bounded tightly (an exact cumulative bound would equal the whole latency).
+
 For each probe sample, from the polls covering its execution interval:
 - an **episode** is identified by (PID, lock target, `waitstart`): two polls belong to the same episode only when they report the same ungranted lock with the same `waitstart`, so leaving a wait and entering another between polls is always two episodes;
-- **lower bound** = sum over episodes of (the latest poll's `clock_timestamp()` that still saw the episode − its `waitstart`). This is time the server itself reports as spent waiting, not an interpolation between polls; a poll that sees `wait_event_type = 'Lock'` without a matching `pg_locks` row adds nothing to the lower bound;
-- **upper bound** = sum over episodes of (first poll after the episode − last poll before it), clipped to the sample's execution interval; with incomplete coverage, upper bound = the sample's total latency.
-A sample's lock wait is reported as `[lower, upper]`.
+- per observed episode, **lower bound** = the latest poll's `clock_timestamp()` that still saw it − its `waitstart` (time the server reports as spent waiting, never an interpolation); **upper bound** = the first poll after the episode ended − its `waitstart`, clipped to the sample's execution interval;
+- an episode that no poll saw lies entirely between two consecutive polls, so it is shorter than that poll interval: **unseen-episode bound** = the largest poll interval inside the sample;
+- the sample's **longest-episode bounds** are `[max lower, max(max upper, unseen-episode bound)]`; with incomplete coverage the upper bound is the sample's total latency;
+- the sample's **cumulative lock wait** (sum of observed lower bounds) is recorded as an observation only.
 
 ### Observations
 Per probe series (table × read/write) in each trial:
-- `probe_lock_wait_ms` (new): the largest lower bound and the largest upper bound over the window's samples, `poll_ms` (achieved median and max poll interval), `coverage` (complete / incomplete), the `wait_event` and blocker PIDs of the longest wait.
+- `probe_lock_wait_ms` (new): the longest-episode lower and upper bounds, maximised over the window's samples, the largest cumulative lock wait of a sample, `poll_ms` (achieved median and max poll interval), `coverage` (complete / incomplete), the `wait_event` and blocker PIDs of the longest wait.
 - `probe_stall_ms` (existing, unchanged meaning): longest total latency. Stays in the proof and the renderers.
 - `lab_noise_ms` (new, once per trial): p99 probe latency in the warm-up window before the migration starts. It describes the machine, not the migration.
 
@@ -56,6 +59,7 @@ For `read_stall_budget` / `write_stall_budget`:
 - **L-AC2** Given `CREATE INDEX CONCURRENTLY` with a bounded load generator on the lab server (measured CPU and I/O load recorded in the test log), When the trial runs 3 times on fresh clones, Then no run is broken; a run is held or, when the sampler could not keep coverage, unobserved with the reason; and at least one run must contain a sample whose total latency exceeds the budget without lock waits, otherwise the test is reported as not exercising its claim.
 - **L-AC3** Given fault injection that drops the sampler (a) before any observation, (b) mid-window, (c) after a proven over-budget lock wait, Then the invariant is (a) unobserved, (b) unobserved, (c) broken.
 - **L-AC4** Given a sample whose lock-wait lower bound is under the budget and upper bound over it (straddling, by poll-phase injection), Then unobserved; given several short waits in one sample summing over the budget, Then the bounds add up across episodes.
+- **L-AC4c** Given an injected sequence with one 190 ms episode and several 3 ms episodes between polls in the same sample (cumulative 202 ms, budget 200 ms), Then the longest-episode bounds stay under the budget, the cumulative 202 ms appears as an observation, and the invariant is held; with the poll interval forced over the budget, Then unobserved.
 - **L-AC4b** Given an injected poll sequence where a probe leaves a lock wait and enters another between two polls (same `query_start`, different `waitstart`), Then they are two episodes and the lower bound counts only server-reported waiting time.
 - **L-AC5** Given a probe reconnect mid-window, a PID row missing from a poll, or a stale `query_start`, Then the affected sample's coverage is incomplete and never contributes to held.
 - **L-AC6** Given historical red, amber and green v1 proofs (frozen fixtures), Then `prove render` gives the same verdicts and output as today.
@@ -72,7 +76,7 @@ For `read_stall_budget` / `write_stall_budget`:
 |---|---|---|
 | L-AC1 | `TestLockWait_ControlledBlockerBreaks` | integration |
 | L-AC2 | `TestRehearse_ConcurrentIndexHoldsUnderLoad` (pass^3, replaces the timing-sensitive assertions in `TestRehearse_ConcurrentIndexIsGreenWhenItRecovers`) | integration |
-| L-AC3, L-AC4, L-AC4b, L-AC5 | `TestLockSampler_FaultInjection` table test with an injected poll source | unit |
+| L-AC3, L-AC4, L-AC4b, L-AC4c, L-AC5 | `TestLockSampler_FaultInjection` table test with an injected poll source | unit |
 | L-AC6 | `TestVerdict_FrozenV1Proofs` through `prove render` | unit |
 | L-AC7 | `TestLockWait_AdvisoryAndExtension` | integration |
 
@@ -82,5 +86,6 @@ For `read_stall_budget` / `write_stall_budget`:
 
 ## Changelog
 - 2026-12-01: draft.
+- 2026-12-01: PR review: the budget bounds the longest single lock-wait episode; unseen episodes are bounded by the poll interval; cumulative waiting is an observation (L-AC4c).
 - 2026-12-01: PR review: episodes identified by `pg_locks.waitstart`; the lower bound uses server-reported wait start, not poll interpolation (L-AC4b).
 - 2026-12-01: round 1 review by the other model family (`reviews/2026-12-01-lock-attributed-stalls-round1.md`): explicit evaluation mode, lower/upper bounds with three outcomes, coverage tracking, sampler lifetime, timeout rule, metric defined as observed lock waiting, deterministic tests, contract issue.
