@@ -167,6 +167,7 @@ type Drop struct {
 	Names      []string
 	Concurrent bool
 	Cascade    bool
+	IfExists   bool
 }
 
 // Set describes SET / SET LOCAL / RESET. RESET ALL has Name "ALL".
@@ -413,7 +414,7 @@ func facts(s *Statement, n *pg.Node) {
 		s.Kind, s.Table, s.Rename = KindRename, r.Table, r
 	case n.GetDropStmt() != nil:
 		x := n.GetDropStmt()
-		d := &Drop{Concurrent: x.GetConcurrent(), Cascade: x.GetBehavior() == pg.DropBehavior_DROP_CASCADE}
+		d := &Drop{Concurrent: x.GetConcurrent(), Cascade: x.GetBehavior() == pg.DropBehavior_DROP_CASCADE, IfExists: x.GetMissingOk()}
 		switch x.GetRemoveType() {
 		case pg.ObjectType_OBJECT_TABLE:
 			d.Object = "table"

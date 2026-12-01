@@ -204,6 +204,9 @@ type state struct {
 	constraints     map[string]constraint // table + "\x00" + name -> constraint added earlier
 	indexes         map[string]string     // qualified index name -> table, created earlier or given in Options
 	searchPath      bool                  // search_path, role or RESET ALL touched: unqualified names are unresolved from here on
+	indexesComplete bool                  // indexes held every index of the database (Options.IndexesComplete), still true
+	pos             int                   // index of the statement being classified
+	later           map[string]laterIndex // index name -> the CREATE INDEX of it in this file (laterIndexes)
 	temp            map[string]bool       // relation names of temporary tables: an unqualified one may mean either
 	publicPath      bool                  // Options.PublicSearchPath: unqualified names are public
 	txnBroken       bool                  // transaction control in the middle of the file: nothing later is known
@@ -228,6 +231,50 @@ type Options struct {
 	// in the file: otherwise the locked tables are not known (unknown).
 	Indexes     map[string]string
 	Constraints map[string]string
+	// IndexesComplete: Indexes lists every index of the database before the
+	// file runs (read from its catalog), so a name missing from it does not
+	// exist. Rehearsal sets it from the clone; lint and plan cannot.
+	IndexesComplete bool
+}
+
+// laterIndex is a CREATE INDEX of a name in the file: its statement index and
+// its resolved table ("" when the file creates the name on two tables).
+type laterIndex struct {
+	pos   int
+	table string
+}
+
+// laterIndexes maps each index name the file creates to its table, scanning
+// only until something makes later names unresolved (a search_path, role or
+// RESET ALL change, or a statement that invalidates what the plan knows about
+// tables). Unqualified tables count only with a confirmed public search_path.
+func laterIndexes(f parse.File, o Options) map[string]laterIndex {
+	out := map[string]laterIndex{}
+	for i, ps := range f.Statements {
+		if ps.Kind == parse.KindSet && ps.Set != nil {
+			switch strings.ToLower(ps.Set.Name) {
+			case "search_path", "all", "role", "session_authorization":
+				return out
+			}
+		}
+		if invalidatesTables(ps) || ps.Kind == parse.KindTransaction {
+			return out
+		}
+		if ps.Kind != parse.KindIndex || ps.Index == nil || ps.Index.Name == "" || strings.Contains(ps.Index.Name, ".") ||
+			ps.Ambiguous != "" || (ps.Unqualified && !o.PublicSearchPath) {
+			continue
+		}
+		schema, _, _ := strings.Cut(ps.Table, ".")
+		name := schema + "." + ps.Index.Name
+		if prev, seen := out[name]; seen && prev.table != ps.Table {
+			out[name] = laterIndex{pos: prev.pos, table: ""}
+			continue
+		} else if seen {
+			continue
+		}
+		out[name] = laterIndex{pos: i, table: ps.Table}
+	}
+	return out
 }
 
 // Build classifies every statement of the parsed file with no confirmed
@@ -250,10 +297,13 @@ func BuildWith(f parse.File, o Options) Plan {
 			st.constraints[constraintKey(key[:i], key[i+1:])] = k
 		}
 	}
+	st.later = laterIndexes(f, o)
+	st.indexesComplete = o.IndexesComplete
 	explicit := false // inside an explicit BEGIN of a no-transaction file
 	last := len(f.Statements) - 1
 	onlySettings := true // every statement so far is SET or RESET
 	for i, ps := range f.Statements {
+		st.pos = i
 		s := classify(ps, &st)
 		if invalidatesTables(ps) {
 			st.creationUnknown = true
@@ -261,6 +311,7 @@ func BuildWith(f parse.File, o Options) Plan {
 			clear(st.createdUnq)
 			clear(st.indexes)
 			clear(st.constraints)
+			st.indexesComplete = false
 		}
 		// Only a leading BEGIN (only SET/RESET before it) and a trailing
 		// COMMIT are modeled. Any other
@@ -433,6 +484,12 @@ func classify(ps parse.Statement, st *state) Statement {
 			s.Operations = []Operation{op}
 			for _, n := range ps.Drop.Names {
 				t, ok := st.indexes[n]
+				// DROP INDEX … IF EXISTS of a name the catalog confirms absent and
+				// the file creates later (the re-runnable drop-first form) can
+				// only drop that index on a re-run.
+				if l, found := st.later[n]; !ok && st.indexesComplete && ps.Drop.IfExists && found && l.pos > st.pos && l.table != "" {
+					t, ok = l.table, true
+				}
 				if !ok {
 					s.Operations = []Operation{Unknown}
 					break

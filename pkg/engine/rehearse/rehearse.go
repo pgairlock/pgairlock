@@ -1378,9 +1378,25 @@ func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
 		return plan.Options{}, fmt.Errorf("rehearse: search path clone: %w", err)
 	}
 	var schemas []string
+	// Every index of the clone before the file runs, with its table: the plan
+	// models DROP INDEX of an existing index on its real table, and only a name
+	// confirmed absent here may resolve to a table the file creates it on.
+	indexes := map[string]string{}
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err == nil {
 		err = c.QueryRow(ctx, "SELECT current_schemas(false)::text[]").Scan(&schemas)
+		if err == nil {
+			var rows pgx.Rows
+			rows, err = c.Query(ctx, `SELECT n.nspname || '.' || ci.relname, tn.nspname || '.' || ct.relname
+				FROM pg_index i
+				JOIN pg_class ci ON ci.oid = i.indexrelid JOIN pg_namespace n ON n.oid = ci.relnamespace
+				JOIN pg_class ct ON ct.oid = i.indrelid JOIN pg_namespace tn ON tn.oid = ct.relnamespace
+				WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%'`)
+			if err == nil {
+				var name, table string
+				_, err = pgx.ForEachRow(rows, []any{&name, &table}, func() error { indexes[name] = table; return nil })
+			}
+		}
 		_ = c.Close(ctx)
 	}
 	if derr := drop(); err == nil {
@@ -1392,5 +1408,5 @@ func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
 	now := attack.Ts(time.Now())
 	r.b.add(proof.Observation{Type: "search_path_schemas", Subject: "{" + strings.Join(schemas, ",") + "}",
 		Value: attack.Num(float64(len(schemas))), ScheduledAt: now, StartedAt: now, SHA: attack.SHA(schemas)})
-	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public"}, nil
+	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public", Indexes: indexes, IndexesComplete: true}, nil
 }
