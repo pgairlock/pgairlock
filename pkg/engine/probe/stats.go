@@ -16,6 +16,13 @@ type Sample struct {
 	Err error
 	// LowerBound is true when the probe hit its statement_timeout: the real stall is at least Duration.
 	LowerBound bool
+	// Backend is the connection the statement ran on (zero when there was none).
+	Backend Backend
+	// ExecStart and ExecEnd bracket the probe statement on the client clock
+	// (a reconnect, if any, comes before ExecStart). Not part of the JSON form.
+	ExecStart, ExecEnd time.Time
+	// Reconnected is true when this sample replaced a broken connection first.
+	Reconnected bool
 }
 
 // Gap is a sample that started more than two intervals after it was scheduled.

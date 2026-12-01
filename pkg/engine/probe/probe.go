@@ -64,6 +64,8 @@ type running struct {
 	sql     string
 	mu      sync.Mutex
 	samples []Sample
+	backend Backend // guarded by mu; written only by the probe's goroutine
+	gen     uint64  // connection generation, incremented on every connect
 }
 
 // Options configures a Runner. Zero values take the defaults.
@@ -169,6 +171,20 @@ func (r *Runner) Stop() []Series {
 	return out
 }
 
+// Backends returns the live probe connections (PID and generation), for the
+// lock-wait sampler. Safe to call while the runner samples.
+func (r *Runner) Backends() []Backend {
+	out := make([]Backend, 0, len(r.probes))
+	for _, p := range r.probes {
+		p.mu.Lock()
+		if p.backend.PID != 0 {
+			out = append(out, p.backend)
+		}
+		p.mu.Unlock()
+	}
+	return out
+}
+
 func (r *Runner) closeAll() {
 	for _, p := range r.probes {
 		p.close()
@@ -220,18 +236,24 @@ func (p *running) sampleOnce(sched time.Time) Sample {
 	// server bounds it with statement_timeout, and the client-side deadlines
 	// below bound it when the server or network stops responding.
 	ctx := context.Background()
-	var lowerBound bool
+	var lowerBound, reconnected bool
 	var err error
 	if p.conn == nil || p.conn.IsClosed() {
+		reconnected = true
 		p.close()
 		if cerr := p.connect(ctx); cerr != nil {
 			err = fmt.Errorf("probe %s: reconnect: %w", p.target, cerr)
 		}
 	}
+	backend := p.backend // exec may close the connection; the sample ran on this one
+	var execStart, execEnd time.Time
 	if err == nil {
+		execStart = time.Now()
 		lowerBound, err = p.exec(ctx)
+		execEnd = time.Now()
 	}
-	return Sample{ScheduledAt: sched, StartedAt: started, Duration: time.Since(started), Err: err, LowerBound: lowerBound}
+	return Sample{ScheduledAt: sched, StartedAt: started, Duration: time.Since(started), Err: err, LowerBound: lowerBound,
+		Backend: backend, ExecStart: execStart, ExecEnd: execEnd, Reconnected: reconnected}
 }
 
 func (p *running) connect(ctx context.Context) error {
@@ -242,6 +264,10 @@ func (p *running) connect(ctx context.Context) error {
 		return err
 	}
 	p.conn = conn
+	p.gen++
+	p.mu.Lock()
+	p.backend = Backend{PID: int32(conn.PgConn().PID()), Gen: p.gen}
+	p.mu.Unlock()
 	return nil
 }
 
@@ -251,6 +277,9 @@ func (p *running) close() {
 		_ = p.conn.Close(ctx)
 		cancel()
 		p.conn = nil
+		p.mu.Lock()
+		p.backend = Backend{}
+		p.mu.Unlock()
 	}
 }
 
