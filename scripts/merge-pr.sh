@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deterministic merge gate for the maintainer's orchestrator. Adds a PR to the merge queue on main (W6) only if:
 #   - every required check is present and green (also enforced by the main ruleset; checked here before enqueueing),
-#   - label ai-review:changes is absent and trusted approval markers exist for the CURRENT head commit,
+#   - labels ai-review:changes and status:blocked (set and removed by a maintainer) are absent, and trusted approval markers exist for the CURRENT head commit,
 #   - risk:high PRs carry approvals from two distinct reviewers,
 #   - the PR is not a draft and is mergeable.
 # Agents never call this script; the deny rule in .claude/settings.json blocks direct `gh pr merge` for them.
@@ -43,6 +43,7 @@ for c in "${required[@]}"; do
   (( ok >= 1 )) || { echo "refuse: required check missing or not green: $c"; exit 1; }
 done
 [[ ",$labels," != *",ai-review:changes,"* ]] || { echo "refuse: ai-review:changes present"; exit 1; }
+[[ ",$labels," != *",status:blocked,"* ]] || { echo "refuse: status:blocked present"; exit 1; }
 # Approvals are comment markers posted by the trusted maintainer identity and bound to the reviewed head commit:
 #   <!-- ai-review:<reviewer> approve sha=<headRefOid> -->
 # A push after review invalidates them. Maintainer policy (since v0.1): one Codex review is the gate for every change;
