@@ -88,6 +88,9 @@ func (t *timeouts) inForce() bool {
 }
 
 func (t *timeouts) apply(s plan.Statement) {
+	if s.TxBoundary { // the previous transaction ended: its SET LOCAL is gone (review of #283)
+		t.localSet = false
+	}
 	switch {
 	case s.Txn != "" && s.Unknown:
 		t.lost = true

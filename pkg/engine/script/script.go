@@ -75,11 +75,15 @@ func FromFile(f parse.File) Script {
 		return Statement{Statement: s, Origin: Origin{Path: f.Name, Line: s.Line, Migration: f.Name}}
 	}
 	if !f.NoTransaction {
-		b := Batch{Issuer: IssuerMigration, SQL: f.Text}
-		for _, s := range f.Statements {
-			b.Statements = append(b.Statements, origin(s))
+		seg := Segment{Tx: true}
+		if len(f.Statements) > 0 { // an empty or comment-only file is BEGIN and COMMIT, as before (review of #283)
+			b := Batch{Issuer: IssuerMigration, SQL: f.Text}
+			for _, s := range f.Statements {
+				b.Statements = append(b.Statements, origin(s))
+			}
+			seg.Batches = []Batch{b}
 		}
-		return Script{Segments: []Segment{{Tx: true, Batches: []Batch{b}}}}
+		return Script{Segments: []Segment{seg}}
 	}
 	seg := Segment{}
 	for _, s := range f.Statements {

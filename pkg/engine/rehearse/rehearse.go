@@ -1356,7 +1356,9 @@ func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
 					return fail(base+min(len(results), len(b.Statements)-1)+1, executed, &b, base, err)
 				}
 				_, _ = c.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll()
-				return fail(0, executed+len(results), &b, base, err)
+				// The server position wins in fail; without one, the batch and the
+				// results it completed name the statement (review of #283).
+				return fail(base+min(len(results), len(b.Statements)-1)+1, executed+len(results), &b, base, err)
 			}
 			// In a transaction segment the server's results count, as for a
 			// transactional file; outside one every statement of the call completed.

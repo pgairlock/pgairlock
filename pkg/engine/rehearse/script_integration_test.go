@@ -4,6 +4,7 @@ package rehearse
 
 import (
 	"context"
+	"github.com/jackc/pgx/v5"
 	"testing"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
@@ -113,5 +114,36 @@ func TestRehearseScript_SyntaxErrorUsesServerPosition(t *testing.T) {
 	}
 	if m.Statement != 2 || m.Origin != "src/Migration1.ts:21" {
 		t.Errorf("failure attributed to statement %d at %q, want 2 at src/Migration1.ts:21", m.Statement, m.Origin)
+	}
+}
+
+// Review of #283: an error without a server position (lock not available) in
+// the second batch of a transaction segment is attributed to that batch's
+// statement, even when several statements touch existing tables.
+func TestRehearseScript_TxBatchFailureWithoutPosition(t *testing.T) {
+	ctx := context.Background()
+	c := scratchDBNamed(t, "pgairlock_clone_it_script_nowait")
+	if _, err := c.Exec(ctx, "CREATE TABLE public.nowait_a (id int); CREATE TABLE public.nowait_b (id int)"); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := pgx.ConnectConfig(ctx, c.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close(ctx)
+	if _, err := blocker.Exec(ctx, "BEGIN; LOCK TABLE public.nowait_b IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Exec(ctx, "ROLLBACK") //nolint:errcheck
+	p := plan.BuildScript(script.Script{Segments: []script.Segment{{Tx: true, Batches: []script.Batch{
+		script.Parse(script.IssuerMigration, "M1.ts", "M1", 3, "ALTER TABLE public.nowait_a ADD COLUMN x int;\n"),
+		script.Parse(script.IssuerMigration, "M2.ts", "M2", 7, "LOCK TABLE public.nowait_b IN ACCESS EXCLUSIVE MODE NOWAIT;\n"),
+	}}}}, plan.Options{PublicSearchPath: true})
+	m := migrate(ctx, c, p)
+	if m.Completed || m.SQLState != "55P03" {
+		t.Fatalf("NOWAIT: %+v, want SQLSTATE 55P03", m)
+	}
+	if m.Statement != 2 || m.Origin != "M2.ts:7" {
+		t.Errorf("failure attributed to statement %d at %q, want 2 at M2.ts:7", m.Statement, m.Origin)
 	}
 }

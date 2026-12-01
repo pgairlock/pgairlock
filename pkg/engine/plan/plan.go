@@ -118,6 +118,10 @@ type Statement struct {
 	InTransaction bool
 	// Tool: the migration tool sends the statement, no migration contains it.
 	Tool bool
+	// TxBoundary: the transaction of the previous statement ended before this
+	// one (the tool committed a transaction segment, or an implicit
+	// multi-statement call ended), so transaction-local settings are gone.
+	TxBoundary bool `json:"-"`
 }
 
 // Finding is a plan-level problem with the file itself.
@@ -305,17 +309,20 @@ type slot struct {
 	seg      *script.Segment
 	tool     bool
 	implicit bool // several statements in one call outside a transaction segment: PostgreSQL runs them as one implicit transaction
+	batch    int  // position of the batch in the script
 	i, last  int
 }
 
 func slots(sc script.Script) []slot {
 	var out []slot
+	batch := 0
 	for k := range sc.Segments {
 		seg := &sc.Segments[k]
 		first := len(out)
 		for _, b := range seg.Batches {
+			batch++
 			for _, ss := range b.Statements {
-				out = append(out, slot{Statement: ss, seg: seg, tool: b.Issuer == script.IssuerTool, implicit: !seg.Tx && len(b.Statements) > 1, i: len(out) - first})
+				out = append(out, slot{Statement: ss, seg: seg, tool: b.Issuer == script.IssuerTool, implicit: !seg.Tx && len(b.Statements) > 1, batch: batch, i: len(out) - first})
 			}
 		}
 		for j := first; j < len(out); j++ {
@@ -388,6 +395,10 @@ func BuildScript(sc script.Script, o Options) Plan {
 		}
 		onlySettings = onlySettings && ps.Kind == parse.KindSet
 		s.File, s.Tool = x.Origin.Path, x.tool
+		if n > 0 {
+			prev := all[n-1]
+			s.TxBoundary = (prev.seg != x.seg && prev.seg.Tx) || (prev.implicit && prev.batch != x.batch)
+		}
 		s.InTransaction = x.seg.Tx || explicit || x.implicit
 		if ps.Kind == parse.KindTransaction && !x.seg.Tx {
 			switch ps.Txn {
