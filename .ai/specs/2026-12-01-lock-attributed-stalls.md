@@ -29,7 +29,8 @@ The metric is **observed heavyweight-lock waiting by the probe backends**, whate
 
 For each probe sample, from the polls covering its execution interval:
 - an **episode** is identified by (PID, lock target, `waitstart`): two polls belong to the same episode only when they report the same ungranted lock with the same `waitstart`, so leaving a wait and entering another between polls is always two episodes;
-- per observed episode, **lower bound** = the latest poll's `clock_timestamp()` that still saw it − its `waitstart` (time the server reports as spent waiting, never an interpolation); **upper bound** = the first poll after the episode ended − its `waitstart`, clipped to the sample's execution interval;
+- every poll is bracketed: `t_before = clock_timestamp()` is read before the activity and lock reads and `t_after = clock_timestamp()` after them, in separate statements of the same autocommit poll; PostgreSQL collects lock data separately from the returned rows, so no single timestamp is taken as the moment of observation;
+- per observed episode, **lower bound** = `t_before` of the latest poll that still saw it − its `waitstart` (the wait was certainly still in progress at some instant after `t_before`; time the server reports, never an interpolation); **upper bound** = `t_after` of the first poll that no longer saw it − its `waitstart` (the wait had certainly ended by `t_after`), clipped to the sample's execution interval;
 - an episode that no poll saw lies entirely between two consecutive polls, so it is shorter than that poll interval: **unseen-episode bound** = the largest poll interval inside the sample;
 - the sample's **longest-episode bounds** are `[max lower, max(max upper, unseen-episode bound)]`; with incomplete coverage the upper bound is the sample's total latency;
 - the sample's **cumulative lock wait** (sum of observed lower bounds) is recorded as an observation only.
@@ -60,6 +61,7 @@ For `read_stall_budget` / `write_stall_budget`:
 - **L-AC3** Given fault injection that drops the sampler (a) before any observation, (b) mid-window, (c) after a proven over-budget lock wait, Then the invariant is (a) unobserved, (b) unobserved, (c) broken.
 - **L-AC4** Given a sample whose lock-wait lower bound is under the budget and upper bound over it (straddling, by poll-phase injection), Then unobserved; given several observed episodes in one sample, each under the budget but summing over it, Then the longest-episode bounds are the maxima over the episodes (held), and only the cumulative observation sums their lower bounds.
 - **L-AC4c** Given an injected sequence with one 190 ms episode and several 3 ms episodes between polls in the same sample (cumulative 202 ms, budget 200 ms), Then the longest-episode bounds stay under the budget, the cumulative observation equals the observed lower bound of the 190 ms episode (the unseen 3 ms episodes leave no evidence; 202 ms is fixture ground truth only), and the invariant is held; with the poll interval forced over the budget, Then unobserved.
+- **L-AC4d** Given an injected poll during which an episode ends between `t_before` and `t_after` (seen absent, budget 200 ms, `t_before` 199 ms, end 201 ms, `t_after` 203 ms after `waitstart`), Then the upper bound is 203 ms and the invariant is unobserved, never held.
 - **L-AC4b** Given an injected poll sequence where a probe leaves a lock wait and enters another between two polls (same `query_start`, different `waitstart`), Then they are two episodes and the lower bound counts only server-reported waiting time.
 - **L-AC5** Given a probe reconnect mid-window, a PID row missing from a poll, or a stale `query_start`, Then the affected sample's coverage is incomplete and never contributes to held.
 - **L-AC6** Given historical red, amber and green v1 proofs (frozen fixtures), Then `prove render` gives the same verdicts and output as today.
@@ -76,7 +78,7 @@ For `read_stall_budget` / `write_stall_budget`:
 |---|---|---|
 | L-AC1 | `TestLockWait_ControlledBlockerBreaks` | integration |
 | L-AC2 | `TestRehearse_ConcurrentIndexHoldsUnderLoad` (pass^3, replaces the timing-sensitive assertions in `TestRehearse_ConcurrentIndexIsGreenWhenItRecovers`) | integration |
-| L-AC3, L-AC4, L-AC4b, L-AC4c, L-AC5 | `TestLockSampler_FaultInjection` table test with an injected poll source | unit |
+| L-AC3, L-AC4, L-AC4b, L-AC4c, L-AC4d, L-AC5 | `TestLockSampler_FaultInjection` table test with an injected poll source | unit |
 | L-AC6 | `TestVerdict_FrozenV1Proofs` through `prove render` | unit |
 | L-AC7 | `TestLockWait_AdvisoryAndExtension` | integration |
 
@@ -86,6 +88,7 @@ For `read_stall_budget` / `write_stall_budget`:
 
 ## Changelog
 - 2026-12-01: draft.
+- 2026-12-01: PR review: polls bracketed by `t_before`/`t_after`, each bound uses its conservative endpoint (L-AC4d).
 - 2026-12-01: PR review: L-AC4 and L-AC4c assert maxima for the budget and observed lower bounds for the cumulative value.
 - 2026-12-01: PR review: the budget bounds the longest single lock-wait episode; unseen episodes are bounded by the poll interval; cumulative waiting is an observation (L-AC4c).
 - 2026-12-01: PR review: episodes identified by `pg_locks.waitstart`; the lower bound uses server-reported wait start, not poll interpolation (L-AC4b).
