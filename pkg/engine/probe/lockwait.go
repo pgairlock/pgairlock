@@ -262,7 +262,7 @@ func estimateSample(s Sample, polls []Poll, interval, lo, hi time.Duration, mapp
 	}
 	eps := map[string]*episode{}
 	var order []string
-	watchedAt := map[int]bool{}
+	settled := map[int]bool{} // polls that can show an episode is over
 	// bounds holds the polls that are boundaries for unseen episodes.
 	type span struct{ before, after time.Time }
 	bounds := []span{{start, start}}
@@ -273,7 +273,6 @@ func estimateSample(s Sample, polls []Poll, interval, lo, hi time.Duration, mapp
 		}
 		inside := !p.TBefore.Before(start) && !p.TAfter.After(end)
 		watched := slices.Contains(p.Watched, s.Backend)
-		watchedAt[i] = watched
 		if !inside {
 			if !watched {
 				continue
@@ -337,6 +336,9 @@ func estimateSample(s Sample, polls []Poll, interval, lo, hi time.Duration, mapp
 		if inside && !ambiguous {
 			bounds = append(bounds, span{p.TBefore, p.TAfter})
 		}
+		// Only a poll that watched the backend, returned its row and is not ambiguous
+		// can show that an episode is over (review of #284).
+		settled[i] = watched && act != nil && !ambiguous
 	}
 	if end.Sub(prevBefore) > 3*interval {
 		incomplete(fmt.Sprintf("poll gap %v over 3x the interval", end.Sub(prevBefore)))
@@ -350,7 +352,7 @@ func estimateSample(s Sample, polls []Poll, interval, lo, hi time.Duration, mapp
 		e := eps[key]
 		stop := end
 		for j := e.last + 1; j < len(polls) && polls[j].TBefore.Before(end); j++ {
-			if watchedAt[j] {
+			if settled[j] {
 				stop = minTime(polls[j].TAfter, end)
 				break
 			}

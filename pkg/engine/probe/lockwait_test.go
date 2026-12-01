@@ -168,6 +168,18 @@ func TestLockSampler_FaultInjection(t *testing.T) {
 			polls: mutate(world(one, reg), func(i int, p *Poll) { p.Activity[0].QueryStart = at(-50) })},
 		tc{name: "L-AC5 generation changed", samples: one, want: LockUnobserved, check: func(t *testing.T, lw LockWait) { incomplete(t, lw) },
 			polls: mutate(world(one, reg), func(i int, p *Poll) { p.Watched = []Backend{{PID: be.PID, Gen: 2}} })},
+		// Review of #284: ambiguous polls (Lock without a usable row) never prove an episode ended.
+		tc{name: "ambiguous polls do not end an observed episode", samples: one, want: LockUnobserved,
+			check: func(t *testing.T, lw LockWait) {
+				if lw.Upper < dms(203) {
+					t.Errorf("upper = %v, want at least the 203 ms episode", lw.Upper)
+				}
+			},
+			polls: mutate(world(one, reg, ep{10, 213}), func(i int, p *Poll) {
+				if r := float64(i) * 5; r == 195 || r == 200 || r == 205 || r == 210 {
+					p.Locks = nil
+				}
+			})},
 		tc{name: "Lock wait without a pg_locks row adds nothing", samples: one, want: LockHeld,
 			check: func(t *testing.T, lw LockWait) { eq(t, "lower", lw.Lower, 0); eq(t, "upper", lw.Upper, dms(11)) },
 			polls: mutate(world(one, reg), func(i int, p *Poll) {
