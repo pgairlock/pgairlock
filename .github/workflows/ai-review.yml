@@ -62,8 +62,8 @@ jobs:
       contents: read
       pull-requests: read
       issues: read # the linked issue, only to find its spec path
-    outputs:
-      review: ${{ steps.review.outputs.structured_output }}
+    # The review goes to the gate as an artifact, not a job output: GitHub drops a job output that looks like it
+    # contains a secret ("Skip output 'review' since it may contain secret"), which left the gate with no review (#278).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +137,20 @@ jobs:
             path (another input of the same check, a narrower race); `P0` otherwise. When unsure, use `P0`.
             Use `major`/`minor`/`nit` otherwise; at most five nits.
             Return JSON matching the schema, with reviewed_sha = ${{ github.event.pull_request.head.sha }}.
+      - name: Save the review
+        if: always()
+        env:
+          OUT: ${{ steps.review.outputs.structured_output }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/review"
+          printf '%s' "${OUT:-}" > "$RUNNER_TEMP/review/review.json" # empty when the model produced nothing: the gate fails
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-review
+          path: ${{ runner.temp }}/review/review.json
+          retention-days: 7
+          overwrite: true # a re-run of this job replaces the review of the earlier attempt
   ai-review:
     name: ai-review
     needs: [prepare, claude-review]
@@ -152,13 +166,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           persist-credentials: false
+      - if: ${{ needs.claude-review.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: claude-review
+          path: ${{ runner.temp }}/claude-review
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           FAMILY: ${{ needs.prepare.outputs.family }}
           REVIEW_RESULT: ${{ needs.claude-review.result }}
-          REVIEW: ${{ needs.claude-review.outputs.review }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
@@ -243,7 +261,8 @@ jobs:
                 elif [[ "$EVENT" == pull_request_review ]]; then
                   evidence "$HEAD_SHA" # a review event does not re-run the model; it re-checks the recorded result
                 elif [[ "$REVIEW_RESULT" == success ]]; then
-                  printf '%s' "$REVIEW" > "$t/review.json"; "$gate" review "$t/review.json" "$HEAD_SHA" "${hist[@]}"
+                  cp "$t/claude-review/review.json" "$t/review.json" 2>/dev/null || : > "$t/review.json"
+                  "$gate" review "$t/review.json" "$HEAD_SHA" "${hist[@]}"
                 else
                   echo "ai-review: claude-review did not succeed (result: ${REVIEW_RESULT:-none}); drafts and fork PRs without a maintainer's ai-review:run are not reviewed"
                   exit 1
