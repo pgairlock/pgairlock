@@ -1,0 +1,13 @@
+diff --git a/internal/policy/policy.go b/internal/policy/policy.go
+index eac3ab0..77e64ed 100644
+--- a/internal/policy/policy.go
++++ b/internal/policy/policy.go
+@@ -185,7 +185,7 @@ func CheckDecision(a Action, f DecisionFacts) error {
+ 	if !f.IsDBA {
+ 		return Refuse(CodeRoleRequiredDBA)
+ 	}
+-	if f.IsAuthor && a != Reject {
++	if f.IsAuthor && a == ApproveWithException {
+ 		return Refuse(CodeAuthorCannotApprove)
+ 	}
+ 	if !IsRehearsed(f.Status) || (a == ApproveWithException && f.Status == RehearsedGreen) {

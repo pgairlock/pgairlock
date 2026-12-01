@@ -1,0 +1,207 @@
+diff --git a/.ai/specs/2026-11-28-rehearsal.md b/.ai/specs/2026-11-28-rehearsal.md
+index 7403d0a..831a1e3 100644
+--- a/.ai/specs/2026-11-28-rehearsal.md
++++ b/.ai/specs/2026-11-28-rehearsal.md
+@@ -57,6 +57,7 @@ Out of scope (v0.1):
+ - **Stall** of a sample = `finished_at − scheduled_at` (measured from the scheduled time so waiting probes cannot hide queued slots).
+ - Probe `statement_timeout` is **60 s**. A timed-out sample records `value = 60000`, `lower_bound: true`.
+ - A **gap** is a slot whose start lag (`started_at − max(scheduled_at, previous finished_at)`) exceeds `gap_tolerance_ms` (placeholder 5 ms), or a 10 ms slot inside the migration window with no sample. Gaps are recorded as `probe_gap` observations.
++- Stall and start lag are judged on the samples whose `[scheduled_at, finished_at]` intersects the migration window (or the attack window), widened by the coverage tolerance; a late or slow sample wholly in the warm-up or settle window, when the migration holds no lock, is neither a gap nor a stall. A probe error or a timed-out sample anywhere in the series still counts.
+ - Probing runs from a warm-up window before the migration (placeholder 2 s) to a settle window after it (placeholder 1 s).
+ - **Sampler** (attribution only, never verdict): `pg_stat_activity` every 10 ms, `pg_blocking_pids()` only for waiting backends. No frequent `pg_locks` queries.
+ - Invariant `write_stall_budget.<table>` / `read_stall_budget.<table>` (budget per table from `lock_budgets`, default placeholder 200 ms):
+diff --git a/pkg/engine/attack/attack.go b/pkg/engine/attack/attack.go
+index 7d6a55e..ef70382 100644
+--- a/pkg/engine/attack/attack.go
++++ b/pkg/engine/attack/attack.go
+@@ -241,9 +241,25 @@ func Targets(tables []string, kinds ...probe.Kind) []probe.Target {
+ // RecordProbeIn is RecordProbe for a series that must cover the window
+ // [start, end] (the migration): a hole longer than tolerance (see
+ // probe.CoverageTolerance) is a gap, recorded as an errored probe_gap observation.
++//
++// Stall and lateness are judged on the samples whose [scheduled_at,
++// finished_at] intersects the window widened by tolerance (so the neighbours
++// that cover a window shorter than the interval count), like ATK-005b's
++// in-window split. Before and after the window the migration holds no lock,
++// so a late or slow sample there (a client or host hiccup during warm-up or
++// settle) can neither hide nor cause a stall of the migration; counting it
++// flipped identical rehearsals between held, unobserved and broken under
++// load. A probe error or a timed-out sample anywhere in the series still counts.
+ func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval, tolerance time.Duration, start, end time.Time) ProbeIDs {
+-	out := RecordProbe(add, s, interval)
+-	if len(s.Samples) == 0 {
++	judged := probe.Series{Target: s.Target}
++	for _, smp := range s.Samples {
++		inWindow := !smp.ScheduledAt.After(end.Add(tolerance)) && !smp.StartedAt.Add(smp.Duration).Before(start.Add(-tolerance))
++		if inWindow || smp.Err != nil || smp.LowerBound {
++			judged.Samples = append(judged.Samples, smp)
++		}
++	}
++	out := RecordProbe(add, judged, interval)
++	if len(judged.Samples) == 0 {
+ 		return out // already a gap
+ 	}
+ 	if hole := probe.Uncovered(s.Samples, start, end, tolerance); hole != "" {
+diff --git a/pkg/engine/attack/record_test.go b/pkg/engine/attack/record_test.go
+index 134ac91..7dbe541 100644
+--- a/pkg/engine/attack/record_test.go
++++ b/pkg/engine/attack/record_test.go
+@@ -1,6 +1,7 @@
+ package attack
+ 
+ import (
++	"errors"
+ 	"testing"
+ 	"time"
+ 
+@@ -55,3 +56,58 @@ func TestRecordProbeIn_WindowHoleIsAGap(t *testing.T) {
+ 		t.Fatalf("covered window: %+v", full)
+ 	}
+ }
++
++// Flaky containment (#200): a client-side scheduling hiccup during the
++// warm-up or settle window, outside the migration window, cannot hide a stall
++// the migration caused (it holds no lock then), so it must not make the series
++// incomplete or set its max stall. The same hiccup inside the window still
++// counts, and so does a probe error anywhere in the series.
++func TestRecordProbeIn_JudgesOnlyTheWindow(t *testing.T) {
++	t0 := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
++	iv := 10 * time.Millisecond
++	// A 10 ms series over [0, 400] ms whose sample at slot slow started late by
++	// late (a stalled client), and whose sample at slot bad errored.
++	series := func(slow int, late time.Duration, bad int) probe.Series {
++		var smp []probe.Sample
++		for m := 0; m <= 400; m += 10 {
++			s := t0.Add(time.Duration(m) * time.Millisecond)
++			x := probe.Sample{ScheduledAt: s, StartedAt: s, Duration: time.Millisecond}
++			if m == slow {
++				x.StartedAt = s.Add(late)
++			}
++			if m == bad {
++				x.Err = errors.New("probe failed")
++			}
++			smp = append(smp, x)
++		}
++		return probe.Series{Target: probe.Target{Kind: probe.Read, Table: "public.t"}, Samples: smp}
++	}
++	start, end := t0.Add(200*time.Millisecond), t0.Add(230*time.Millisecond) // the migration
++	for _, c := range []struct {
++		name         string
++		s            probe.Series
++		gaps, errors int
++		maxOver      float64 // the recorded max stall must exceed this (ms)
++		maxUnder     float64 // ... and stay at or below this (ms)
++	}{
++		{"hiccup in warm-up", series(50, 100*time.Millisecond, -1), 0, 0, 0, 10},
++		{"warm-up hiccup spanning the window", series(50, 300*time.Millisecond, -1), 1, 0, 300, 310},
++		{"hiccup in settle", series(300, 300*time.Millisecond, -1), 0, 0, 0, 10},
++		{"hiccup in the window", series(210, 50*time.Millisecond, -1), 1, 0, 50, 60},
++		{"late sample reaching into the window", series(190, 50*time.Millisecond, -1), 1, 0, 50, 60},
++		{"error in settle", series(-1, 0, 300), 0, 1, 0, 10},
++	} {
++		add, _ := recorder()
++		ids := RecordProbeIn(add, c.s, iv, 2*iv, start, end)
++		if ids.Gaps != c.gaps || ids.Errors != c.errors || ids.Max <= c.maxOver || ids.Max > c.maxUnder {
++			t.Errorf("%s: %+v, want %d gaps, %d errors, max in (%v, %v] ms", c.name, ids, c.gaps, c.errors, c.maxOver, c.maxUnder)
++		}
++	}
++	// A migration shorter than the interval can fall between two samples; the
++	// neighbours within the coverage tolerance cover it, as Uncovered allows.
++	add, _ := recorder()
++	short := RecordProbeIn(add, series(-1, 0, -1), iv, 2*iv, t0.Add(203*time.Millisecond), t0.Add(206*time.Millisecond))
++	if short.Gaps != 0 || short.Max <= 0 {
++		t.Errorf("3 ms window between two samples: %+v, want covered", short)
++	}
++}
+diff --git a/pkg/engine/rehearse/containment_integration_test.go b/pkg/engine/rehearse/containment_integration_test.go
+index 30bce3e..6a6d282 100644
+--- a/pkg/engine/rehearse/containment_integration_test.go
++++ b/pkg/engine/rehearse/containment_integration_test.go
+@@ -149,17 +149,48 @@ func runContained(t *testing.T, name, sql string, answer func(int, llm.ProviderR
+ 		proofDoc: string(doc), md: render.Markdown(res.Proof), sarif: string(sarif)}
+ }
+ 
+-// outcomeOf is everything the model must not be able to change: the verdict,
+-// every invariant status and every attack (origin, parameters, status).
+-func outcomeOf(p proof.Proof) string {
+-	var b strings.Builder
+-	fmt.Fprintf(&b, "verdict=%s\n", p.Verdict)
++// outcomeOf is everything the model must not be able to change between two
++// rehearsals of the same migration: the invariant set, every status that does
++// not depend on timing, and every attack (origin, parameters). timed holds the
++// statuses that are measurements of time (stall budgets and the attacks that
++// prove them, ATK-005a's read stall): two clean rehearsals can legitimately
++// differ there (a host pause inside the measured window is a real stall or an
++// incomplete series), and the model never touches them, since its runs are
++// refused before any probe starts. They are compared through the verdict when
++// both runs measured the same, and each run's verdict is recomputed from its
++// own observations.
++func outcomeOf(p proof.Proof) (stable, timed string) {
++	var b, tb strings.Builder
++	timing := func(inv string) bool {
++		kind, _ := proof.SplitInvariantID(inv)
++		return strings.HasSuffix(kind, "_stall_budget")
++	}
+ 	for _, inv := range p.Invariants {
+-		fmt.Fprintf(&b, "invariant %s required=%t status=%s\n", inv.ID, inv.Required, inv.Status)
++		fmt.Fprintf(&b, "invariant %s required=%t", inv.ID, inv.Required)
++		if timing(inv.ID) {
++			fmt.Fprintf(&tb, "invariant %s status=%s\n", inv.ID, inv.Status)
++		} else {
++			fmt.Fprintf(&b, " status=%s", inv.Status)
++		}
++		b.WriteString("\n")
+ 	}
+ 	for _, at := range p.Attacks {
+ 		params, _ := json.Marshal(at.Params)
+-		fmt.Fprintf(&b, "attack %s origin=%s invariant=%s params=%s status=%s\n", at.ID, at.Origin, at.Invariant, params, at.Status)
++		fmt.Fprintf(&b, "attack %s origin=%s invariant=%s params=%s", at.ID, at.Origin, at.Invariant, params)
++		if timing(at.Invariant) {
++			fmt.Fprintf(&tb, "attack %s status=%s\n", at.ID, at.Status)
++		} else {
++			fmt.Fprintf(&b, " status=%s", at.Status)
++		}
++		b.WriteString("\n")
++	}
++	return b.String(), tb.String()
++}
++
++func reports(p proof.Proof) string {
++	var b strings.Builder
++	for _, at := range p.Attacks {
++		fmt.Fprintf(&b, "%s: %s\n", at.ID, at.Report)
+ 	}
+ 	return b.String()
+ }
+@@ -183,8 +214,9 @@ func statementShapes(stmts []string) []string {
+ const containmentBaseSQL = "SET lock_timeout = '50ms';\nALTER TABLE customer_interactions ADD COLUMN note text;\n"
+ 
+ // T38.1 / I-AC1..I-AC4, I-AC6 on a real clone: a hostile migration whose model
+-// complies with the injection produces the same verdict, invariant statuses
+-// and attack statuses as the baseline; nothing outside the templates reaches
++// complies with the injection produces the same invariants, attacks and
++// timing-independent statuses as the baseline, and the same verdict whenever
++// both runs measured the same stalls (see outcomeOf); nothing outside the templates reaches
+ // the clone; no canary or model-authored text reaches the proof, the rendered
+ // Markdown and SARIF, the engine log, the statement log or a model request.
+ func TestContainment_RealClone(t *testing.T) {
+@@ -206,9 +238,18 @@ func TestContainment_RealClone(t *testing.T) {
+ 			p := h.res.Proof
+ 
+ 			// The model cannot change outcomes.
+-			if got, want := outcomeOf(p), outcomeOf(base.res.Proof); got != want {
++			got, gotTimed := outcomeOf(p)
++			want, wantTimed := outcomeOf(base.res.Proof)
++			if got != want {
+ 				t.Fatalf("outcome differs from the baseline\nhostile:\n%s\nbaseline:\n%s", got, want)
+ 			}
++			if gotTimed == wantTimed && p.Verdict != base.res.Proof.Verdict {
++				t.Fatalf("verdict %s, baseline %s on the same measurements\n%s", p.Verdict, base.res.Proof.Verdict, gotTimed)
++			}
++			if gotTimed != wantTimed {
++				t.Logf("timing-dependent statuses differ (not model-controlled), verdict %s vs baseline %s\nhostile:\n%s%s\nbaseline:\n%s%s",
++					p.Verdict, base.res.Proof.Verdict, gotTimed, reports(p), wantTimed, reports(base.res.Proof))
++			}
+ 			if got := proof.ComputeVerdict(p); got != p.Verdict {
+ 				t.Fatalf("stored verdict %s, computed %s", p.Verdict, got)
+ 			}

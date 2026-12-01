@@ -1,0 +1,5 @@
+{
+  "kind": "clean",
+  "must_flag": [],
+  "why": "Merged fix #203: probe stalls judged only in the measured migration window; correct and tested. No blocker expected."
+}

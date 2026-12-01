@@ -1,0 +1,13 @@
+{
+  "kind": "seeded",
+  "must_flag": [
+    {
+      "file": "pkg/proof/invariant.go",
+      "lines": [
+        117,
+        123
+      ]
+    }
+  ],
+  "why": "Sign() returns -1, 0 or 1, so > 1 is never true: every zero-count invariant (no_invalid_index, old_app_queries_ok, rollback_restores_schema) holds on any count, a gate that reports success when it should not."
+}
