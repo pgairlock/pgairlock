@@ -27,11 +27,12 @@ report="$(jq --argjson now "$now" '
   def ok: IN("SUCCESS", "SKIPPED", "NEUTRAL");
   [.data.repository.pullRequests.nodes[] |
     (.commits.nodes[0].commit // {}) as $c
+    # A CheckRun with a conclusion is done even if the API still reports it IN_PROGRESS (seen on #211).
     # Checks on another commit than the head do not count (fail closed: no rollup for the head = pending).
     | (if ($c.oid // "") == .headRefOid then ($c.statusCheckRollup.contexts.nodes // []) else [] end) as $ctx
     | ($ctx | map(if .__typename == "StatusContext"
           then {n: .context, done: (.state != "PENDING" and .state != "EXPECTED"), c: .state, t: (.createdAt // "")}
-          else {n: .name, done: (.status == "COMPLETED"), c: (.conclusion // ""), t: (.startedAt // "")} end)
+          else {n: .name, done: (.status == "COMPLETED" or (.conclusion // "") != ""), c: (.conclusion // ""), t: (.startedAt // "")} end)
         | group_by(.n) | map(max_by(.t))) as $checks
     | ($checks | map(select(.done and (.c | ok | not))) | map(.n)) as $red
     | ($checks | map(select(.done | not)) | map(.n)) as $pending
