@@ -97,3 +97,21 @@ func TestRehearseScript_ToolSavepointsPerMigration(t *testing.T) {
 		t.Fatal("index not built")
 	}
 }
+
+// Review of #283: the server parses a whole call before running it, so a syntax
+// error in statement 2 returns no results; the error position, not the count of
+// completed results, names the failing statement.
+func TestRehearseScript_SyntaxErrorUsesServerPosition(t *testing.T) {
+	ctx := context.Background()
+	c := scratchDBNamed(t, "pgairlock_clone_it_script_syntax")
+	p := plan.BuildScript(script.Script{Segments: []script.Segment{{Batches: []script.Batch{
+		script.Parse(script.IssuerMigration, "src/Migration1.ts", "Migration1", 20, "CREATE TABLE public.syntax_t (id int);\nSELEC 1;\n"),
+	}}}}, plan.Options{})
+	m := migrate(ctx, c, p)
+	if m.Completed || m.SQLState != "42601" {
+		t.Fatalf("syntax error: %+v, want SQLSTATE 42601", m)
+	}
+	if m.Statement != 2 || m.Origin != "src/Migration1.ts:21" {
+		t.Errorf("failure attributed to statement %d at %q, want 2 at src/Migration1.ts:21", m.Statement, m.Origin)
+	}
+}

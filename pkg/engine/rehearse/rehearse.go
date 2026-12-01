@@ -1306,8 +1306,12 @@ func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) {
 			m.SQLState, m.Error = pe.Code, pe.Message
-			if n == 0 && pe.Position > 0 && b != nil {
-				m.Statement = statementAt(*b, base, int(pe.Position)-1)
+			// The server's error position names the statement exactly; the caller's
+			// count of completed results is only the fallback (review of #283).
+			if pe.Position > 0 && b != nil {
+				if at := statementAt(*b, base, int(pe.Position)-1); at > 0 {
+					m.Statement = at
+				}
 			}
 		}
 		if m.Statement == 0 {
