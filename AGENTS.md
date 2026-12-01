@@ -20,7 +20,7 @@ pgairlock: a Go tool that rehearses every Postgres migration on a clone, attacks
 - Changing approval rules, token scopes, or anything in `internal/policy` or `internal/auth`.
 
 ## Never
-- Never edit the protected oracle to make a check pass: all of `lab/regression/**`; under `pkg/engine/attack/**`, files named `invariant*`, `bad.sql`, `good.sql`, `doc.md`, and anything under `testdata/` at any depth. A hook blocks these; implementation and adversary code remain editable.
+- Never edit the protected oracle to make a check pass: all of `lab/regression/**`; under `pkg/engine/attack/**`, files named `invariant*`, `decide.go`, `bad.sql`, `good.sql`, `doc.md`, and anything under `testdata/` at any depth; under `pkg/engine/lint/rules/**`, `bad.sql` and `good.sql`. A hook blocks these; implementation, adversary code and `decide_test.go` remain editable. A new gate file that `origin/main` does not have (a new attack or rule package) may be created with the Write tool, except under `lab/regression/` or `testdata/`; changing an existing one needs an issue labelled `needs-human`.
 - Never add approve or apply capabilities to MCP or to agent tokens.
 - Never connect to a database other than the local lab (`127.0.0.1:55432`) or CI services.
   In tests, take the DSN from `PGAIRLOCK_TEST_DSN` and only check that the host is loopback (`127.0.0.1`, `localhost`, `::1`); never hard-code port 55432 (CI uses `localhost:5432`).

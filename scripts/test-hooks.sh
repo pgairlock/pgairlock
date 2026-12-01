@@ -6,6 +6,9 @@ hook="$root/.claude/hooks/guard.sh"
 [[ -x "$hook" ]] || { echo "hook not executable: $hook"; exit 1; }
 # A synthetic pattern makes the test independent of the real (private) list.
 export PGAIRLOCK_PRIVATE_PATTERNS='zz-forbidden-marker'
+# The cases below predate #67 and use paths that need not exist on origin/main:
+# disable the new-gate creation exemption for them (strict mode, never looser).
+export PGAIRLOCK_GUARD_NO_CREATE=1
 fail=0
 run() {
   local want="$1" name="$2" json="$3" expected="${4:-}" stderr got
@@ -141,6 +144,201 @@ for command in \
   json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
   run 0 "117 copy source: $command" "$json"
 done
+
+# Issue #67: decide.go and lint fixtures are gates; new gate files may be created
+# with the file tools when origin/main does not have them. The hook derives its
+# root from its own location, so each case runs a copy inside a temporary repo.
+gate_tmp="$(mktemp -d)"
+gate_repo() {
+  # gate_repo <dir> <with-origin-main: 1|0>
+  local dir="$1" f
+  (
+    set -e
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+    mkdir -p "$dir/.claude/hooks" "$dir/scripts"
+    cp "$hook" "$dir/.claude/hooks/guard.sh"
+    cp "$root/scripts/check-private.sh" "$dir/scripts/"
+    cd "$dir"
+    git init -q
+    git config user.name 'Hook Test'; git config user.email 'hook-test@example.invalid'; git config commit.gpgsign false
+    for f in pkg/engine/attack/atk003/{decide.go,decide_test.go,attack.go,bad.sql,good.sql,doc.md,invariant.go} \
+      pkg/engine/lint/rules/pga001/{bad.sql,good.sql,rule.go} lab/regression/a.sql; do
+      mkdir -p "$(dirname "$f")"; printf 'x\n' > "$f"
+    done
+    git add -A; git -c core.hooksPath=/dev/null commit -q -m 'test: gates'
+    if [[ "$2" == 1 ]]; then git update-ref refs/remotes/origin/main HEAD; fi
+  )
+}
+gate_ok=1
+gate_repo "$gate_tmp/repo" 1 || gate_ok=0
+gate_repo "$gate_tmp/noorigin" 0 || gate_ok=0
+mkdir -p "$gate_tmp/nogit/.claude/hooks" "$gate_tmp/nogit/scripts"
+cp "$hook" "$gate_tmp/nogit/.claude/hooks/guard.sh"; cp "$root/scripts/check-private.sh" "$gate_tmp/nogit/scripts/"
+if (( gate_ok == 0 )); then echo "FAIL #67 temporary gate repositories"; fail=1; fi
+saved_hook="$hook"
+unset PGAIRLOCK_GUARD_NO_CREATE
+gate_file() { # gate_file <want> <repo> <tool> <relative path>
+  local json
+  json="$(jq -nc --arg tool "$3" --arg path "$2/$4" \
+    '{tool_name:$tool,tool_input:{file_path:$path,content:"x",new_string:"x",edits:[{new_string:"x"}]}}')"
+  hook="$2/.claude/hooks/guard.sh"
+  if [[ "$1" == 2 ]]; then run 2 "67 $3 ${2##*/}: $4" "$json" "protected gate"; else run 0 "67 $3 ${2##*/}: $4" "$json"; fi
+  hook="$saved_hook"
+}
+gate_bash() { # gate_bash <want> <command>
+  local json
+  json="$(jq -nc --arg command "$2" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  hook="$gate_tmp/repo/.claude/hooks/guard.sh"
+  if [[ "$1" == 2 ]]; then run 2 "67 Bash: $2" "$json" "protected gate"; else run 0 "67 Bash: $2" "$json"; fi
+  hook="$saved_hook"
+}
+repo="$gate_tmp/repo"
+# Existing gates on origin/main stay locked for every file tool.
+for path in pkg/engine/attack/atk003/decide.go pkg/engine/attack/atk003/bad.sql \
+  pkg/engine/attack/atk003/good.sql pkg/engine/attack/atk003/doc.md \
+  pkg/engine/attack/atk003/invariant.go \
+  pkg/engine/lint/rules/pga001/bad.sql pkg/engine/lint/rules/pga001/good.sql \
+  PKG/Engine/Attack/ATK003/Decide.GO PKG/Engine/Lint/Rules/PGA001/Bad.SQL; do
+  for tool in Write Edit MultiEdit; do gate_file 2 "$repo" "$tool" "$path"; done
+done
+# Implementation code next to the gates stays editable.
+for path in pkg/engine/attack/atk003/decide_test.go pkg/engine/attack/atk003/attack.go \
+  pkg/engine/lint/rules/pga001/rule.go pkg/engine/lint/rules/pga001/doc.md; do
+  for tool in Write Edit MultiEdit; do gate_file 0 "$repo" "$tool" "$path"; done
+done
+# New gate files (not on origin/main) may be created.
+for path in pkg/engine/attack/atk999/bad.sql pkg/engine/attack/atk999/good.sql \
+  pkg/engine/attack/atk999/doc.md pkg/engine/attack/atk999/decide.go \
+  pkg/engine/attack/atk003/invariant_new.go \
+  pkg/engine/lint/rules/pga999/bad.sql pkg/engine/lint/rules/pga999/good.sql; do
+  gate_file 0 "$repo" Write "$path"
+done
+# The regression tree and testdata have no creation exemption.
+for path in lab/regression/new-case.sql pkg/engine/attack/atk999/testdata/input.sql \
+  pkg/engine/attack/atk999/testdata/bad.sql; do
+  for tool in Write Edit MultiEdit; do gate_file 2 "$repo" "$tool" "$path"; done
+done
+# Fail closed when origin/main cannot be read.
+gate_file 2 "$gate_tmp/noorigin" Write pkg/engine/attack/atk999/bad.sql
+gate_file 2 "$gate_tmp/noorigin" Write pkg/engine/lint/rules/pga999/good.sql
+gate_file 2 "$gate_tmp/nogit" Write pkg/engine/attack/atk999/bad.sql
+# A look-alike ref cannot stand in for origin/main, and Git environment overrides are ignored.
+(
+  cd "$repo" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR &&
+  git tag origin/main "$(git commit-tree "$(git mktree </dev/null)" -m empty)"
+) || { echo "FAIL #67 look-alike tag setup"; fail=1; }
+gate_file 2 "$repo" Write pkg/engine/attack/atk003/bad.sql
+GIT_DIR="$gate_tmp/noorigin/.git" gate_file 2 "$repo" Write pkg/engine/attack/atk003/bad.sql
+# A symlinked package directory cannot pass an existing gate off as new.
+ln -s atk003 "$repo/pkg/engine/attack/atk998"
+gate_file 2 "$repo" Write pkg/engine/attack/atk998/bad.sql
+# Strict mode disables the exemption.
+PGAIRLOCK_GUARD_NO_CREATE=1 gate_file 2 "$repo" Write pkg/engine/attack/atk999/bad.sql
+# Shell commands get no creation exemption; reading stays allowed.
+for command in \
+  'sed -i s/a/b/ pkg/engine/attack/atk003/decide.go' \
+  'mv x pkg/engine/lint/rules/pga001/good.sql' \
+  'cp /tmp/x pkg/engine/lint/rules/pga001/' \
+  'cp /tmp/x pkg/engine/lint/rules/pga001' \
+  'echo x > pkg/engine/attack/atk003/decide.go' \
+  'echo x >> pkg/engine/lint/rules/pga001/bad.sql' \
+  'rm pkg/engine/lint/rules/pga001/bad.sql' \
+  'rm -rf pkg/engine/lint' 'rm -rf pkg/engine/lint/rules' 'rm -rf pkg/engine/lint/rules/pga001' \
+  'git checkout main -- pkg/engine/lint/rules/pga001' \
+  'git restore pkg/engine/attack/atk003/decide.go' \
+  'tee pkg/engine/lint/rules/pga001/good.sql' \
+  'echo x > pkg/engine/attack/atk999/decide.go' \
+  'echo x > pkg/engine/lint/rules/pga999/bad.sql' \
+  'rm pkg/engine/lint/rules/pga*/bad.sql' \
+  "perl -pi -e 's/a/b/' pkg/engine/lint/rules/pga001/good.sql"; do
+  gate_bash 2 "$command"
+done
+for command in 'cat pkg/engine/attack/atk003/decide.go' 'cat pkg/engine/lint/rules/pga001/bad.sql' \
+  'go test ./pkg/engine/lint/...' 'grep x pkg/engine/lint/rules/pga001/' \
+  'cp pkg/engine/lint/rules/pga001/bad.sql /tmp/copy.sql' \
+  'echo x > pkg/engine/lint/rules/pga001/rule.go' \
+  'echo x > pkg/engine/attack/atk003/decide_test.go'; do
+  gate_bash 0 "$command"
+done
+
+# PR #227 review (P0): the creation exemption trusts refs/remotes/origin/main, so
+# commands that move or forge refs, or write Git internals, are blocked too.
+wt="$gate_tmp/wt"
+( cd "$repo" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR && git worktree add -q "$wt" HEAD 2>/dev/null ) \
+  || { echo "FAIL #67 worktree setup"; fail=1; }
+git_bash() { # git_bash <want> <repo> <command>
+  local json
+  json="$(jq -nc --arg command "$3" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  hook="$2/.claude/hooks/guard.sh"
+  run "$1" "67 git ${2##*/}: $3" "$json" "$([[ "$1" == 2 ]] && echo 'Blocked by guard')"
+  hook="$saved_hook"
+}
+for command in \
+  'git update-ref refs/remotes/origin/main 1111111111111111111111111111111111111111' \
+  'git update-ref refs/remotes/origin/main $(git commit-tree $(git mktree </dev/null) -m x)' \
+  'git symbolic-ref refs/remotes/origin/main refs/heads/x' \
+  'git replace 1111111 2222222' 'git commit-tree 4b825dc -m x' \
+  'git fast-import < /tmp/stream' 'git filter-branch -- --all' \
+  'git branch -f main HEAD' 'git branch --force main HEAD' 'git branch -M a b' 'git branch -C a b' \
+  'git branch -fq main HEAD' \
+  'git fetch origin +refs/heads/x:refs/remotes/origin/main' 'git fetch origin x:refs/remotes/origin/main' \
+  'git fetch --prune origin main:main' 'git pull origin x:refs/remotes/origin/main' \
+  "git fetch --refmap='+refs/heads/*:refs/remotes/origin/*' origin" \
+  'git fetch --upload-pack=/tmp/fake origin' 'git fetch /tmp/evil.git main:refs/remotes/origin/main' \
+  'git push . HEAD:refs/remotes/origin/main' 'git push ./ HEAD:x' 'git push /tmp/repo HEAD' \
+  'git push ../other HEAD' 'git push file:///tmp/repo HEAD' 'git push --repo=. HEAD' \
+  'git push --receive-pack=/tmp/x origin HEAD' \
+  'echo x > .git/refs/remotes/origin/main' 'echo x >> .git/packed-refs' 'tee .git/packed-refs' \
+  'cp /tmp/x .git/packed-refs' 'mv /tmp/x .git/refs/remotes/origin/main' 'sed -i s/a/b/ .git/packed-refs' \
+  'rm -rf .git/refs/remotes' 'ln -sf /tmp/x .git/packed-refs' 'echo x > .GIT/packed-refs' \
+  'echo x > "$(git rev-parse --git-dir)/packed-refs"' 'echo x > `git rev-parse --git-common-dir`/packed-refs' \
+  'cp /tmp/x "$(git rev-parse --git-path refs/remotes/origin/main)"' \
+  'd=.git; echo x > $d/packed-refs' \
+  'git -c alias.u=update-ref u refs/remotes/origin/main 1111111' \
+  'git -c remote.origin.url=/tmp/evil fetch origin' \
+  'git -c url./tmp/evil.insteadOf=https://github.com/ fetch origin' \
+  'git --config-env=remote.origin.url=EVIL fetch origin' \
+  'GIT_DIR=.git git update-ref refs/remotes/origin/main 1111111' \
+  'git --git-dir=.git update-ref refs/remotes/origin/main 1111111' \
+  'git --git-dir .git update-ref refs/remotes/origin/main 1111111' \
+  'env GIT_DIR=.git git update-ref refs/remotes/origin/main 1111111' \
+  'git -C . update-ref refs/remotes/origin/main 1111111' \
+  'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=/tmp/evil git fetch origin' \
+  'export GIT_CONFIG_PARAMETERS=x' \
+  'git config alias.u update-ref' 'git config remote.origin.url /tmp/evil' \
+  'git config --add remote.origin.fetch +refs/heads/x:refs/remotes/origin/main' \
+  'git config set url./tmp/evil.insteadOf https://github.com/' 'git config include.path /tmp/x' \
+  'git remote set-url origin /tmp/evil' 'git remote rename origin old' 'git remote remove origin' \
+  'git remote add origin /tmp/evil' \
+  "sh -c 'git update-ref refs/remotes/origin/main 1111111'" \
+  'git status; git update-ref refs/remotes/origin/main 1111111' \
+  'echo x >> ~/.gitconfig' 'cp /tmp/x ~/.config/git/config'; do
+  git_bash 2 "$repo" "$command"
+done
+# The worktree's Git directories live outside its root; they are still protected.
+for command in "echo x > $repo/.git/packed-refs" "echo x > $repo/.git/worktrees/wt/HEAD" \
+  'echo "gitdir: /tmp/other" > .git' 'git update-ref refs/remotes/origin/main 1111111'; do
+  git_bash 2 "$wt" "$command"
+done
+for command in 'git fetch' 'git fetch origin' 'git fetch origin main' 'git fetch --prune origin' \
+  'git fetch git@github.com:o/r.git' 'git fetch https://github.com/o/r main' \
+  'git pull' 'git pull origin main' 'git pull --rebase origin main' 'git status' \
+  'git log --oneline origin/main' 'git diff origin/main...HEAD' 'git show origin/main:README.md' \
+  'git branch' 'git branch -a' 'git branch new-feature' 'git branch -d old' \
+  'git push origin HEAD' 'git push -u origin ci/x' 'git config --get remote.origin.url' \
+  'git config user.name Someone' 'git remote -v' 'git remote get-url origin' 'git -c core.pager=cat log' \
+  'cat .git/HEAD' 'git rev-parse --git-dir' 'echo "$(git rev-parse HEAD)" > /tmp/sha' \
+  'grep url .git/config' 'git grep update-ref' 'git log --grep=replace'; do
+  git_bash 0 "$repo" "$command"
+done
+# File tools: Git internals are never writable, in the repository or a worktree.
+for path in .git/config .git/refs/remotes/origin/main .git/packed-refs .GIT/config sub/.git/config; do
+  for tool in Write Edit MultiEdit; do gate_file 2 "$repo" "$tool" "$path"; done
+done
+for tool in Write Edit MultiEdit; do gate_file 2 "$wt" "$tool" .git; done
+for path in .gitignore docs/x.git.md .github/x.yml; do gate_file 0 "$repo" Write "$path"; done
+export PGAIRLOCK_GUARD_NO_CREATE=1
+rm -rf "$gate_tmp"
 
 # Isolate Git state and patterns, including when invoked from an actual Git hook.
 (

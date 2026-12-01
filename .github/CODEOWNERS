@@ -6,3 +6,12 @@
 /schema/ @pgairlock/maintainers
 /internal/policy/ @pgairlock/maintainers
 /internal/auth/ @pgairlock/maintainers
+# Gate files (#67), mirrored explicitly so review does not rest on the directory rule alone.
+/pkg/engine/attack/**/invariant* @pgairlock/maintainers
+/pkg/engine/attack/**/decide.go @pgairlock/maintainers
+/pkg/engine/attack/**/bad.sql @pgairlock/maintainers
+/pkg/engine/attack/**/good.sql @pgairlock/maintainers
+/pkg/engine/attack/**/doc.md @pgairlock/maintainers
+/pkg/engine/attack/**/testdata/ @pgairlock/maintainers
+/pkg/engine/lint/rules/**/bad.sql @pgairlock/maintainers
+/pkg/engine/lint/rules/**/good.sql @pgairlock/maintainers

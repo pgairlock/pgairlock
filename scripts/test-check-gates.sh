@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Tests scripts/check-gates.sh with temporary Git repositories and a fake `gh` on PATH (no network).
+set -uo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+cat > "$tmp/gh" <<'GH'
+#!/usr/bin/env bash
+[[ "$1" == "api" ]] || { echo "unexpected gh call: $*" >&2; exit 9; }
+[[ -f "$FAKE_EVENTS" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+cat "$FAKE_EVENTS"
+GH
+chmod +x "$tmp/gh"
+export PATH="$tmp:$PATH"
+fail=0
+export RESOLVERS='maint-a, maint-b'
+
+repo="$tmp/repo"
+mkdir -p "$repo"; cd "$repo" || exit 1
+git init -q -b main
+git config user.name 'Gate Test'; git config user.email 'gate-test@example.invalid'; git config commit.gpgsign false
+for f in pkg/engine/attack/atk003/{decide.go,decide_test.go,attack.go,bad.sql,good.sql,doc.md,invariant.go} \
+  pkg/engine/attack/atk003/testdata/in.sql pkg/engine/lint/rules/pga001/{bad.sql,good.sql,rule.go} \
+  lab/regression/a.sql README.md; do
+  mkdir -p "$(dirname "$f")"; printf 'x\n' > "$f"
+done
+git add -A; git -c core.hooksPath=/dev/null commit -q -m 'test: base'
+base="$(git rev-parse HEAD)"
+
+# branch <name> <shell commands run on a fresh branch from base>; prints the head SHA
+branch() {
+  git checkout -q -b "$1" "$base" && eval "$2" && git add -A && git -c core.hooksPath=/dev/null commit -q --allow-empty -m "test: $1" \
+    && git rev-parse HEAD && git checkout -q main
+}
+# events <file> <event:label:actor>...
+events() { local f="$1"; shift
+  printf '%s\n' "$@" | jq -R 'split(":") | {event: .[0], label: {name: .[1]}, actor: {login: .[2]}}' | jq -s . > "$f"; }
+# case_ <pass|fail> <name> <head> [<pr> <repo>]
+case_() {
+  local want="$1" name="$2" got; shift 2
+  bash "$root/scripts/check-gates.sh" "$base" "$@" > "$tmp/out" 2>&1; got=$?
+  if [[ ( $want == pass && $got == 0 ) || ( $want == fail && $got == 1 ) ]]; then echo "ok   $name"
+  else echo "FAIL $name (exit $got)"; cat "$tmp/out"; fail=1; fi
+}
+export FAKE_EVENTS="$tmp/none.json"
+
+h="$(branch modify-decide 'printf "y\n" >> pkg/engine/attack/atk003/decide.go')"
+case_ fail "modify an existing decide.go" "$h"
+case_ pass "add a new attack package" "$(branch add-new 'mkdir -p pkg/engine/attack/atk999 pkg/engine/lint/rules/pga999 && printf "x\n" > pkg/engine/attack/atk999/bad.sql && printf "x\n" > pkg/engine/attack/atk999/decide.go && printf "x\n" > pkg/engine/lint/rules/pga999/good.sql')"
+case_ fail "delete a lint good.sql" "$(branch delete-lint 'git rm -q pkg/engine/lint/rules/pga001/good.sql')"
+case_ fail "rename a regression file" "$(branch rename-regression 'git mv lab/regression/a.sql lab/regression/b.sql')"
+case_ fail "rename a regression file out of the tree" "$(branch rename-out 'git mv lab/regression/a.sql a.sql')"
+case_ fail "modify an attack bad.sql" "$(branch modify-bad 'printf "y\n" >> pkg/engine/attack/atk003/bad.sql')"
+case_ fail "modify an attack doc.md" "$(branch modify-doc 'printf "y\n" >> pkg/engine/attack/atk003/doc.md')"
+case_ fail "modify an invariant" "$(branch modify-invariant 'printf "y\n" >> pkg/engine/attack/atk003/invariant.go')"
+case_ fail "modify testdata" "$(branch modify-testdata 'printf "y\n" >> pkg/engine/attack/atk003/testdata/in.sql')"
+case_ fail "modify a lint bad.sql" "$(branch modify-lint-bad 'printf "y\n" >> pkg/engine/lint/rules/pga001/bad.sql')"
+case_ fail "change the mode of a gate" "$(branch chmod-gate 'chmod +x pkg/engine/attack/atk003/decide.go')"
+case_ fail "replace a gate with a symlink" "$(branch symlink-gate 'rm pkg/engine/attack/atk003/good.sql && ln -s bad.sql pkg/engine/attack/atk003/good.sql')"
+case_ fail "add a file under lab/regression only after deleting one" "$(branch swap-regression 'git rm -q lab/regression/a.sql && mkdir -p lab/regression && printf "x\n" > lab/regression/c.sql')"
+case_ pass "edit implementation next to the gates" "$(branch edit-impl 'printf "y\n" >> pkg/engine/attack/atk003/attack.go && printf "y\n" >> pkg/engine/attack/atk003/decide_test.go && printf "y\n" >> pkg/engine/lint/rules/pga001/rule.go')"
+case_ pass "add a regression file" "$(branch add-regression 'printf "x\n" > lab/regression/new.sql')"
+# The base branch moved on and changed a gate; the PR did not touch it (three-dot diff).
+side="$(branch side 'printf "z\n" >> README.md')"
+git checkout -q main; printf 'y\n' >> pkg/engine/attack/atk003/decide.go; git -c core.hooksPath=/dev/null commit -q -am 'test: main moves'
+newbase="$(git rev-parse HEAD)"
+if bash "$root/scripts/check-gates.sh" "$newbase" "$side" > "$tmp/out" 2>&1; then echo "ok   base moved on, PR does not touch gates"
+else echo "FAIL base moved on, PR does not touch gates"; cat "$tmp/out"; fail=1; fi
+
+# Maintainer exception: label gate-change whose latest labeled/unlabeled event is by a resolver.
+events "$tmp/ok.json" labeled:gate-change:maint-b
+FAKE_EVENTS="$tmp/ok.json" case_ pass "gate-change by a resolver" "$h" 7 o/r
+events "$tmp/other.json" labeled:gate-change:some-agent
+FAKE_EVENTS="$tmp/other.json" case_ fail "gate-change by a non-resolver" "$h" 7 o/r
+events "$tmp/relabel.json" labeled:gate-change:maint-a labeled:gate-change:some-agent
+FAKE_EVENTS="$tmp/relabel.json" case_ fail "gate-change last added by a non-resolver" "$h" 7 o/r
+events "$tmp/removed.json" labeled:gate-change:maint-a unlabeled:gate-change:maint-a
+FAKE_EVENTS="$tmp/removed.json" case_ fail "gate-change removed" "$h" 7 o/r
+events "$tmp/wrong.json" labeled:needs-human:maint-a
+FAKE_EVENTS="$tmp/wrong.json" case_ fail "another label by a resolver" "$h" 7 o/r
+RESOLVERS='' FAKE_EVENTS="$tmp/ok.json" case_ fail "empty resolver list trusts nobody" "$h" 7 o/r
+RESOLVERS='maint-bb' FAKE_EVENTS="$tmp/ok.json" case_ fail "resolver match is exact" "$h" 7 o/r
+FAKE_EVENTS="$tmp/missing.json" case_ fail "events API failure" "$h" 7 o/r
+case_ fail "violation without a PR to check labels" "$h"
+
+# Usage and fail-closed errors.
+bash "$root/scripts/check-gates.sh" "$base" > /dev/null 2>&1; got=$?
+if [[ $got == 2 ]]; then echo "ok   usage error"; else echo "FAIL usage error (exit $got)"; fail=1; fi
+case_ fail "unknown head SHA" 1111111111111111111111111111111111111111
+exit $fail

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # PreToolUse guard for coding agents (Claude Code hook protocol: JSON on stdin; exit 2 = block, stderr goes back to the agent).
 # 1) Blocks writes containing denylisted internal references (scripts/check-private.sh --stdin).
-# 2) Blocks edits to the attack oracle (invariants and fixtures) and the regression tree.
+# 2) Blocks edits to the gates: the attack oracle (invariants, decisions, fixtures),
+#    lint rule fixtures and the regression tree. A file tool may create a new gate
+#    file that origin/main does not have (#67); shell commands never may.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 input="$(cat)"
@@ -40,12 +42,62 @@ if [[ -n "$text" ]]; then
 fi
 
 # Anchor file paths after removing the repository root; nested lookalikes are editable.
-attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|testdata/.*)'
-protected="^(lab/regression/.*|$attack_oracle)$"
+attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata/.*)'
+lint_fixtures='pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)'
+protected="^(lab/regression/.*|$attack_oracle|$lint_fixtures)$"
 rel="${path#"$root"/}"
-if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"; then
-  echo "Blocked by guard: $rel is a protected gate (attack oracle or regression tree). Do not change gates to make checks pass; open an issue labelled needs-human." >&2
+# Git internals (refs, config, a worktree's .git file) decide what origin/main is, and
+# so which gate files count as new: never writable through a file tool (PR #227).
+if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$rel"; then
+  echo "Blocked by guard: $rel is inside Git internals, a protected gate (refs decide which gate files are new). Use git commands that do not move refs; open an issue labelled needs-human if you need this." >&2
   exit 2
+fi
+if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"; then
+  # Creation exemption (#67): allowed only for a gate file that origin/main does not
+  # have. Regression tree and testdata never qualify. Any doubt (no repository, no
+  # origin/main, symlinked path, Git error) blocks.
+  if ! python3 - "$root" "$rel" <<'PYTHON'
+import os
+import re
+import subprocess
+import sys
+
+root, rel = sys.argv[1:]
+if os.environ.get("PGAIRLOCK_GUARD_NO_CREATE", "") not in ("", "0"):
+    sys.exit(1)
+folded = rel.casefold()
+parts = folded.split("/")
+creatable = (r"pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go)"
+             r"|pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)")
+if "testdata" in parts or not re.fullmatch(creatable, folded):
+    sys.exit(1)
+# A symlink anywhere in the path could alias an existing gate under a new name.
+real_root = os.path.realpath(root)
+if os.path.realpath(os.path.join(root, rel)) != os.path.join(real_root, rel):
+    sys.exit(1)
+# Ignore Git environment overrides and replace refs; name the remote-tracking ref
+# in full so a branch or tag called origin/main cannot stand in for it.
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+env["GIT_NO_REPLACE_OBJECTS"] = "1"
+git = ["git", "--no-replace-objects", "-C", root]
+try:
+    commit = subprocess.run(git + ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"],
+                            env=env, capture_output=True, text=True, check=True).stdout.strip()
+    tree = subprocess.run(git + ["ls-tree", "-r", "-z", "--name-only", commit],
+                          env=env, capture_output=True, check=True).stdout
+except (OSError, subprocess.CalledProcessError):
+    sys.exit(1)
+if not commit:
+    sys.exit(1)
+# Compare case-insensitively: on a case-insensitive file system a differently
+# cased name would overwrite the existing gate.
+names = {name.decode("utf-8", "surrogateescape").casefold() for name in tree.split(b"\0") if name}
+sys.exit(1 if folded in names else 0)
+PYTHON
+  then
+    echo "Blocked by guard: $rel is a protected gate (attack oracle, lint fixture or regression tree). Do not change gates to make checks pass. A new gate file that origin/main does not have can be created with the Write tool; changing an existing one needs an issue labelled needs-human." >&2
+    exit 2
+  fi
 fi
 # Shell matching remains advisory, not a shell interpreter. Check literal operands
 # without evaluating expansions or executing commands. Keep the legacy matcher
@@ -56,10 +108,127 @@ import re
 import shlex
 import sys
 
+import subprocess
+
 root, command = sys.argv[1:]
+real_root = root
 root = root.lower()
 
+def git_dirs():
+    # The repository's own Git directories; a worktree's live outside its root.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        out = subprocess.run(["git", "-C", real_root, "rev-parse", "--git-dir", "--git-common-dir"],
+                             env=env, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    dirs = []
+    for line in out.splitlines():
+        if line:
+            full = os.path.join(real_root, line)
+            dirs += [os.path.normpath(full).lower(), os.path.realpath(full).lower()]
+    return dirs
+
+GIT_DIRS = git_dirs()
+
+def git_internal(value):
+    path = os.path.normpath(os.path.join(root, os.path.expanduser(value))).lower()
+    parts = path.split("/")
+    if ".git" in parts or parts[-1] == ".gitconfig" or path.endswith("/git/config"):
+        return True
+    return any(path == d or path.startswith(d.rstrip("/") + "/") for d in GIT_DIRS)
+
+# Config keys that can redirect origin, rewrite fetch refspecs or alias a blocked command.
+RISKY_KEY = re.compile(r"(alias|remote|url|include|includeif|fetch|transfer|protocol|uploadpack|extensions)\.", re.I)
+
+def check_git(args):
+    # Commands that move or forge refs, or that let origin/main point elsewhere (PR #227).
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in {"-c", "--config-env"} and i + 1 < len(args):
+            if RISKY_KEY.match(args[i + 1]):
+                raise ValueError("risky config")
+            i += 2
+        elif arg in {"-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+                     "--list-cmds", "--attr-source"} and i + 1 < len(args):
+            i += 2
+        elif arg.startswith("--config-env=") and RISKY_KEY.match(arg.split("=", 1)[1]):
+            raise ValueError("risky config")
+        elif arg.startswith("-"):
+            i += 1
+        else:
+            break
+    if i >= len(args):
+        return
+    sub, rest = args[i].lower(), args[i + 1:]
+    options = [a for a in rest if a.startswith("-")]
+    if sub in {"update-ref", "symbolic-ref", "replace", "commit-tree", "fast-import",
+               "filter-branch", "filter-repo"}:
+        raise ValueError("ref writer")
+    if sub == "branch":
+        for a in options:
+            if a in {"--force", "-M", "-C"} or (re.fullmatch(r"-[A-Za-z]+", a) and set(a[1:]) & set("fMC")):
+                raise ValueError("forced branch")
+    elif sub in {"fetch", "pull"}:
+        valued = {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-j", "--jobs",
+                  "-o", "--server-option", "--negotiation-tip", "--filter", "-s", "--strategy",
+                  "-X", "--strategy-option", "--recurse-submodules-default", "--submodule-prefix"}
+        positional, j = [], 0
+        while j < len(rest):
+            a = rest[j]
+            if a.startswith(("--refmap", "--upload-pack")) or a == "--upload-pack":
+                raise ValueError("fetch refmap or upload-pack")
+            if a in valued:
+                j += 2
+                continue
+            if not a.startswith("-"):
+                positional.append(a)
+            j += 1
+        if any(":" in a for a in positional[1:]):
+            raise ValueError("explicit refspec")
+    elif sub == "push":
+        if any(a.startswith(("--receive-pack", "--exec")) for a in options):
+            raise ValueError("push receive-pack")
+        targets = [a.split("=", 1)[1] for a in options if a.startswith("--repo=")]
+        positional = [a for a in rest if not a.startswith("-")]
+        targets += positional[:1]
+        for t in targets:
+            if (t in {".", ".."} or t.startswith(("/", "./", "../", "~", "file:"))
+                    or os.path.exists(os.path.join(real_root, t))):
+                raise ValueError("push to a local repository")
+    elif sub == "config":
+        reads = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list", "get",
+                 "list", "--get-color", "--get-colorbool"}
+        if any(a in reads for a in rest):
+            return
+        if any(a in {"-e", "--edit"} for a in rest):
+            raise ValueError("config edit")
+        for a in rest:
+            value = a.split("=", 1)[-1] if a.startswith("--") else a
+            if RISKY_KEY.match(value) or git_internal(value) and a.startswith(("--file", "-f")):
+                raise ValueError("risky config")
+        for k, a in enumerate(rest[:-1]):
+            if a in {"-f", "--file"} and git_internal(rest[k + 1]):
+                raise ValueError("config file in Git internals")
+    elif sub == "remote":
+        positional = [a for a in rest if not a.startswith("-")]
+        if positional and positional[0].lower() in {"add", "rename", "remove", "rm", "set-url",
+                                                    "set-branches", "set-head"}:
+            raise ValueError("remote change")
+
+# Dynamic operands (expansions, substitutions) that may resolve into Git internals:
+# fail closed when a command both writes and mentions Git internals.
+DYNAMIC_GIT = re.compile(r"\.git\b|git-dir|git-common-dir|git-path|\bGIT_(DIR|COMMON_DIR|WORK_TREE)\b|refs/|packed-refs", re.I)
+WRITES = re.compile(r">|\b(tee|cp|mv|sed|perl|rm|ln|install|rsync|dd|truncate|touch)\b")
+
+def check_env_assignment(word):
+    if re.match(r"GIT_CONFIG", word, re.I):
+        raise ValueError("Git config from the environment")
+
 def protected(value):
+    if git_internal(value):
+        return True
     # Normalize literal absolute/relative operands, including //, /./ and /../.
     path = os.path.normpath(os.path.join(root, value)).lower()
     if path == root or root.startswith(path.rstrip("/") + "/"):
@@ -67,7 +236,8 @@ def protected(value):
     if not path.startswith(root + "/"):
         return False
     rel = path[len(root) + 1:]
-    if rel in {"lab", "pkg", "pkg/engine", "pkg/engine/attack"}:
+    if rel in {"lab", "pkg", "pkg/engine", "pkg/engine/attack",
+               "pkg/engine/lint", "pkg/engine/lint/rules"}:
         return True
     if rel == "lab/regression" or rel.startswith("lab/regression/"):
         return True
@@ -76,12 +246,18 @@ def protected(value):
     if rel.startswith("pkg/engine/attack/"):
         parts = rel.split("/")
         if ("testdata" in parts or parts[-1].startswith("invariant")
-                or parts[-1] in {"bad.sql", "good.sql", "doc.md"}):
+                or parts[-1] in {"bad.sql", "good.sql", "doc.md", "decide.go"}):
             return True
         # Existing directories (including dotted names), explicit directory syntax,
         # and extensionless directory operands at any depth can contain an oracle.
         return (value.endswith("/") or os.path.isdir(path)
                 or "." not in parts[-1])
+    if rel.startswith("pkg/engine/lint/rules/"):
+        # Lint rule fixtures, and directory operands that can contain them.
+        if rel.split("/")[-1] in {"bad.sql", "good.sql"}:
+            return True
+        return (value.endswith("/") or os.path.isdir(path)
+                or "." not in rel.split("/")[-1])
     return False
 
 def copy_targets(args):
@@ -135,11 +311,13 @@ def check_words(words):
     while words:
         name = os.path.basename(words[0]).lower()
         if re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", words[0]):
+            check_env_assignment(words[0])
             words = words[1:]
         elif name in {"sudo", "env", "command", "exec", "nohup", "nice"}:
             words = words[1:]
             while words and (words[0].startswith("-") or "=" in words[0]):
                 option = words.pop(0)
+                check_env_assignment(option)
                 if option in {"-u", "-g", "-h", "-p", "-C", "--user",
                               "--group", "--chdir", "--unset"} and words:
                     words.pop(0)
@@ -153,7 +331,11 @@ def check_words(words):
             if arg.startswith("-") and "c" in arg and i + 1 < len(args):
                 check_shell(args[i + 1])
                 return
+    if name in {"export", "declare", "typeset", "readonly", "local", "set"}:
+        for arg in args:
+            check_env_assignment(arg)
     if name == "git":
+        check_git(args)
         # Check subcommands even with global options such as -C / -c.
         if "apply" in args:
             raise ValueError("opaque patch")
@@ -179,6 +361,8 @@ def check_words(words):
             raise ValueError("protected operand")
 
 def check_shell(text):
+    if re.search(r"[$`]", text) and DYNAMIC_GIT.search(text) and WRITES.search(text):
+        raise ValueError("dynamic operand may reach Git internals")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -199,7 +383,7 @@ except (ValueError, RecursionError):
     sys.exit(1)
 PYTHON
 then
-  echo "Blocked by guard: shell command touches a protected gate path." >&2
+  echo "Blocked by guard: shell command touches a protected gate path, Git internals, or moves Git refs. Shell commands may not create or change gates or refs; create a new gate file with the Write tool, and open an issue labelled needs-human to change an existing one." >&2
   exit 2
 fi
 # Legacy shell matching: cd-relative writes and dynamic expansions remain heuristic.
@@ -208,18 +392,18 @@ fi
 shell_text="${text//"$root"\//}"
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
-oracle="pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|testdata(/[^[:space:]\"'|;&]*)?)"
+oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"
 # Directory operands can replace/remove the oracle without naming a protected file.
 end="($|$boundary|[|;&])"
 part="[^/[:space:]\"'|;&]+"
 token="[^[:space:]\"'|;&]*"
-directories="(lab(/regression)?/?|pkg/engine(/attack(/$part)?)?/?)"
+directories="(lab(/regression)?/?|pkg/engine(/attack(/$part)?|/lint(/rules(/$part)?)?)?/?)"
 globs="(lab/|pkg/engine/)$token[*?[]$token"
 shell_protected="(lab/regression(/$token)?|$oracle|$directories|$globs)$end"
 # Anchor command names, so e.g. grep rm <path> is still a read-only command.
 mutation="(^|[|;&])[[:space:]]*(tee|sed[[:space:]]+-i|mv|rm|git[[:space:]]+(checkout|restore))[[:space:]]"
 if [[ "$tool" == "Bash" ]] && grep -Ei -q "($mutation([^|;&]*$boundary)?[\"']*|>>?$boundary*)(\\./)?$shell_protected" <<<"$shell_text"; then
-  echo "Blocked by guard: shell command touches a protected gate path." >&2
+  echo "Blocked by guard: shell command touches a protected gate path. Shell commands may not create or change gates; create a new gate file with the Write tool, and open an issue labelled needs-human to change an existing one." >&2
   exit 2
 fi
 exit 0
