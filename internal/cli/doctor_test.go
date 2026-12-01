@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pgairlock/pgairlock/lab/golden"
 )
 
 // A fake lab endpoint for unit tests; nothing connects to it.
@@ -239,5 +242,34 @@ func TestDoctorCommandJSONAndExitCodes(t *testing.T) {
 	}
 	if len(env.Data.Checks) != 7 || env.Data.Checks[5].Status != "fail" || len(env.Recovery) == 0 {
 		t.Fatalf("envelope: %+v", env)
+	}
+}
+
+// Review of #278: a malformed config cannot be repaired by lab init, which reloads it.
+func TestDoctorConfigMalformedMovesItAside(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "lab.json")
+	if err := os.WriteFile(p, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := doctorWith(t, healthyLab(), func(in *doctorInputs) { in.cfgPath = p })
+	wantStatus(t, got, map[string]string{"lab_config": "fail"})
+	fix := got["lab_config"].Fix
+	if !strings.HasPrefix(fix, "mv "+p+" "+p+".bak && pgairlock lab init") {
+		t.Errorf("fix = %q, want the invalid file moved aside before lab init", fix)
+	}
+}
+
+// Review of #278: the repair targets the inspected lab, not the default one; no password in the fix.
+func TestDoctorFixKeepsExplicitEndpoint(t *testing.T) {
+	got := doctorWith(t, healthyLab(), func(in *doctorInputs) {
+		in.cfgPath = filepath.Join(t.TempDir(), "none.json")
+		in.dsnFlag, in.portFlag = true, true
+	})
+	fix := got["lab_config"].Fix
+	if !strings.HasPrefix(fix, fmt.Sprintf("%s=%d pgairlock lab init", golden.LabPortEnv, fakeLabPort)) || !strings.Contains(fix, "--dsn '") {
+		t.Errorf("fix = %q, want the port and the DSN of the inspected lab", fix)
+	}
+	if strings.Contains(fix, "secret") {
+		t.Errorf("fix leaks the password: %q", fix)
 	}
 }

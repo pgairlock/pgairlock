@@ -59,6 +59,7 @@ type labInspector interface {
 type doctorInputs struct {
 	dsn, cfgPath, template string
 	port                   int
+	dsnFlag, portFlag      bool // given as flags: lab init must be told, it reads only $PGAIRLOCK_LAB_DSN/_PORT
 	connect                func(ctx context.Context, dsn string, port int) (labInspector, error)
 }
 
@@ -73,9 +74,21 @@ var doctorConnect = func(ctx context.Context, dsn string, port int) (labInspecto
 
 const labUpCmd = "docker compose -f lab/compose.yaml up -d"
 
-// labInitFix is the lab init command for this template; force when the template exists.
+// labInitFix is the lab init command for the inspected lab and template; force when the template exists.
+// An endpoint given as a flag is carried over (lab init takes --dsn and reads the port from the environment),
+// with the password replaced by a placeholder.
 func labInitFix(in doctorInputs, force bool) string {
 	cmd := "pgairlock lab init"
+	if in.portFlag {
+		cmd = fmt.Sprintf("%s=%d %s", golden.LabPortEnv, in.port, cmd)
+	}
+	if in.dsnFlag {
+		dsn := in.dsn
+		if cfg, err := pgx.ParseConfig(in.dsn); err == nil && cfg.Password != "" {
+			dsn = strings.Replace(dsn, cfg.Password, "<password>", 1)
+		}
+		cmd += " --dsn '" + dsn + "'"
+	}
 	if force {
 		cmd += " --force"
 	}
@@ -148,7 +161,8 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 	} else if perm := st.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
 		add("lab_config", checkFail, fmt.Sprintf("%s has mode %04o: readable by group or others (want 0600)", in.cfgPath, perm), "chmod 600 "+in.cfgPath)
 	} else if lc, err = golden.LoadLabConfig(in.cfgPath); err != nil {
-		add("lab_config", checkFail, err.Error(), labInitFix(in, tmplFound))
+		// lab init reloads this file and stops on the same error: move it aside first.
+		add("lab_config", checkFail, err.Error(), "mv "+in.cfgPath+" "+in.cfgPath+".bak && "+labInitFix(in, tmplFound))
 	} else {
 		configOK = true
 		add("lab_config", checkPass, in.cfgPath, "")
@@ -297,7 +311,8 @@ func doctorCommand(d *Deps) *cobra.Command {
 			if cfgPath == "" {
 				cfgPath = golden.DefaultLabConfigPath()
 			}
-			checks := runDoctor(cmd.Context(), doctorInputs{dsn: lo.dsn, port: lo.port, cfgPath: cfgPath, template: lo.template, connect: doctorConnect})
+			checks := runDoctor(cmd.Context(), doctorInputs{dsn: lo.dsn, port: lo.port, cfgPath: cfgPath, template: lo.template, connect: doctorConnect,
+				dsnFlag: cmd.Flags().Changed("lab-dsn"), portFlag: cmd.Flags().Changed("lab-port")})
 			data := doctorData{Checks: checks}
 			env := envelope.OK(&data)
 			for _, ch := range checks {
