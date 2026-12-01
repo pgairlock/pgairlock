@@ -1,9 +1,10 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:c6f983386bcd55046afc47c1dd61b8b0e1b5f6be70639a068d83a676b15afa88",
-  "manifest_sha": "sha256:07040a74018265840f83cb566f8b4c34f83ab70e9421a15d5fb04267b5d3d244",
+  "proof_digest": "sha256:bface5947a97f38ef5b407af60a43e992c66f8f199e622a53ddf430944c32eb9",
+  "manifest_sha": "sha256:58ddfdc8fa6e30f16c1be44ef50983652cf444154135d837374e63cd7db4cfb8",
   "label": "evidence from this workload on this clone",
   "change": {
+    "class": "expand",
     "id": "CR-2",
     "files": [
       {
@@ -14,6 +15,7 @@
     ],
     "statements": [
       {
+        "one_way": false,
         "file": "V2__scheduler_fixed.sql",
         "n": 2,
         "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS payload jsonb",
@@ -31,6 +33,7 @@
         ]
       },
       {
+        "one_way": false,
         "file": "V2__scheduler_fixed.sql",
         "n": 3,
         "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS queue_job_id text",
@@ -48,6 +51,7 @@
         ]
       },
       {
+        "one_way": false,
         "file": "V2__scheduler_fixed.sql",
         "n": 4,
         "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS queue_name text",
@@ -65,6 +69,7 @@
         ]
       },
       {
+        "one_way": false,
         "file": "V2__scheduler_fixed.sql",
         "n": 5,
         "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS error_stack text",
@@ -82,6 +87,7 @@
         ]
       },
       {
+        "one_way": false,
         "file": "V2__scheduler_fixed.sql",
         "n": 6,
         "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS duration_ms integer",
@@ -99,6 +105,7 @@
         ]
       },
       {
+        "one_way": false,
         "file": "V2__scheduler_fixed.sql",
         "n": 7,
         "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS scheduled_job_runs_queue_idx ON scheduled_job_runs (queue_job_id, queue_name)",
@@ -123,7 +130,7 @@
       "migration_completed": true,
       "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380",
       "offered_qps": 200,
-      "completed_qps": 200.76187639246217,
+      "completed_qps": 200.93214094619447,
       "observation_ids": [
         "O-3",
         "O-4",
@@ -160,11 +167,11 @@
       "id": "O-1",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr2_path_1",
-      "value": 978.17,
+      "value": 1577.625,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:04.436413Z",
-      "started_at": "2026-11-29T19:51:04.436413Z",
-      "sha": "sha256:c4d071c29578f3efb0be03e0af50834c4a51e70657a36307e8074e6a693f4622"
+      "scheduled_at": "2026-12-01T04:27:34.866196Z",
+      "started_at": "2026-12-01T04:27:34.866196Z",
+      "sha": "sha256:1c57c6c9f8bbb3de4eee0caf2e6441e38785600ed17b409850644ba94db1b0f5"
     },
     {
       "id": "O-2",
@@ -172,19 +179,19 @@
       "subject": "{public}",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:04.529716Z",
-      "started_at": "2026-11-29T19:51:04.529716Z",
+      "scheduled_at": "2026-12-01T04:27:34.955456Z",
+      "started_at": "2026-12-01T04:27:34.955456Z",
       "sha": "sha256:1aa4e4078a74ec918eef4d54d4c9ca21c886c95e120017cee1a6bd30e1596247"
     },
     {
       "id": "O-3",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr2_perf_2",
-      "value": 1030.227,
+      "value": 1210.596,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:06.058798Z",
-      "started_at": "2026-11-29T19:51:06.058798Z",
-      "sha": "sha256:de6655c71a92fc186a4d73715dfdd67768477a5babbfd701f1900c0e1dc74753"
+      "scheduled_at": "2026-12-01T04:27:36.641863Z",
+      "started_at": "2026-12-01T04:27:36.641863Z",
+      "sha": "sha256:dbdb3d2b6a08e0e1bad43e2a5b5a7ddba5f8e326035a0f3d4db5b1e5a5388122"
     },
     {
       "id": "O-4",
@@ -192,8 +199,8 @@
       "subject": "V2__scheduler_fixed.sql",
       "value": 7,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.13686Z",
-      "started_at": "2026-11-29T19:51:07.13686Z",
+      "scheduled_at": "2026-12-01T04:27:37.664721Z",
+      "started_at": "2026-12-01T04:27:37.664721Z",
       "sha": "sha256:f04b4ca12ade109bf80ca5765229d80b5234de6a194fe01a21a9198066bd3bf0"
     },
     {
@@ -202,8 +209,8 @@
       "subject": "V2__scheduler_fixed.sql",
       "value": 7,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.13686Z",
-      "started_at": "2026-11-29T19:51:07.13686Z",
+      "scheduled_at": "2026-12-01T04:27:37.664721Z",
+      "started_at": "2026-12-01T04:27:37.664721Z",
       "sha": "sha256:264ed77b0fb18678f3ec6e2cd90b26698df90617300b40d25a4a6763a16ecebb"
     },
     {
@@ -212,18 +219,18 @@
       "subject": "00000",
       "value": 7,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.13686Z",
-      "started_at": "2026-11-29T19:51:07.13686Z",
+      "scheduled_at": "2026-12-01T04:27:37.664721Z",
+      "started_at": "2026-12-01T04:27:37.664721Z",
       "sha": "sha256:3ae9411792985af39f86b2051f4bff44d7e57903bb8b6414b8943a7313748f23"
     },
     {
       "id": "O-7",
       "type": "migration_ms",
       "subject": "V2__scheduler_fixed.sql",
-      "value": 552.264,
+      "value": 488.333,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.13686Z",
-      "started_at": "2026-11-29T19:51:07.13686Z",
+      "scheduled_at": "2026-12-01T04:27:37.664721Z",
+      "started_at": "2026-12-01T04:27:37.664721Z",
       "sha": "sha256:cf3989d6c553fb7d683bb5b5ca543630d78a103d971554f225d4b1cecb85f81e"
     },
     {
@@ -231,22 +238,22 @@
       "type": "probe_stall_ms",
       "probe": "read",
       "subject": "public.scheduled_job_runs",
-      "value": 4.954,
+      "value": 3.332,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:06.963661Z",
-      "started_at": "2026-11-29T19:51:06.964536Z",
-      "sha": "sha256:a7eec1b58dc2ee205c13346bef3b2bc8b4fab8cff0c7c20e8d785d589b851067"
+      "scheduled_at": "2026-12-01T04:27:37.194528Z",
+      "started_at": "2026-12-01T04:27:37.196392Z",
+      "sha": "sha256:b719780ec85f5c0105496d6c9a601a79b0a1fd18082f1c519608666f4ad85e41"
     },
     {
       "id": "O-9",
       "type": "probe_stall_ms",
       "probe": "write",
       "subject": "public.scheduled_job_runs",
-      "value": 4.94,
+      "value": 3.361,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:06.963659Z",
-      "started_at": "2026-11-29T19:51:06.964668Z",
-      "sha": "sha256:c5172a6c4b6c24a31bf34376fad6466fa739f9b7adaef940a3580c6d644e43fd"
+      "scheduled_at": "2026-12-01T04:27:37.194524Z",
+      "started_at": "2026-12-01T04:27:37.196415Z",
+      "sha": "sha256:738ad1b2bf5d91ea42510973e07bfbc6c566f02abd053ab9d4163db67ff56828"
     },
     {
       "id": "O-10",
@@ -254,9 +261,9 @@
       "subject": "probes",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.640003Z",
-      "started_at": "2026-11-29T19:51:07.640003Z",
-      "sha": "sha256:17a72e2a4b534345b30698eed8d316a1a6d1b2979f48286ae21eb878875aaa21"
+      "scheduled_at": "2026-12-01T04:27:38.169206Z",
+      "started_at": "2026-12-01T04:27:38.169206Z",
+      "sha": "sha256:10eb97d4691d4be020514bd96fccdf3af5c534cdd0a1e6b51d0a1767667ec299"
     },
     {
       "id": "O-11",
@@ -264,29 +271,29 @@
       "subject": "probes",
       "value": 200,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.640003Z",
-      "started_at": "2026-11-29T19:51:07.640003Z",
-      "sha": "sha256:17a72e2a4b534345b30698eed8d316a1a6d1b2979f48286ae21eb878875aaa21"
+      "scheduled_at": "2026-12-01T04:27:38.169206Z",
+      "started_at": "2026-12-01T04:27:38.169206Z",
+      "sha": "sha256:10eb97d4691d4be020514bd96fccdf3af5c534cdd0a1e6b51d0a1767667ec299"
     },
     {
       "id": "O-12",
       "type": "probe_completed_qps",
       "subject": "probes",
-      "value": 200.76187639246217,
+      "value": 200.93214094619447,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:07.640003Z",
-      "started_at": "2026-11-29T19:51:07.640003Z",
-      "sha": "sha256:17a72e2a4b534345b30698eed8d316a1a6d1b2979f48286ae21eb878875aaa21"
+      "scheduled_at": "2026-12-01T04:27:38.169206Z",
+      "started_at": "2026-12-01T04:27:38.169206Z",
+      "sha": "sha256:10eb97d4691d4be020514bd96fccdf3af5c534cdd0a1e6b51d0a1767667ec299"
     },
     {
       "id": "O-13",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr2_corr_3",
-      "value": 1116.044,
+      "value": 1107.612,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:08.903292Z",
-      "started_at": "2026-11-29T19:51:08.903292Z",
-      "sha": "sha256:09dd4d378cc4a167a5f6f04467414aee5c90e1f6e7f576f4fb2ac5db7e940aea"
+      "scheduled_at": "2026-12-01T04:27:39.391132Z",
+      "started_at": "2026-12-01T04:27:39.391132Z",
+      "sha": "sha256:78f93c68aa3051f6e2a47f4a4835b13d62c2824f181b6b7268d93b74bc9b1543"
     },
     {
       "id": "O-14",
@@ -294,8 +301,8 @@
       "subject": "V2__scheduler_fixed.sql",
       "value": 7,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837812Z",
-      "started_at": "2026-11-29T19:51:09.837812Z",
+      "scheduled_at": "2026-12-01T04:27:40.349443Z",
+      "started_at": "2026-12-01T04:27:40.349443Z",
       "sha": "sha256:f04b4ca12ade109bf80ca5765229d80b5234de6a194fe01a21a9198066bd3bf0"
     },
     {
@@ -304,8 +311,8 @@
       "subject": "V2__scheduler_fixed.sql",
       "value": 7,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837812Z",
-      "started_at": "2026-11-29T19:51:09.837812Z",
+      "scheduled_at": "2026-12-01T04:27:40.349443Z",
+      "started_at": "2026-12-01T04:27:40.349443Z",
       "sha": "sha256:264ed77b0fb18678f3ec6e2cd90b26698df90617300b40d25a4a6763a16ecebb"
     },
     {
@@ -314,18 +321,18 @@
       "subject": "00000",
       "value": 7,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837812Z",
-      "started_at": "2026-11-29T19:51:09.837812Z",
+      "scheduled_at": "2026-12-01T04:27:40.349443Z",
+      "started_at": "2026-12-01T04:27:40.349443Z",
       "sha": "sha256:3ae9411792985af39f86b2051f4bff44d7e57903bb8b6414b8943a7313748f23"
     },
     {
       "id": "O-17",
       "type": "migration_ms",
       "subject": "V2__scheduler_fixed.sql",
-      "value": 442.135,
+      "value": 431.206,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837812Z",
-      "started_at": "2026-11-29T19:51:09.837812Z",
+      "scheduled_at": "2026-12-01T04:27:40.349443Z",
+      "started_at": "2026-12-01T04:27:40.349443Z",
       "sha": "sha256:cf3989d6c553fb7d683bb5b5ca543630d78a103d971554f225d4b1cecb85f81e"
     },
     {
@@ -334,8 +341,8 @@
       "subject": "public.scheduled_job_runs",
       "value": 3000001,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837853Z",
-      "started_at": "2026-11-29T19:51:09.837853Z",
+      "scheduled_at": "2026-12-01T04:27:40.349486Z",
+      "started_at": "2026-12-01T04:27:40.349486Z",
       "sha": "sha256:aea72e2c7172753a6b9e60d5af818da82e4a7de5cc46c0d4b43d61bd01592370"
     },
     {
@@ -344,8 +351,8 @@
       "subject": "public.scheduled_job_runs",
       "value": 3000001,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837853Z",
-      "started_at": "2026-11-29T19:51:09.837853Z",
+      "scheduled_at": "2026-12-01T04:27:40.349486Z",
+      "started_at": "2026-12-01T04:27:40.349486Z",
       "sha": "sha256:aea72e2c7172753a6b9e60d5af818da82e4a7de5cc46c0d4b43d61bd01592370"
     },
     {
@@ -354,8 +361,8 @@
       "subject": "public.scheduled_job_runs",
       "value": 3000001,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837853Z",
-      "started_at": "2026-11-29T19:51:09.837853Z",
+      "scheduled_at": "2026-12-01T04:27:40.349486Z",
+      "started_at": "2026-12-01T04:27:40.349486Z",
       "sha": "sha256:2afacdb8f6002f3c65440484a2faa07ca91b66338c0add86c7b625043c0d53b7"
     },
     {
@@ -364,19 +371,19 @@
       "subject": "public.scheduled_job_runs",
       "value": 3000001,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:09.837853Z",
-      "started_at": "2026-11-29T19:51:09.837853Z",
+      "scheduled_at": "2026-12-01T04:27:40.349486Z",
+      "started_at": "2026-12-01T04:27:40.349486Z",
       "sha": "sha256:2afacdb8f6002f3c65440484a2faa07ca91b66338c0add86c7b625043c0d53b7"
     },
     {
       "id": "O-22",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr2_atk003_4",
-      "value": 1253.289,
+      "value": 1231.197,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:19.110747Z",
-      "started_at": "2026-11-29T19:51:19.110747Z",
-      "sha": "sha256:b2f558b10e1a9e3c16a9ae59720f145f6b5ba9769a5513dea7404ef7d09b5ef5"
+      "scheduled_at": "2026-12-01T04:27:49.484065Z",
+      "started_at": "2026-12-01T04:27:49.484065Z",
+      "sha": "sha256:f68b016e2bcf7b89edf173405988ad3f212b3cb3578bf6eccaf3d79eb0cb0ae8"
     },
     {
       "id": "O-23",
@@ -384,49 +391,59 @@
       "subject": "public.scheduled_job_runs",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:19.134421Z",
-      "started_at": "2026-11-29T19:51:19.134421Z",
+      "scheduled_at": "2026-12-01T04:27:49.507757Z",
+      "started_at": "2026-12-01T04:27:49.507757Z",
       "sha": "sha256:5f92f35318efe2494621464d6ffed9ed2747737b3807dff2c8d2c9e5805a567e"
     },
     {
       "id": "O-24",
+      "type": "invalid_indexes_after_rerun",
+      "subject": "public.scheduled_job_runs",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:27:49.514625Z",
+      "started_at": "2026-12-01T04:27:49.514625Z",
+      "sha": "sha256:16b42dc702756adeb18ff7bc92a43bb20fb569db5e8089882d859c797e58e017"
+    },
+    {
+      "id": "O-25",
       "type": "invalid_indexes_after_repair",
       "subject": "public.scheduled_job_runs",
       "value": 0,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:19.679771Z",
-      "started_at": "2026-11-29T19:51:19.679771Z",
+      "scheduled_at": "2026-12-01T04:27:50.0693Z",
+      "started_at": "2026-12-01T04:27:50.0693Z",
       "sha": "sha256:3ceb8dde52637c94cb96a22f82627b0fca75a61d46055339826c363875e83109"
     },
     {
-      "id": "O-25",
+      "id": "O-26",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr2_atk005a_5",
-      "value": 1059.573,
+      "value": 1060.252,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:20.820047Z",
-      "started_at": "2026-11-29T19:51:20.820047Z",
-      "sha": "sha256:8b50a657e7d98a10ddee9da20eb852ca6f95e515e402e1404270f38dffa19b91"
-    },
-    {
-      "id": "O-26",
-      "type": "probe_stall_ms",
-      "probe": "read",
-      "subject": "public.scheduled_job_runs",
-      "value": 1994.508,
-      "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:20.853781Z",
-      "started_at": "2026-11-29T19:51:20.853852Z",
-      "sha": "sha256:806169b029310facd0034fec7b7f636216e6be375ce89ded3f73ce57d6c041ea"
+      "scheduled_at": "2026-12-01T04:27:51.208743Z",
+      "started_at": "2026-12-01T04:27:51.208743Z",
+      "sha": "sha256:6fd93df24ee0cb16678dc5e24d226abb2a927d697db87b95a399c17e0016fd99"
     },
     {
       "id": "O-27",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.scheduled_job_runs",
+      "value": 1999.526,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:27:51.244843Z",
+      "started_at": "2026-12-01T04:27:51.24487Z",
+      "sha": "sha256:05b1cd3e21aaab94872adcb4b20fff869a24b1fdfc7b75a194f49d463310cef6"
+    },
+    {
+      "id": "O-28",
       "type": "convoy_materialized",
       "subject": "public.scheduled_job_runs",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-11-29T19:51:20.844312Z",
-      "started_at": "2026-11-29T19:51:20.844312Z",
+      "scheduled_at": "2026-12-01T04:27:51.235319Z",
+      "started_at": "2026-12-01T04:27:51.235319Z",
       "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
     }
   ],
@@ -470,10 +487,11 @@
     {
       "id": "no_invalid_index.public.scheduled_job_runs",
       "required": true,
-      "status": "held",
+      "status": "broken",
       "evidence": [
         "O-23",
-        "O-24"
+        "O-24",
+        "O-25"
       ]
     }
   ],
@@ -485,13 +503,14 @@
         "cancel_in_phase": "building index",
         "table": "public.scheduled_job_runs"
       },
-      "status": "held",
+      "status": "broke",
       "invariant": "no_invalid_index.public.scheduled_job_runs",
       "evidence": [
         "O-23",
-        "O-24"
+        "O-24",
+        "O-25"
       ],
-      "report": "Tried to interrupt CREATE INDEX CONCURRENTLY on public.scheduled_job_runs during its build, cancelled in phase \"building index: scanning table\" (57014) leaving [public.scheduled_job_runs_queue_idx] invalid, expected DROP INDEX CONCURRENTLY + retry to leave every index valid, got 0 invalid indexes."
+      "report": "Tried to interrupt CREATE INDEX CONCURRENTLY on public.scheduled_job_runs during its build, cancelled in phase \"building index: scanning table\" (57014) leaving [public.scheduled_job_runs_queue_idx] invalid, expected a re-run of the file to leave every index valid, got [public.scheduled_job_runs_queue_idx] still invalid (O-24) because IF NOT EXISTS skips an invalid index; the documented repair (DROP INDEX CONCURRENTLY, then retry) left 0 invalid (O-25). Drop the index first with DROP INDEX CONCURRENTLY IF EXISTS before the CREATE INDEX CONCURRENTLY."
     },
     {
       "id": "ATK-005a",
@@ -503,10 +522,10 @@
       "status": "broke",
       "invariant": "read_stall_budget.public.scheduled_job_runs",
       "evidence": [
-        "O-26",
-        "O-27"
+        "O-27",
+        "O-28"
       ],
-      "report": "Tried a 5000 ms reader on public.scheduled_job_runs, expected reads to stall at most 200 ms and the DDL to commit or give up with 55P03, got read stall 1995 ms over the 200 ms budget (read stall 1995 ms, DDL failed with 55P03)."
+      "report": "Tried a 5000 ms reader on public.scheduled_job_runs, expected reads to stall at most 200 ms and the DDL to commit or give up with 55P03, got read stall 2000 ms over the 200 ms budget (read stall 2000 ms, DDL failed with 55P03)."
     }
   ],
   "verdict": "red",

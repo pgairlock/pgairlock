@@ -11,8 +11,9 @@ All numbers below are copied from the proofs in [`ecommerce-migrations/proofs/`]
 | File | What it is | Verdict | Perf trial: read / write stall (budget 200 ms) | Attack that broke |
 |---|---|---|---|---|
 | `V1__scheduler_original.sql` | job-runs migration, as structured upstream | red | 338.651 / 338.648 ms | ATK-005a (5327 ms), ATK-005b (286 ms) |
-| `V2__scheduler_fixed.sql` | CONCURRENTLY, `lock_timeout = '2s'` | red | 4.954 / 4.94 ms | ATK-005a (1995 ms) |
-| `V7__scheduler_fixed_short_timeout.sql` | same, `lock_timeout = '100ms'` | **green** | 3.16 / 3.159 ms | none |
+| `V2__scheduler_fixed.sql` | CONCURRENTLY IF NOT EXISTS, `lock_timeout = '2s'` | red | 3.332 / 3.361 ms | ATK-005a (2000 ms), ATK-003 (re-run leaves the index invalid) |
+| `V7__scheduler_fixed_short_timeout.sql` | same, `lock_timeout = '100ms'` | red | 3.862 / 3.869 ms | ATK-003 (re-run leaves the index invalid) |
+| `V10__scheduler_fixed_rerunnable.sql` | V7 plus `DROP INDEX CONCURRENTLY IF EXISTS` before the build | **green** | 3.315 / 3.327 ms | none |
 | `V3__sales_lines_original.sql` | order-lines migration, as structured upstream | red | 15,284.413 / 15,284.571 ms | ATK-005a (20126 ms), ATK-005b (15063 ms) |
 | `V4__sales_lines_fixed.sql` | batched backfill, CONCURRENTLY, `lock_timeout = '2s'` | red | 4.456 / **613.692** ms | ATK-005a (1998 ms) |
 | `V8__sales_lines_fixed_short_timeout.sql` | same, `lock_timeout = '100ms'` | **amber** | 28 / 72.322 ms | none; the `DO` backfill block is not modeled |
@@ -55,11 +56,13 @@ Each `ADD COLUMN` of a nullable column only changes the catalog, but it takes an
 Rehearsal of V1 ([`V1.md`](ecommerce-migrations/proofs/V1.md)): **red**. Migration 347.39 ms; read stall 338.651 ms and write stall 338.648 ms against a 200 ms budget. ATK-005b measured a 286 ms write stall during a 285 ms index build. ATK-005a (a reader holds a transaction open for 5000 ms before the migration starts) measured a 5327 ms read stall. The `ALTER` queues behind the reader, every later read queues behind the `ALTER`, and the DDL committed only after the reader finished.
 
 The first correction, [`V2__scheduler_fixed.sql`](ecommerce-migrations/V2__scheduler_fixed.sql), is a `-- pgairlock:no-transaction` file with `SET lock_timeout = '2s'` and `CREATE INDEX CONCURRENTLY IF NOT EXISTS`. This is the change PGA001 and PGA006 suggest, with the `'2s'` value their fix text names. Result ([`V2.md`](ecommerce-migrations/proofs/V2.md)): **red**.
-- The performance trial held: read 4.954 ms, write 4.94 ms.
-- ATK-003 held. The concurrent build was cancelled in "building index: scanning table", the invalid index was dropped and the retry left 0 invalid indexes.
-- ATK-005a broke: read stall 1995 ms, DDL failed with `55P03`. With a reader holding the table, the `ALTER` waited the full 2 s before giving up, and reads queued behind it for that time.
+- The performance trial held: read 3.332 ms, write 3.361 ms.
+- ATK-005a broke: read stall 2000 ms, DDL failed with `55P03`. With a reader holding the table, the `ALTER` waited the full 2 s before giving up, and reads queued behind it for that time.
+- ATK-003 broke. The concurrent build was cancelled in "building index: scanning table" and left an invalid index. Re-running the file, as an interrupted deploy would, kept it invalid: `IF NOT EXISTS` sees the invalid index as existing and skips the build. The documented repair (`DROP INDEX CONCURRENTLY`, then retry) would fix it, but the file does not do it.
 
-The second correction, [`V7__scheduler_fixed_short_timeout.sql`](ecommerce-migrations/V7__scheduler_fixed_short_timeout.sql), only changes the timeout to `'100ms'`, below the budget. Result ([`V7.md`](ecommerce-migrations/proofs/V7.md)): **green**. Read stall 3.16 ms, write stall 3.159 ms; ATK-003 held; ATK-005a held with a read stall of 96 ms, DDL failed with `55P03`. A deploy with this file must retry on `55P03`.
+The second correction, [`V7__scheduler_fixed_short_timeout.sql`](ecommerce-migrations/V7__scheduler_fixed_short_timeout.sql), only changes the timeout to `'100ms'`, below the budget. Result ([`V7.md`](ecommerce-migrations/proofs/V7.md)): **red**. Read stall 3.862 ms, write stall 3.869 ms; ATK-005a held with a read stall of 101 ms, DDL failed with `55P03`. ATK-003 broke for the same reason as in V2: a re-run after an interrupted build leaves the index invalid.
+
+The third correction, [`V10__scheduler_fixed_rerunnable.sql`](ecommerce-migrations/V10__scheduler_fixed_rerunnable.sql), adds `DROP INDEX CONCURRENTLY IF EXISTS` right before the build, so a re-run replaces an invalid index instead of skipping it. Result ([`V10.md`](ecommerce-migrations/proofs/V10.md)): **green**. Read stall 3.315 ms, write stall 3.327 ms; ATK-003 held (the re-run left 0 invalid indexes); ATK-005a held with a read stall of 101 ms, DDL failed with `55P03`. A deploy with this file must retry on `55P03`, and can re-run the file after an interruption.
 
 ## 2. Order lines: a full-table backfill and a plain index in one transaction
 
@@ -141,7 +144,7 @@ The locking fixes brought the stalls under budget. The verdict stays red because
 - PGA001 also fires on `CREATE INDEX` on a table created earlier in the same file (`catalog_option_sets`). That table is empty and no other session can be using it.
 - When a migration creates a table, the proof carries two errored observations for it, `row_count_before` and `table_checksum_before` (SQLSTATE `42P01`), because the table does not exist before the migration. They did not decide the verdict.
 - `--cr` must match `CR-<n>`. A proof written with another id fails schema validation when `prove --proof` renders it.
-- V7 uses `CREATE INDEX CONCURRENTLY IF NOT EXISTS`. ATK-003 held because the attack drops the invalid index before retrying. If an interrupted deploy re-runs the file without that drop, `IF NOT EXISTS` skips over the invalid index. Later concurrent migrations in the same upstream project drop the index concurrently first for this reason.
+- `CREATE INDEX CONCURRENTLY IF NOT EXISTS` alone is not safe to re-run: after an interrupted build it skips the invalid index. ATK-003 re-runs the file and breaks on V2 and V7; V10 drops the index concurrently first, as later concurrent migrations in the same upstream project do.
 
 ## What this does not show
 
@@ -167,7 +170,7 @@ docker exec -i pgairlock-lab psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
 
 cd docs/case-studies/ecommerce-migrations
 ../../../pgairlock lint V*.sql
-for n in 1 2 3 4 5 6 7 8 9; do
+for n in 1 2 3 4 5 6 7 8 9 10; do
   f=$(ls V${n}__*.sql)
   ../../../pgairlock rehearse --file "$f" --template ecom_lab_template --queries queries \
     --cr CR-$n --out proofs/V$n.json
@@ -179,4 +182,4 @@ docker exec pgairlock-lab psql -U postgres -c "ALTER DATABASE ecom_lab_template 
   -c "DROP DATABASE ecom_lab_template"
 ```
 
-The proofs in this directory were produced with pgairlock at commit `d7aeb6c`, on 2026-11-29.
+The proofs in this directory were produced with pgairlock at commit `d7aeb6c`, on 2026-11-29, except V2, V7 and V10, which were rehearsed again at commit `0535b7a` on 2026-12-01 after ATK-003 started re-running `IF NOT EXISTS` files. [`lint.txt`](ecommerce-migrations/lint.txt) is from `d7aeb6c` and covers V1 to V9; V10 has no lint findings.
