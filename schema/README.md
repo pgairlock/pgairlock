@@ -62,6 +62,16 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 
 **Green** otherwise.
 
+### Evaluation mode of stall budgets
+
+The rules above for `read_stall_budget` / `write_stall_budget` are the `total_latency/v1` evaluation, which applies when a proof has no `evaluation` field (every proof written before the field existed) or states `"evaluation": "total_latency/v1"`. A writer may state `"evaluation": "lock_wait/v1"` instead (spec `2026-12-01-lock-attributed-stalls`, issue #280). The field is covered by `proof_digest`, and code never infers the mode from the evidence present. Under `lock_wait/v1`, everywhere stall observations are read (invariants, held and broke attacks that name a stall budget, uncited evidence, statement lock coverage):
+- the budget is judged on `probe_lock_wait_ms` of the matching probe and subject, the longest single heavyweight-lock wait of a probe sample (`lower_bound_ms` ≤ wait ≤ `upper_bound_ms`; `value` repeats `lower_bound_ms`). **Red** when any lower bound, cited or not, exceeds the budget, also with incomplete coverage or on an observation that carries an `error` (a proven break is never undone);
+- **held** only when every applicable lock-wait observation has `coverage: complete` and `upper_bound_ms` within the budget, and the probe series has no error or gap (the amber rules above); otherwise **amber**: an upper bound over the budget with the lower bound within it, incomplete coverage, a failed sampler, unusable or inconsistent bounds, or a stall invariant that cites no `probe_lock_wait_ms` (the schema also refuses a `lock_wait/v1` proof with a stall budget and no `probe_lock_wait_ms` at all);
+- `probe_stall_ms` (longest total latency) is shown, not budgeted. A timed-out sample (`lower_bound: true`) is amber unless a lock wait over the budget is proven (revised R-AC8): elapsed statement time is never lock time. Total latency over the budget without a lock wait over it is a warning (`proof.StallWarnings`, with the `lab_noise_ms` p99 of the warm-up window), never a verdict change;
+- a statement whose lock blocks reads or writes needs a usable `probe_lock_wait_ms` series of the blocked probe on the table (instead of `probe_stall_ms`).
+
+An unknown `evaluation` value is amber (the schema also rejects it).
+
 `not_checked` and `warnings` are informational and **never** change the color. Optional (`required: false`) invariants never change it either.
 
 AI notes must cite at least one existing observation id; `proof.ValidateAINotes` rejects anything else and names the offending note.

@@ -1,0 +1,148 @@
+{
+  "schema": "pgairlock.proof/v1",
+  "proof_digest": "sha256:04771c2de7ddc40f62cb09dccbe975a8223b25ae1cf1cb6b4dbecdd3f8f018a5",
+  "manifest_sha": "sha256:303bed8b0a7f88a6a059a20726e73f5fb9f0ea55744ddfcfcfc0f4e6a63017e0",
+  "label": "evidence from this workload on this clone",
+  "evaluation": "lock_wait/v1",
+  "change": {
+    "class": "expand",
+    "id": "CR-3",
+    "files": [
+      { "name": "V2__idx.sql", "transactional": false, "sha": "sha256:2c7524a13d35b23e15f9521076319131dc951b4418e0a341ec59e75904825b11" }
+    ],
+    "statements": [
+      {
+        "file": "V2__idx.sql",
+        "n": 1,
+        "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_id_idx ON public.customer_interactions (customer_id)",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "one_way": false,
+        "operation": "create_index_concurrently",
+        "subjects": ["public.customer_interactions"],
+        "requires": ["write_stall_budget", "ATK-003"]
+      }
+    ]
+  },
+  "trials": [
+    {
+      "kind": "performance",
+      "clone": "pgairlock_clone_cr3_a",
+      "migration_completed": true,
+      "workload_sha": "sha256:1c2b3a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+      "offered_qps": 200,
+      "completed_qps": 198,
+      "observation_ids": ["O-1", "O-3", "O-4", "O-11", "O-12", "O-13"]
+    },
+    {
+      "kind": "correctness",
+      "clone": "pgairlock_clone_cr3_b",
+      "migration_completed": true,
+      "fixture_seed": 42,
+      "observation_ids": ["O-2", "O-14", "O-15", "O-16"]
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-1", "type": "probe_stall_ms", "probe": "write", "subject": "public.customer_interactions",
+      "value": 350, "lower_bound": false,
+      "scheduled_at": "2026-11-28T12:00:00Z", "started_at": "2026-11-28T12:00:00.002Z",
+      "sha": "sha256:a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9"
+    },
+    {
+      "id": "O-3", "type": "probe_lock_wait_ms", "probe": "write", "subject": "public.customer_interactions",
+      "value": 0, "lower_bound": false,
+      "lower_bound_ms": 0, "upper_bound_ms": 9.2, "cumulative_ms": 0,
+      "poll_ms": { "median": 5.1, "max": 8.7 }, "coverage": "complete",
+      "scheduled_at": "2026-11-28T12:00:00Z", "started_at": "2026-11-28T12:00:00.002Z",
+      "sha": "sha256:a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8a8"
+    },
+    {
+      "id": "O-4", "type": "lab_noise_ms", "subject": "lab",
+      "value": 41, "lower_bound": false,
+      "scheduled_at": "2026-11-28T11:59:50Z", "started_at": "2026-11-28T11:59:50Z",
+      "sha": "sha256:a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7"
+    },
+    {
+      "id": "O-2", "type": "invalid_indexes_after_repair", "subject": "public.customer_interactions",
+      "value": 0, "lower_bound": false,
+      "scheduled_at": "2026-11-28T12:01:00Z", "started_at": "2026-11-28T12:01:00Z",
+      "sha": "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+    },
+    {
+      "id": "O-11", "type": "migration_statements_planned", "subject": "V2__idx.sql",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "id": "O-12", "type": "migration_statements_executed", "subject": "V2__idx.sql",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "id": "O-13", "type": "migration_final_sqlstate", "subject": "00000",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    {
+      "id": "O-14", "type": "migration_statements_planned", "subject": "V2__idx.sql",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    {
+      "id": "O-15", "type": "migration_statements_executed", "subject": "V2__idx.sql",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "id": "O-16", "type": "migration_final_sqlstate", "subject": "00000",
+      "value": 1, "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00.500Z", "started_at": "2026-11-28T10:00:00.500Z",
+      "sha": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "write_stall_budget.public.customer_interactions", "required": true, "budget_ms": 200,
+      "status": "held", "evidence": ["O-1", "O-3"]
+    },
+    {
+      "id": "no_invalid_index.public.customer_interactions", "required": true,
+      "status": "held", "evidence": ["O-2"]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "ATK-003", "origin": "catalog",
+      "params": { "cancel_after_ms": 50, "repair": true },
+      "status": "held", "invariant": "no_invalid_index.public.customer_interactions",
+      "evidence": ["O-2"],
+      "report": "Cancelled the concurrent build after 50 ms, expected the leftover INVALID index to be detected and rebuilt, got zero invalid indexes after repair."
+    }
+  ],
+  "verdict": "green",
+  "warnings": [
+    {
+      "what": "write probe latency 350 ms on public.customer_interactions is over the 200 ms budget without a heavyweight-lock wait over it (lock wait at most 9.2 ms); lab noise p99 41 ms",
+      "evidence": ["O-1", "O-3", "O-4"]
+    }
+  ],
+  "not_checked": [
+    { "what": "comments, domains, composite types, non-table grants", "why": "outside comparison model" },
+    { "what": "masking and subsetting", "why": "not in v0.1" }
+  ],
+  "ai_notes": [
+    { "text": "The concurrent build made no write probe wait on a lock for more than 9.2 ms against a 200 ms budget; the 350 ms total latency is host load, not locking.", "cites": ["O-1", "O-3"] }
+  ],
+  "runs": [
+    {
+      "kind": "notes", "provider": "anthropic", "model": "claude-sonnet",
+      "config_sha": "sha256:c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "cost_usd": 0.01
+    }
+  ]
+}

@@ -1621,6 +1621,26 @@
       "Observation": {
         "additionalProperties": false,
         "properties": {
+          "blockers": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "coverage": {
+            "type": "string"
+          },
+          "coverage_reason": {
+            "type": "string"
+          },
+          "cumulative_ms": {
+            "format": "double",
+            "type": "number"
+          },
           "error": {
             "type": "string"
           },
@@ -1629,6 +1649,13 @@
           },
           "lower_bound": {
             "type": "boolean"
+          },
+          "lower_bound_ms": {
+            "format": "double",
+            "type": "number"
+          },
+          "poll_ms": {
+            "$ref": "#/components/schemas/PollMS"
           },
           "probe": {
             "type": "string"
@@ -1648,12 +1675,19 @@
           "type": {
             "type": "string"
           },
+          "upper_bound_ms": {
+            "format": "double",
+            "type": "number"
+          },
           "value": {
             "format": "double",
             "type": [
               "number",
               "null"
             ]
+          },
+          "wait_event": {
+            "type": "string"
           }
         },
         "required": [
@@ -1735,6 +1769,30 @@
         ],
         "type": "object"
       },
+      "PollMS": {
+        "additionalProperties": false,
+        "properties": {
+          "max": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "median": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "median",
+          "max"
+        ],
+        "type": "object"
+      },
       "ProjectView": {
         "additionalProperties": false,
         "properties": {
@@ -1790,6 +1848,9 @@
           },
           "change": {
             "$ref": "#/components/schemas/Change"
+          },
+          "evaluation": {
+            "type": "string"
           },
           "invariants": {
             "items": {

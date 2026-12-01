@@ -73,6 +73,7 @@ type Proof struct {
 	ProofDigest  string        `json:"proof_digest"`
 	ManifestSHA  string        `json:"manifest_sha"`
 	Label        string        `json:"label"`
+	Evaluation   string        `json:"evaluation,omitempty"` // EvalTotalLatencyV1 when empty
 	Change       Change        `json:"change"`
 	Trials       []Trial       `json:"trials"`
 	Observations []Observation `json:"observations"`
@@ -145,6 +146,22 @@ type Observation struct {
 	StartedAt   string  `json:"started_at"`
 	SHA         string  `json:"sha"`
 	Error       string  `json:"error,omitempty"`
+	// probe_lock_wait_ms only (see lockwait.go): bounds on the longest single
+	// heavyweight-lock wait of a probe sample, maximised over the series.
+	LowerBoundMS   *Number `json:"lower_bound_ms,omitempty"`
+	UpperBoundMS   *Number `json:"upper_bound_ms,omitempty"`
+	CumulativeMS   *Number `json:"cumulative_ms,omitempty"`
+	PollMS         *PollMS `json:"poll_ms,omitempty"`
+	Coverage       string  `json:"coverage,omitempty"`
+	CoverageReason string  `json:"coverage_reason,omitempty"`
+	WaitEvent      string  `json:"wait_event,omitempty"`
+	Blockers       []int64 `json:"blockers,omitempty"`
+}
+
+// PollMS is the lock sampler's achieved poll interval.
+type PollMS struct {
+	Median Number `json:"median"`
+	Max    Number `json:"max"`
 }
 
 type Invariant struct {

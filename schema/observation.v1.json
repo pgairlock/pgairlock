@@ -13,7 +13,7 @@
       "pattern": "^O-[1-9][0-9]*$"
     },
     "type": {
-      "description": "What was measured, snake_case. Types ending in _ms are durations in milliseconds. Stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).",
+      "description": "What was measured, snake_case. Types ending in _ms are durations in milliseconds. Under evaluation total_latency/v1 (the proof has no evaluation field), stall budgets compare only to probe_stall_ms of the matching probe and subject; other types are never compared to a budget. Under lock_wait/v1 they judge probe_lock_wait_ms of the matching probe and subject (the longest single heavyweight-lock wait of a probe sample, with lower_bound_ms, upper_bound_ms, cumulative_ms, poll_ms and coverage), and probe_stall_ms (longest total latency) stays an observation that only a timeout turns into a gap. lab_noise_ms is the p99 probe latency of the warm-up window before the migration (the machine, not the migration). Migration outcome per trial: migration_statements_planned and migration_statements_executed (counts) and migration_final_sqlstate (subject = the SQLSTATE, 00000 on success; value = the last statement attempted).",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
     },
@@ -44,10 +44,62 @@
       "description": "Set when the probe, sampler or connection failed. An observation with an error is never a short stall: it makes the proof amber.",
       "type": "string",
       "minLength": 1
+    },
+    "lower_bound_ms": {
+      "description": "probe_lock_wait_ms only: proven lower bound on the longest single heavyweight-lock wait of a probe sample, maximised over the series (the value repeats it). Over the budget breaks the invariant, whatever the coverage.",
+      "type": "number", "minimum": 0
+    },
+    "upper_bound_ms": {
+      "description": "probe_lock_wait_ms only: upper bound on the longest single lock wait, including an episode no poll saw (bounded by the poll gap). Within the budget with complete coverage is needed for held.",
+      "type": "number", "minimum": 0
+    },
+    "cumulative_ms": {
+      "description": "probe_lock_wait_ms only: the largest per-sample sum of observed lock-wait lower bounds. Reported, never budgeted.",
+      "type": "number", "minimum": 0
+    },
+    "poll_ms": {
+      "description": "probe_lock_wait_ms only: achieved lock-sampler poll interval.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["median", "max"],
+      "properties": {
+        "median": { "type": "number", "minimum": 0 },
+        "max": { "type": "number", "minimum": 0 }
+      }
+    },
+    "coverage": {
+      "description": "probe_lock_wait_ms only: complete when every judged probe sample was covered by the lock sampler; incomplete makes the invariant unobserved unless a lower bound proves a break.",
+      "enum": ["complete", "incomplete"]
+    },
+    "coverage_reason": { "description": "Why coverage is incomplete.", "type": "string", "minLength": 1 },
+    "wait_event": { "description": "pg_stat_activity wait_event of the longest observed lock wait.", "type": "string", "minLength": 1 },
+    "blockers": {
+      "description": "pg_blocking_pids seen during the longest observed lock wait (evidence of who held the lock, not proof of cause).",
+      "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 }
     }
   },
   "if": { "not": { "required": ["error"] } },
   "then": { "properties": { "value": { "type": "number" } } },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "probe_lock_wait_ms" } }, "required": ["type"] },
+      "then": {
+        "if": { "not": { "required": ["error"] } },
+        "then": { "required": ["probe", "lower_bound_ms", "upper_bound_ms", "cumulative_ms", "poll_ms", "coverage"] }
+      },
+      "else": {
+        "not": { "anyOf": [
+          { "required": ["lower_bound_ms"] }, { "required": ["upper_bound_ms"] }, { "required": ["cumulative_ms"] },
+          { "required": ["poll_ms"] }, { "required": ["coverage"] }, { "required": ["coverage_reason"] },
+          { "required": ["wait_event"] }, { "required": ["blockers"] }
+        ] }
+      }
+    },
+    {
+      "if": { "properties": { "coverage": { "const": "incomplete" } }, "required": ["coverage"] },
+      "then": { "required": ["coverage_reason"] }
+    }
+  ],
   "$defs": {
     "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
   }
