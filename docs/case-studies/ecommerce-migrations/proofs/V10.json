@@ -1,0 +1,565 @@
+{
+  "schema": "pgairlock.proof/v1",
+  "proof_digest": "sha256:3cf3a20f46f84e41c344e23db8f69f0ccedbc115de2d339f2886e02bb9a80945",
+  "manifest_sha": "sha256:ddbe5c87de7c7952e3fb69fbb6ec1d152810b9f8615392ce3ac9a52c3ac0434b",
+  "label": "evidence from this workload on this clone",
+  "change": {
+    "class": "one_way",
+    "id": "CR-10",
+    "files": [
+      {
+        "name": "V10__scheduler_fixed_rerunnable.sql",
+        "transactional": false,
+        "sha": "sha256:cdb849b5dc4e64fd60ca3be9590606119eeed120bfe1dfe0780ebdfd99611782"
+      }
+    ],
+    "statements": [
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 2,
+        "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS payload jsonb",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "add_column",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 3,
+        "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS queue_job_id text",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "add_column",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 4,
+        "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS queue_name text",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "add_column",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 5,
+        "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS error_stack text",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "add_column",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 6,
+        "sql": "ALTER TABLE scheduled_job_runs ADD COLUMN IF NOT EXISTS duration_ms integer",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "add_column",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 7,
+        "sql": "DROP INDEX CONCURRENTLY IF EXISTS scheduled_job_runs_queue_idx",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "operation": "drop_index_concurrently",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V10__scheduler_fixed_rerunnable.sql",
+        "n": 8,
+        "sql": "CREATE INDEX CONCURRENTLY IF NOT EXISTS scheduled_job_runs_queue_idx ON scheduled_job_runs (queue_job_id, queue_name)",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "operation": "create_index_concurrently",
+        "subjects": [
+          "public.scheduled_job_runs"
+        ],
+        "requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      }
+    ]
+  },
+  "trials": [
+    {
+      "kind": "performance",
+      "clone": "pgairlock_clone_cr10_perf_2",
+      "migration_completed": true,
+      "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380",
+      "offered_qps": 200,
+      "completed_qps": 200.93848870380984,
+      "observation_ids": [
+        "O-3",
+        "O-4",
+        "O-5",
+        "O-6",
+        "O-7",
+        "O-8",
+        "O-9",
+        "O-10",
+        "O-11",
+        "O-12"
+      ]
+    },
+    {
+      "kind": "correctness",
+      "clone": "pgairlock_clone_cr10_corr_3",
+      "migration_completed": true,
+      "fixture_seed": 0,
+      "observation_ids": [
+        "O-13",
+        "O-14",
+        "O-15",
+        "O-16",
+        "O-17",
+        "O-18",
+        "O-19",
+        "O-20",
+        "O-21"
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-1",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr10_path_1",
+      "value": 946.523,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:19.302847Z",
+      "started_at": "2026-12-01T04:28:19.302847Z",
+      "sha": "sha256:cf5776b5b86e705febf21d5c88e76a432aaf8f88dca778a26a1ad27b28327f29"
+    },
+    {
+      "id": "O-2",
+      "type": "search_path_schemas",
+      "subject": "{public}",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:19.396557Z",
+      "started_at": "2026-12-01T04:28:19.396557Z",
+      "sha": "sha256:1aa4e4078a74ec918eef4d54d4c9ca21c886c95e120017cee1a6bd30e1596247"
+    },
+    {
+      "id": "O-3",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr10_perf_2",
+      "value": 2199.139,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:22.078482Z",
+      "started_at": "2026-12-01T04:28:22.078482Z",
+      "sha": "sha256:e8047f8c86fe267266befa86c42ff38a32e3c2896efacc9989eaf6a4d24e121e"
+    },
+    {
+      "id": "O-4",
+      "type": "migration_statements_planned",
+      "subject": "V10__scheduler_fixed_rerunnable.sql",
+      "value": 8,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.101086Z",
+      "started_at": "2026-12-01T04:28:23.101086Z",
+      "sha": "sha256:ee3e78dc8ba83515c47c50ae4ce9e163f2050840d31cc7e9c17b16d15e07840f"
+    },
+    {
+      "id": "O-5",
+      "type": "migration_statements_executed",
+      "subject": "V10__scheduler_fixed_rerunnable.sql",
+      "value": 8,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.101086Z",
+      "started_at": "2026-12-01T04:28:23.101086Z",
+      "sha": "sha256:d252a226bae93e2d0c683ae8c1173182413257ffe352f50dd99d6294ea5b166f"
+    },
+    {
+      "id": "O-6",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 8,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.101086Z",
+      "started_at": "2026-12-01T04:28:23.101086Z",
+      "sha": "sha256:a70eb0b97601c06f375608a2aff1cf6e68c7397b161c6ef6566ff42e9fc8bcd8"
+    },
+    {
+      "id": "O-7",
+      "type": "migration_ms",
+      "subject": "V10__scheduler_fixed_rerunnable.sql",
+      "value": 489.772,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.101086Z",
+      "started_at": "2026-12-01T04:28:23.101086Z",
+      "sha": "sha256:cdb849b5dc4e64fd60ca3be9590606119eeed120bfe1dfe0780ebdfd99611782"
+    },
+    {
+      "id": "O-8",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.scheduled_job_runs",
+      "value": 3.315,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:22.589487Z",
+      "started_at": "2026-12-01T04:28:22.591238Z",
+      "sha": "sha256:dc5ecdb6a1ffea261b58f0a438994d68c58ca6f18f6526f636b96d61b98a5b86"
+    },
+    {
+      "id": "O-9",
+      "type": "probe_stall_ms",
+      "probe": "write",
+      "subject": "public.scheduled_job_runs",
+      "value": 3.327,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:22.589475Z",
+      "started_at": "2026-12-01T04:28:22.591254Z",
+      "sha": "sha256:1ce812473bb903434e9f6149bd757eb4e2d845e1dd8065135ca0d9abaaac47ac"
+    },
+    {
+      "id": "O-10",
+      "type": "workload_kind",
+      "subject": "probes",
+      "value": 2,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.604392Z",
+      "started_at": "2026-12-01T04:28:23.604392Z",
+      "sha": "sha256:442e96d91c909da5a7c780aa6f8e5f3054852681ab2650331b815c1d18ab1143"
+    },
+    {
+      "id": "O-11",
+      "type": "probe_offered_qps",
+      "subject": "probes",
+      "value": 200,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.604392Z",
+      "started_at": "2026-12-01T04:28:23.604392Z",
+      "sha": "sha256:442e96d91c909da5a7c780aa6f8e5f3054852681ab2650331b815c1d18ab1143"
+    },
+    {
+      "id": "O-12",
+      "type": "probe_completed_qps",
+      "subject": "probes",
+      "value": 200.93848870380984,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:23.604392Z",
+      "started_at": "2026-12-01T04:28:23.604392Z",
+      "sha": "sha256:442e96d91c909da5a7c780aa6f8e5f3054852681ab2650331b815c1d18ab1143"
+    },
+    {
+      "id": "O-13",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr10_corr_3",
+      "value": 1027.176,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:24.758749Z",
+      "started_at": "2026-12-01T04:28:24.758749Z",
+      "sha": "sha256:af6e66064650e3166782967f2671737914e4a15c6639eed36ad029b9c0c13906"
+    },
+    {
+      "id": "O-14",
+      "type": "migration_statements_planned",
+      "subject": "V10__scheduler_fixed_rerunnable.sql",
+      "value": 8,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.70262Z",
+      "started_at": "2026-12-01T04:28:25.70262Z",
+      "sha": "sha256:ee3e78dc8ba83515c47c50ae4ce9e163f2050840d31cc7e9c17b16d15e07840f"
+    },
+    {
+      "id": "O-15",
+      "type": "migration_statements_executed",
+      "subject": "V10__scheduler_fixed_rerunnable.sql",
+      "value": 8,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.70262Z",
+      "started_at": "2026-12-01T04:28:25.70262Z",
+      "sha": "sha256:d252a226bae93e2d0c683ae8c1173182413257ffe352f50dd99d6294ea5b166f"
+    },
+    {
+      "id": "O-16",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 8,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.70262Z",
+      "started_at": "2026-12-01T04:28:25.70262Z",
+      "sha": "sha256:a70eb0b97601c06f375608a2aff1cf6e68c7397b161c6ef6566ff42e9fc8bcd8"
+    },
+    {
+      "id": "O-17",
+      "type": "migration_ms",
+      "subject": "V10__scheduler_fixed_rerunnable.sql",
+      "value": 438.414,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.70262Z",
+      "started_at": "2026-12-01T04:28:25.70262Z",
+      "sha": "sha256:cdb849b5dc4e64fd60ca3be9590606119eeed120bfe1dfe0780ebdfd99611782"
+    },
+    {
+      "id": "O-18",
+      "type": "row_count_before",
+      "subject": "public.scheduled_job_runs",
+      "value": 3000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.702648Z",
+      "started_at": "2026-12-01T04:28:25.702648Z",
+      "sha": "sha256:aea72e2c7172753a6b9e60d5af818da82e4a7de5cc46c0d4b43d61bd01592370"
+    },
+    {
+      "id": "O-19",
+      "type": "row_count_after",
+      "subject": "public.scheduled_job_runs",
+      "value": 3000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.702648Z",
+      "started_at": "2026-12-01T04:28:25.702648Z",
+      "sha": "sha256:aea72e2c7172753a6b9e60d5af818da82e4a7de5cc46c0d4b43d61bd01592370"
+    },
+    {
+      "id": "O-20",
+      "type": "table_checksum_before",
+      "subject": "public.scheduled_job_runs",
+      "value": 3000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.702648Z",
+      "started_at": "2026-12-01T04:28:25.702648Z",
+      "sha": "sha256:2afacdb8f6002f3c65440484a2faa07ca91b66338c0add86c7b625043c0d53b7"
+    },
+    {
+      "id": "O-21",
+      "type": "table_checksum_after",
+      "subject": "public.scheduled_job_runs",
+      "value": 3000001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:25.702648Z",
+      "started_at": "2026-12-01T04:28:25.702648Z",
+      "sha": "sha256:2afacdb8f6002f3c65440484a2faa07ca91b66338c0add86c7b625043c0d53b7"
+    },
+    {
+      "id": "O-22",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr10_atk003_4",
+      "value": 1048.227,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:35.833609Z",
+      "started_at": "2026-12-01T04:28:35.833609Z",
+      "sha": "sha256:6be6047fc11818726635b3a6c390a6e9143df2e26d7cd4379ccb97335bff8fa5"
+    },
+    {
+      "id": "O-23",
+      "type": "invalid_indexes_after_cancel",
+      "subject": "public.scheduled_job_runs",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:35.861341Z",
+      "started_at": "2026-12-01T04:28:35.861341Z",
+      "sha": "sha256:5f92f35318efe2494621464d6ffed9ed2747737b3807dff2c8d2c9e5805a567e"
+    },
+    {
+      "id": "O-24",
+      "type": "invalid_indexes_after_rerun",
+      "subject": "public.scheduled_job_runs",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:36.42045Z",
+      "started_at": "2026-12-01T04:28:36.42045Z",
+      "sha": "sha256:cf1cbb66a638b4860a516671fb74850e6ccf787fe6c4c8d29e9c04efe880bd05"
+    },
+    {
+      "id": "O-25",
+      "type": "invalid_indexes_after_repair",
+      "subject": "public.scheduled_job_runs",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:36.949988Z",
+      "started_at": "2026-12-01T04:28:36.949988Z",
+      "sha": "sha256:3ceb8dde52637c94cb96a22f82627b0fca75a61d46055339826c363875e83109"
+    },
+    {
+      "id": "O-26",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr10_atk005a_5",
+      "value": 2245.49,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:39.270488Z",
+      "started_at": "2026-12-01T04:28:39.270488Z",
+      "sha": "sha256:9d93afe60e336707cec3673378ffa5911ca672464926f4e6eee3924130dc6db2"
+    },
+    {
+      "id": "O-27",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.scheduled_job_runs",
+      "value": 101.33,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:39.306219Z",
+      "started_at": "2026-12-01T04:28:39.306511Z",
+      "sha": "sha256:d4f147f3a60e073fd50208e6e62e1c4fe742bbb7c67b01d980f33e40c12b90f4"
+    },
+    {
+      "id": "O-28",
+      "type": "convoy_materialized",
+      "subject": "public.scheduled_job_runs",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-01T04:28:39.296688Z",
+      "started_at": "2026-12-01T04:28:39.296688Z",
+      "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "read_stall_budget.public.scheduled_job_runs",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-8"
+      ]
+    },
+    {
+      "id": "write_stall_budget.public.scheduled_job_runs",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-9"
+      ]
+    },
+    {
+      "id": "rows_preserved.public.scheduled_job_runs",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-18",
+        "O-19"
+      ]
+    },
+    {
+      "id": "data_preserved.public.scheduled_job_runs",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-20",
+        "O-21"
+      ]
+    },
+    {
+      "id": "no_invalid_index.public.scheduled_job_runs",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-23",
+        "O-24",
+        "O-25"
+      ]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "ATK-003",
+      "origin": "catalog",
+      "params": {
+        "cancel_in_phase": "building index",
+        "table": "public.scheduled_job_runs"
+      },
+      "status": "held",
+      "invariant": "no_invalid_index.public.scheduled_job_runs",
+      "evidence": [
+        "O-23",
+        "O-24",
+        "O-25"
+      ],
+      "report": "Tried to interrupt CREATE INDEX CONCURRENTLY on public.scheduled_job_runs during its build, cancelled in phase \"building index: scanning table\" (57014) leaving [public.scheduled_job_runs_queue_idx] invalid, expected DROP INDEX CONCURRENTLY + retry to leave every index valid, got 0 invalid indexes."
+    },
+    {
+      "id": "ATK-005a",
+      "origin": "catalog",
+      "params": {
+        "hold_ms": 5000,
+        "table": "public.scheduled_job_runs"
+      },
+      "status": "held",
+      "invariant": "read_stall_budget.public.scheduled_job_runs",
+      "evidence": [
+        "O-27",
+        "O-28"
+      ],
+      "report": "Tried a 5000 ms reader on public.scheduled_job_runs, expected reads to stall at most 200 ms and the DDL to commit or give up with 55P03, got read stall 101 ms within the 200 ms budget (read stall 101 ms, DDL failed with 55P03)."
+    }
+  ],
+  "verdict": "green",
+  "warnings": [],
+  "not_checked": [
+    {
+      "what": "application workload replay (not run in v0.1)",
+      "why": "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"
+    },
+    {
+      "what": "declared column_dropped transformations",
+      "why": "column_dropped declarations are not supported yet; every dropped column breaks data_preserved"
+    },
+    {
+      "what": "lock attribution",
+      "why": "the pg_stat_activity sampler is not part of this engine version"
+    }
+  ],
+  "ai_notes": [],
+  "runs": []
+}

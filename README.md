@@ -243,7 +243,7 @@ pgroll and pgairlock solve different steps: pgroll changes how a migration is ex
 
 [Three migrations adapted from an open-source e-commerce platform](docs/case-studies/ecommerce-migrations.md), rehearsed before and after fixing them (synthetic data, 1 to 3 million rows):
 - A full-table `UPDATE` backfill in one transaction stalled reads and writes for **15.3 s** (ATK-005b: 15,063 ms). No lint rule covered it; the rehearsal measured it.
-- Five columns plus a plain index: **338.651 ms** write stall, red. With `CREATE INDEX CONCURRENTLY` and `lock_timeout = '100ms'`: **3.159 ms**, green. The `'2s'` timeout lint used to suggest still broke ATK-005a (1995 ms), which changed the PGA006 fix text in v0.1.1.
+- Five columns plus a plain index: **338.651 ms** write stall, red. With `CREATE INDEX CONCURRENTLY` and `lock_timeout = '100ms'` the stall fell to **3.869 ms**, but ATK-003 still broke: after an interrupted build, re-running the file left the index invalid, because `IF NOT EXISTS` skips it. Dropping the index concurrently first made it green (**3.327 ms**). The `'2s'` timeout lint used to suggest broke ATK-005a (2000 ms), which changed the PGA006 fix text in v0.1.1.
 - Renaming `name` to `title` broke a previous-version query (`42703 column "name" does not exist`); fixing the locks did not change that verdict.
 
 ## Security model
