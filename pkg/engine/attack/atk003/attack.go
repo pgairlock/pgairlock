@@ -93,11 +93,13 @@ func sqlstate(err error) string {
 func (atk) Invariant(table string) string { return "no_invalid_index." + table }
 
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: a.Params(env, table), Invariant: a.Invariant(table)}
-	report := func(format string, args ...any) proof.Attack {
-		res.Report = "Tried to interrupt CREATE INDEX CONCURRENTLY on " + table + " during its build, " + fmt.Sprintf(format, args...)
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Params: a.Params(env, table), Invariant: a.Invariant(table)}
+	finish := func(status proof.AttackStatus, why string) proof.Attack {
+		res.Status, res.Report = status, "Tried to interrupt CREATE INDEX CONCURRENTLY on "+table+" during its build, "+why
 		return res
+	}
+	report := func(format string, args ...any) proof.Attack { // the run stopped before measuring
+		return finish(decide(facts{cancelFacts: cancelFacts{stopped: fmt.Sprintf(format, args...)}}))
 	}
 	var target *plan.Statement
 	for i := range env.Plan.Statements {
@@ -174,13 +176,9 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	cancelObs := env.Add(proof.Observation{Type: "invalid_indexes_after_cancel", Subject: table, Value: attack.Num(float64(len(invalid))),
 		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA([]any{phase, confirmed, invalid})})
 	res.Evidence = []string{cancelObs}
-	switch {
-	case !cancelled:
-		return report("expected to observe a build phase and cancel it, got the statement finishing first (%v); table too small?", buildErr)
-	case !confirmed:
-		return report("expected the cancel to be confirmed with 57014, got %v.", buildErr)
-	case len(invalid) == 0:
-		return report("expected an invalid index after the cancel in phase %q, got none.", phase)
+	cf := cancelFacts{cancelled: cancelled, confirmed: confirmed, buildErr: fmt.Sprint(buildErr), phase: phase, invalid: invalid}
+	if status, why, stop := decideCancel(cf); stop {
+		return finish(status, why)
 	}
 
 	// A real re-run of the file, as an interrupted deploy does it: with IF NOT
@@ -218,7 +216,6 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 			rerunWarning = fmt.Sprintf(" Warning: a re-run of the file as authored (IF NOT EXISTS) failed: %s %v.", sqlstate(rerunErr), rerunErr)
 		}
 	}
-	cancelInvalid := invalid
 	if len(rerunLeft) > 0 {
 		invalid = rerunLeft // the re-run applied the rest of the file; repair what it left
 	}
@@ -241,22 +238,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	repairObs := env.Add(proof.Observation{Type: "invalid_indexes_after_repair", Subject: table, Value: attack.Num(float64(len(after))),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{after, fmt.Sprint(repairErr)})})
 	res.Evidence = append(res.Evidence, repairObs)
-	switch {
-	case len(rerunLeft) > 0:
-		res.Status = proof.AttackBroke
-		repairNote := "the documented repair (DROP INDEX CONCURRENTLY, then retry) left 0 invalid"
-		if repairErr != nil || len(after) > 0 {
-			repairNote = fmt.Sprintf("the documented repair also failed (%v, %v invalid)", repairErr, after)
-		}
-		return report("cancelled in phase %q (57014) leaving %v invalid, expected a re-run of the file to leave every index valid, got %v still invalid (%s) because IF NOT EXISTS skips an invalid index; %s (%s). Drop the index first with DROP INDEX CONCURRENTLY IF EXISTS before the CREATE INDEX CONCURRENTLY.",
-			phase, cancelInvalid, rerunLeft, rerunObs, repairNote, repairObs)
-	case repairErr != nil:
-		res.Status = proof.AttackBroke
-		return report("cancelled in phase %q (57014) leaving %d invalid index(es), expected DROP INDEX CONCURRENTLY + retry to succeed, got %s %v.%s", phase, len(invalid), sqlstate(repairErr), repairErr, rerunWarning)
-	case len(after) > 0:
-		res.Status = proof.AttackBroke
-		return report("expected no invalid index after the repair, got %v.%s", after, rerunWarning)
-	}
-	res.Status = proof.AttackHeld
-	return report("cancelled in phase %q (57014) leaving %v invalid, expected DROP INDEX CONCURRENTLY + retry to leave every index valid, got 0 invalid indexes.%s", phase, invalid, rerunWarning)
+	return finish(decide(facts{cancelFacts: cf, rerunLeft: rerunLeft, rerunObs: rerunObs, rerunWarning: rerunWarning,
+		repaired: invalid, repairFailed: repairErr != nil, repairErr: fmt.Sprint(repairErr), repairState: sqlstate(repairErr),
+		after: after, repairObs: repairObs}))
 }

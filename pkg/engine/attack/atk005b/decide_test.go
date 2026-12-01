@@ -86,3 +86,26 @@ func TestDecide(t *testing.T) {
 		t.Fatalf("out-of-window error decided: %s", st.Status)
 	}
 }
+
+func TestDecideRun(t *testing.T) {
+	held := Result{Status: proof.AttackHeld}
+	for _, c := range []struct {
+		name    string
+		f       runFacts
+		r       Result
+		want    proof.AttackStatus
+		why, in string
+	}{
+		{"inconclusive: stopped before measuring", runFacts{stopped: "no clone: boom"}, Result{}, proof.AttackInconclusive, "no clone: boom", ""},
+		{"inconclusive: held but the migration failed", runFacts{sqlState: "23505"}, held, proof.AttackInconclusive,
+			"the migration failed on the attack clone (23505)", "within budget"},
+		{"held: the migration completed", runFacts{migrationCompleted: true}, held, proof.AttackHeld, "within budget", "within budget"},
+		{"broke: stall over budget even when the migration failed", runFacts{sqlState: "23505"}, Result{Status: proof.AttackBroke}, proof.AttackBroke, "over", "over"},
+		{"inconclusive: window verdict kept", runFacts{migrationCompleted: true}, Result{Status: proof.AttackInconclusive}, proof.AttackInconclusive, "no build window observed", "no build window observed"},
+	} {
+		got, why := decideRun(c.f, c.r, c.in)
+		if got != c.want || why != c.why {
+			t.Errorf("%s: got %q %q, want %q %q", c.name, got, why, c.want, c.why)
+		}
+	}
+}

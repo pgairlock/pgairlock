@@ -6,7 +6,6 @@ import (
 	"context"
 	"embed"
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -82,27 +81,28 @@ func (atk) Params(env attack.Env, _ string) proof.AttackParams {
 func (atk) Invariant(string) string { return Invariant }
 
 func (a atk) Run(ctx context.Context, env attack.Env, subject string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, subject), Invariant: a.Invariant(subject)}
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Params: a.Params(env, subject), Invariant: a.Invariant(subject)}
 	selected := selectQueries(env)
-	if len(selected) == 0 {
-		res.Report = "Tried the previous-version queries, expected at least one to reference a touched table, got none (catalog empty or unrelated)."
+	finish := func(f facts) proof.Attack {
+		f.selected = len(selected)
+		res.Status, res.Report = decide(f)
 		return res
+	}
+	if len(selected) == 0 {
+		return finish(facts{})
 	}
 	cfg, drop, err := env.NewClone(ctx, "atk001")
 	if err != nil {
-		res.Report = "no clone: " + err.Error()
-		return res
+		return finish(facts{stopped: "no clone: " + err.Error()})
 	}
 	defer func() { _ = drop() }()
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		res.Report = err.Error()
-		return res
+		return finish(facts{stopped: err.Error()})
 	}
 	defer c.Close(ctx)
 	if m := env.Migrate(ctx, c); !m.Completed {
-		res.Report = fmt.Sprintf("Tried the previous-version queries, but the migration failed on the attack clone (%s).", m.SQLState)
-		return res
+		return finish(facts{migrationFailed: true, sqlState: m.SQLState})
 	}
 	start := time.Now()
 	var broken []string
@@ -121,12 +121,5 @@ func (a atk) Run(ctx context.Context, env attack.Env, subject string) proof.Atta
 	o := env.Add(proof.Observation{Type: "old_app_query_errors", Subject: strings.Join(env.Plan.Subjects(), ","),
 		Value: attack.Num(float64(len(broken))), ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA(broken)})
 	res.Evidence = []string{o}
-	if len(broken) > 0 {
-		res.Status = proof.AttackBroke
-		res.Report = fmt.Sprintf("Tried %d previous-version queries, expected 0 errors, got %s.", len(selected), strings.Join(broken, "; "))
-		return res
-	}
-	res.Status = proof.AttackHeld
-	res.Report = fmt.Sprintf("Tried %d previous-version queries, expected 0 errors, got 0.", len(selected))
-	return res
+	return finish(facts{broken: broken})
 }
