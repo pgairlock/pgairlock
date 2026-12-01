@@ -1,0 +1,51 @@
+name: weekly-maintenance
+# Weekly queue and health review: posts scripts/weekly-report.sh as a comment on the open issue labelled
+# `maintenance` (created on first run). Read-only towards code: the token can only write issues.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Window in days
+        required: false
+        default: "7"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: weekly-maintenance
+  cancel-in-progress: false
+jobs:
+  report:
+    name: weekly report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAYS: ${{ inputs.days || '7' }}
+        run: |
+          [[ "$DAYS" =~ ^[0-9]{1,3}$ ]] || { echo "days must be a number"; exit 1; }
+          scripts/weekly-report.sh "$DAYS" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Post it on the maintenance issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create maintenance -R "$GITHUB_REPOSITORY" --color 0e8a16 --description "Weekly maintenance review" 2>/dev/null || true
+          n="$(gh issue list -R "$GITHUB_REPOSITORY" --label maintenance --state open --limit 1 --json number --jq '.[0].number // empty')"
+          if [[ -z "$n" ]]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "Weekly maintenance" --label maintenance --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
+          fi

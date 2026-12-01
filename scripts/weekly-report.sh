@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Weekly maintenance report in Markdown on stdout. Read-only: the workflow that calls it posts the result.
+#
+# Sections: whose move on open PRs (scripts/pr-queue.sh), PRs merged in the window with their time open,
+# failed workflow runs on main (flaky or broken main), open follow-up issues and lesson inbox candidates.
+# Usage: scripts/weekly-report.sh [days=7] [owner/repo]
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+days="${1:-7}"
+repo="${2:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
+now="${PGAIRLOCK_NOW:-$(date -u +%s)}"
+since="$(jq -nr --argjson t "$((now - days * 86400))" '$t | todate')"
+since_day="${since%%T*}"
+
+queue="$(PGAIRLOCK_NOW="$now" bash "$root/scripts/pr-queue.sh" --json "$repo")"
+merged="$(gh pr list -R "$repo" --state merged --search "merged:>=$since_day" --limit 200 --json number,title,createdAt,mergedAt)"
+runs="$(gh run list -R "$repo" --branch main --created ">=$since_day" --limit 500 --json workflowName,event,conclusion,url,createdAt)"
+followups="$(gh issue list -R "$repo" --label follow-up --state open --limit 200 --json number,title,createdAt)"
+inbox="$(awk '/^## Inbox/{f=1; next} /^## /{f=0} f && /^- /' "$root/.ai/lessons.md")"
+
+jq -nr --argjson q "$queue" --argjson m "$merged" --argjson r "$runs" --argjson f "$followups" \
+  --arg inbox "$inbox" --arg since "$since" --argjson days "$days" --argjson now "$now" '
+  def hours($a; $b): (($b | fromdateiso8601) - ($a | fromdateiso8601)) / 3600;
+  def median: sort | if length == 0 then null elif length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end;
+  def fmt: if . == null then "n/a" else (. * 10 | round / 10 | tostring) + "h" end;
+  ($m | map(select(.mergedAt >= $since))) as $m
+  | ($r | map(select(.createdAt >= $since))) as $r
+  | ($m | map(hours(.createdAt; .mergedAt))) as $open_h
+  | ($r | map(select(.conclusion | IN("failure", "timed_out", "startup_failure")))) as $red
+  | ($inbox | split("\n") | map(select(length > 0))) as $lessons
+  | [
+    "## Weekly maintenance: last \($days) days (since \($since))",
+    "",
+    "### Open pull requests: whose move",
+    (if ($q | length) == 0 then "None open." else
+      "| PR | Age | Next | Why |", "|---|---|---|---|",
+      ($q[] | "| #\(.number) \(.title | gsub("\\|"; "\\|")) | \(.age_h)h | \(.next) | \(.why) |") end),
+    (if ($q | map(select(.age_h >= 48)) | length) > 0
+      then "", "Open longer than 48h: \($q | map(select(.age_h >= 48)) | map("#\(.number)") | join(", "))." else empty end),
+    "",
+    "### Merged",
+    "\($m | length) PR(s) merged; time open: median \($open_h | median | fmt), longest \($open_h | max | fmt).",
+    "",
+    "### Failed runs on main",
+    (if ($red | length) == 0 then "None." else
+      "\($red | length) failed run(s) of \($r | length):",
+      ($red | group_by(.workflowName) | map("- \(.[0].workflowName) (\(length)): \(map(.url) | .[0:3] | join(" "))") | .[]) end),
+    "",
+    "### Follow-up issues",
+    (if ($f | length) == 0 then "None open." else
+      "\($f | length) open; oldest: " + ($f | sort_by(.createdAt) | .[0:5] | map("#\(.number) \(.title)") | join("; ")) + "." end),
+    "",
+    "### Lesson inbox",
+    (if ($lessons | length) == 0 then "Empty." else
+      "\($lessons | length) candidate(s). Promote one to an entry when it has happened twice; drop the ones that will not recur.",
+      ($lessons[] ) end)
+  ] | .[]'

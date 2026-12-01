@@ -72,6 +72,7 @@ jobs:
       - run: scripts/test-ai-review-gate.sh
       - run: scripts/test-golden-regen.sh
       - run: scripts/test-pr-queue.sh
+      - run: scripts/test-weekly-report.sh
 
   pr-title:
     name: conventional PR title
