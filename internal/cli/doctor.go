@@ -92,12 +92,27 @@ func labInitFix(in doctorInputs, force bool) string {
 		cmd += " --force"
 	}
 	if in.template != defaultTemplate {
-		cmd += " --template " + in.template
+		cmd += " --template " + shellQuote(in.template)
 	}
 	if in.cfgPath != golden.DefaultLabConfigPath() {
-		cmd += " --lab-config " + in.cfgPath
+		cmd += " --lab-config " + shellQuote(in.cfgPath)
 	}
 	return cmd
+}
+
+// shellQuote returns s as one POSIX shell word: unchanged when it has only safe characters, else single-quoted.
+func shellQuote(s string) string {
+	safe := s != ""
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./:@%+=,-", r)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // redactedLabDSN rebuilds the DSN from its parsed parts with a <password> placeholder, so the password is
@@ -173,10 +188,10 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 	if st, err := os.Stat(in.cfgPath); err != nil {
 		add("lab_config", checkFail, err.Error(), labInitFix(in, tmplFound))
 	} else if perm := st.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
-		add("lab_config", checkFail, fmt.Sprintf("%s has mode %04o: readable by group or others (want 0600)", in.cfgPath, perm), "chmod 600 "+in.cfgPath)
+		add("lab_config", checkFail, fmt.Sprintf("%s has mode %04o: readable by group or others (want 0600)", in.cfgPath, perm), "chmod 600 "+shellQuote(in.cfgPath))
 	} else if lc, err = golden.LoadLabConfig(in.cfgPath); err != nil {
 		// lab init reloads this file and stops on the same error: move it aside first.
-		add("lab_config", checkFail, err.Error(), "mv "+in.cfgPath+" "+in.cfgPath+".bak && "+labInitFix(in, tmplFound))
+		add("lab_config", checkFail, err.Error(), "mv "+shellQuote(in.cfgPath)+" "+shellQuote(in.cfgPath+".bak")+" && "+labInitFix(in, tmplFound))
 	} else {
 		configOK = true
 		add("lab_config", checkPass, in.cfgPath, "")

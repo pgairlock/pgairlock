@@ -296,3 +296,27 @@ func TestDoctorFixRedactsEveryPasswordForm(t *testing.T) {
 		})
 	}
 }
+
+// Review of #278: paths in repair commands are shell-quoted.
+func TestDoctorFixesShellQuotePaths(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my lab")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	open := filepath.Join(dir, "it's.json")
+	if err := os.WriteFile(open, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := doctorWith(t, healthyLab(), func(in *doctorInputs) { in.cfgPath = open })
+	if want := "chmod 600 " + shellQuote(open); got["lab_config"].Fix != want || !strings.Contains(want, `'\''`) {
+		t.Errorf("fix = %q, want %q", got["lab_config"].Fix, want)
+	}
+	missing := filepath.Join(dir, "none.json")
+	got = doctorWith(t, healthyLab(), func(in *doctorInputs) { in.cfgPath = missing })
+	if !strings.Contains(got["lab_config"].Fix, "--lab-config '"+missing+"'") {
+		t.Errorf("fix = %q, want the quoted path", got["lab_config"].Fix)
+	}
+	if shellQuote("/plain/path.json") != "/plain/path.json" {
+		t.Error("plain paths stay unquoted")
+	}
+}
