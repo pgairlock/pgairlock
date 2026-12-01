@@ -66,6 +66,16 @@ mkdir -p "$odd_dir"
 json="$(jq -nc --arg command "cp /tmp/bad.sql $odd_dir" '{tool_name:"Bash",tool_input:{command:$command}}')"
 run 2 "Bash cp into an existing folded-name directory" "$json" "protected gate"
 rmdir "$odd_dir"
+# fold() must fail closed (#273 review): with a python3 that fails for `python3 -c` only, a gate
+# path and a shell write into a gate are still blocked.
+fake="$(mktemp -d)"
+real_py="$(command -v python3)"
+printf '#!/usr/bin/env bash\n[[ "$1" == -c ]] && exit 1\nexec "%s" "$@"\n' "$real_py" > "$fake/python3"; chmod +x "$fake/python3"
+json="$(jq -nc --arg path "$root/pkg/engine/attack/atk005/invariant.go" '{tool_name:"Write",tool_input:{file_path:$path,content:"x"}}')"
+PATH="$fake:$PATH" run 2 "Write blocked when fold fails" "$json" "cannot normalize"
+json="$(jq -nc '{tool_name:"Bash",tool_input:{command:"echo x > lab/regression/case.sql"}}')"
+PATH="$fake:$PATH" run 2 "Bash blocked when fold fails" "$json" "cannot normalize"
+rm -rf "$fake"
 for p in '"docs/za\u017c\u00f3\u0142\u0107.md"' '"pkg/engine/attack/atk005/r\u00e9sum\u00e9.go"'; do
   json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
   run 0 "Write allows non-ASCII $p" "$json"

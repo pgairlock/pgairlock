@@ -10,7 +10,9 @@ input="$(cat)"
 # Fold Unicode look-alikes before matching gates (#226): case-insensitive APFS opens
 # U+212A (Kelvin sign) as "k" and U+017F (long s) as "s". NFKC + casefold also folds
 # compatibility forms such as fullwidth letters (stricter than APFS, never looser).
-fold() { python3 -c 'import sys, unicodedata as u; print(u.normalize("NFKC", u.normalize("NFKC", sys.argv[1]).casefold()))' "$1"; }
+# Arguments that are not valid UTF-8 round-trip through surrogateescape. Callers must fail closed (#273 review).
+fold() { python3 -c 'import sys, unicodedata as u; sys.stdout.reconfigure(errors="surrogateescape"); print(u.normalize("NFKC", u.normalize("NFKC", sys.argv[1]).casefold()))' "$1"; }
+fold_or_block() { fold "$1" || { echo "Blocked by guard: cannot normalize the path or command for the gate check." >&2; exit 2; }; }
 
 tool="$(jq -r '.tool_name // ""' <<<"$input")"
 case "$tool" in
@@ -50,7 +52,7 @@ attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc
 lint_fixtures='pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)'
 protected="^(lab/regression/.*|$attack_oracle|$lint_fixtures)$"
 rel="${path#"$root"/}"
-folded_rel="$(fold "$rel")"
+folded_rel="$(fold_or_block "$rel")" || exit 2
 # Git internals (refs, config, a worktree's .git file) decide what origin/main is, and
 # so which gate files count as new: never writable through a file tool (PR #227).
 if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$folded_rel"; then
@@ -404,7 +406,7 @@ fi
 # Legacy shell matching: cd-relative writes and dynamic expansions remain heuristic.
 # Strip literal absolute repo prefixes, then require a path-token boundary.
 # Bare regression tree targets must match too (rm/checkout need no trailing slash).
-shell_text="$(fold "${text//"$root"\//}")"
+shell_text="$(fold_or_block "${text//"$root"\//}")" || exit 2
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
 oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"
