@@ -46,6 +46,54 @@ for path in \
   json="$(jq -nc --arg command "echo x > $path" '{tool_name:"Bash",tool_input:{command:$command}}')"
   run 2 "Bash protects $path" "$json" "protected gate"
 done
+# Unicode look-alikes (#226): APFS folds case per Unicode, so U+212A (Kelvin sign) opens "k" and
+# U+017F (long s) opens "s"; the guard folds paths (NFKC + casefold) before matching. Paths are
+# JSON strings so the escapes also work in bash 3.2.
+for p in '"pkg/engine/attac\u212a/atk005/invariant.go"' '"lab/regre\u017fsion/case.sql"' \
+  '"pkg/engine/attack/atk005/deci\uff44e.go"' '"pkg/engine/lint/rules/pga001/\u212aBAD.sql/../bad.sql"' \
+  '"pkg/engine/attack/atk005/te\u017ftdata/x.json"' '"pkg/engine/attack/atk005/DOC.MD"'; do
+  json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
+  run 2 "Write protects look-alike $p" "$json" "protected gate"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("echo x > " + $p)}}')"
+  run 2 "Bash protects look-alike $p" "$json" "protected gate"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("rm " + $p)}}')"
+  run 2 "Bash rm protects look-alike $p" "$json" "protected gate"
+done
+# A real directory whose name folds to something else (U+2460 circled one -> "1") must still
+# count as a directory operand: the existence check uses the path on disk, not the folded one.
+odd_dir="$root/pkg/engine/attack/atk$(jq -rn '"\u2460"').v1"
+mkdir -p "$odd_dir"
+json="$(jq -nc --arg command "cp /tmp/bad.sql $odd_dir" '{tool_name:"Bash",tool_input:{command:$command}}')"
+run 2 "Bash cp into an existing folded-name directory" "$json" "protected gate"
+rmdir "$odd_dir"
+# fold() must fail closed (#273 review): with a python3 that fails for `python3 -c` only, a gate
+# path and a shell write into a gate are still blocked.
+fake="$(mktemp -d)"
+real_py="$(command -v python3)"
+printf '#!/usr/bin/env bash\n[[ "$1" == -c ]] && exit 1\nexec "%s" "$@"\n' "$real_py" > "$fake/python3"; chmod +x "$fake/python3"
+json="$(jq -nc --arg path "$root/pkg/engine/attack/atk005/invariant.go" '{tool_name:"Write",tool_input:{file_path:$path,content:"x"}}')"
+PATH="$fake:$PATH" run 2 "Write blocked when fold fails" "$json" "cannot normalize"
+json="$(jq -nc '{tool_name:"Bash",tool_input:{command:"echo x > lab/regression/case.sql"}}')"
+PATH="$fake:$PATH" run 2 "Bash blocked when fold fails" "$json" "cannot normalize"
+rm -rf "$fake"
+# Large file-tool content is not folded and passes (#273 review: argv limit on Linux).
+# The content is built inside jq, never through argv; an empty input would pass vacuously, so check the size.
+json="$(jq -nc --arg path "$root/docs/large.md" '{tool_name:"Write",tool_input:{file_path:$path,content:("a" * 200000)}}')"
+if (( ${#json} > 200000 )); then run 0 "Write with 200 KB of content" "$json"
+else echo "FAIL Write with 200 KB of content: test input not built (${#json} bytes)"; fail=1; fi
+# Folding must not unprotect a name that matched before (#273 review): NFKC turns U+2100 into "a/c".
+for p in '"pkg/engine/attack/atk005/invariant\u2100.go"' '"pkg/engine/attack/atk005/\u2100/bad.sql"'; do
+  json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Edit",tool_input:{file_path:($root + "/" + $p),new_string:"x"}}')"
+  run 2 "Edit protects $p" "$json" "protected gate"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("rm " + $p)}}')"
+  run 2 "Bash rm protects $p" "$json" "protected gate"
+done
+for p in '"docs/za\u017c\u00f3\u0142\u0107.md"' '"pkg/engine/attack/atk005/r\u00e9sum\u00e9.go"'; do
+  json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
+  run 0 "Write allows non-ASCII $p" "$json"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("echo x > " + $p)}}')"
+  run 0 "Bash allows non-ASCII $p" "$json"
+done
 for path in pkg/engine/attack/atk005/attack.go pkg/engine/attack/adversary/adversary.go \
   pkg/engine/attack/atk005/bad.sql.go docs/site/pkg/engine/attack/x.md \
   docs/site/pkg/engine/attack/atk005/bad.sql docs/site/lab/regression/case.sql \

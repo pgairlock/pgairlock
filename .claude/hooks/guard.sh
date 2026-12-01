@@ -7,6 +7,13 @@
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 input="$(cat)"
+# Fold Unicode look-alikes before matching gates (#226): case-insensitive APFS opens
+# U+212A (Kelvin sign) as "k" and U+017F (long s) as "s". NFKC + casefold also folds
+# compatibility forms such as fullwidth letters (stricter than APFS, never looser).
+# Arguments that are not valid UTF-8 round-trip through surrogateescape. Callers must fail closed (#273 review).
+# Input goes through stdin, not argv: a large command must not hit the per-argument size limit (#273 review).
+fold() { printf '%s' "$1" | python3 -c 'import sys, unicodedata as u; sys.stdin.reconfigure(errors="surrogateescape"); sys.stdout.reconfigure(errors="surrogateescape"); print(u.normalize("NFKC", u.normalize("NFKC", sys.stdin.read()).casefold()))'; }
+fold_or_block() { fold "$1" || { echo "Blocked by guard: cannot normalize the path or command for the gate check." >&2; exit 2; }; }
 
 tool="$(jq -r '.tool_name // ""' <<<"$input")"
 case "$tool" in
@@ -46,13 +53,14 @@ attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc
 lint_fixtures='pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)'
 protected="^(lab/regression/.*|$attack_oracle|$lint_fixtures)$"
 rel="${path#"$root"/}"
+folded_rel="$(fold_or_block "$rel")" || exit 2
 # Git internals (refs, config, a worktree's .git file) decide what origin/main is, and
 # so which gate files count as new: never writable through a file tool (PR #227).
-if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$rel"; then
+if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$rel"$'\n'"$folded_rel"; then
   echo "Blocked by guard: $rel is inside Git internals, a protected gate (refs decide which gate files are new). Use git commands that do not move refs; open an issue labelled needs-human if you need this." >&2
   exit 2
 fi
-if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"; then
+if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"$'\n'"$folded_rel"; then
   # Creation exemption (#67): allowed only for a gate file that origin/main does not
   # have. Regression tree and testdata never qualify. Any doubt (no repository, no
   # origin/main, symlinked path, Git error) blocks.
@@ -64,6 +72,9 @@ import sys
 
 root, rel = sys.argv[1:]
 if os.environ.get("PGAIRLOCK_GUARD_NO_CREATE", "") not in ("", "0"):
+    sys.exit(1)
+# Gate file names are ASCII: a non-ASCII name that folds onto a gate is never "new" (#226).
+if not rel.isascii():
     sys.exit(1)
 folded = rel.casefold()
 parts = folded.split("/")
@@ -109,10 +120,18 @@ import shlex
 import sys
 
 import subprocess
+import unicodedata
+
+def fold(value):
+    # Same folding as the shell fold() above (#226).
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", value).casefold())
 
 root, command = sys.argv[1:]
 real_root = root
-root = root.lower()
+# Check every path both folded and as written (lower-cased, the rule before #226): folding must
+# never unprotect a name, e.g. NFKC turns U+2100 into "a/c" (#273 review).
+FOLDS = (fold, str.lower)
+root = fold(root)
 
 def git_dirs():
     # The repository's own Git directories; a worktree's live outside its root.
@@ -126,13 +145,16 @@ def git_dirs():
     for line in out.splitlines():
         if line:
             full = os.path.join(real_root, line)
-            dirs += [os.path.normpath(full).lower(), os.path.realpath(full).lower()]
+            dirs += [f(p) for f in FOLDS for p in (os.path.normpath(full), os.path.realpath(full))]
     return dirs
 
 GIT_DIRS = git_dirs()
 
 def git_internal(value):
-    path = os.path.normpath(os.path.join(root, os.path.expanduser(value))).lower()
+    return any(_git_internal(value, f) for f in FOLDS)
+
+def _git_internal(value, f):
+    path = f(os.path.normpath(os.path.join(real_root, os.path.expanduser(value))))
     parts = path.split("/")
     if ".git" in parts or parts[-1] == ".gitconfig" or path.endswith("/git/config"):
         return True
@@ -227,10 +249,16 @@ def check_env_assignment(word):
         raise ValueError("Git config from the environment")
 
 def protected(value):
+    return any(_protected(value, f) for f in FOLDS)
+
+def _protected(value, f):
+    root = f(real_root)
     if git_internal(value):
         return True
     # Normalize literal absolute/relative operands, including //, /./ and /../.
-    path = os.path.normpath(os.path.join(root, value)).lower()
+    # Match on the folded path; check existence on the path as written (#273 review).
+    on_disk = os.path.normpath(os.path.join(real_root, value))
+    path = f(os.path.normpath(os.path.join(real_root, value)))
     if path == root or root.startswith(path.rstrip("/") + "/"):
         return True
     if not path.startswith(root + "/"):
@@ -250,13 +278,13 @@ def protected(value):
             return True
         # Existing directories (including dotted names), explicit directory syntax,
         # and extensionless directory operands at any depth can contain an oracle.
-        return (value.endswith("/") or os.path.isdir(path)
+        return (value.endswith("/") or os.path.isdir(on_disk)
                 or "." not in parts[-1])
     if rel.startswith("pkg/engine/lint/rules/"):
         # Lint rule fixtures, and directory operands that can contain them.
         if rel.split("/")[-1] in {"bad.sql", "good.sql"}:
             return True
-        return (value.endswith("/") or os.path.isdir(path)
+        return (value.endswith("/") or os.path.isdir(on_disk)
                 or "." not in rel.split("/")[-1])
     return False
 
@@ -389,7 +417,8 @@ fi
 # Legacy shell matching: cd-relative writes and dynamic expansions remain heuristic.
 # Strip literal absolute repo prefixes, then require a path-token boundary.
 # Bare regression tree targets must match too (rm/checkout need no trailing slash).
-shell_text="${text//"$root"\//}"
+shell_text=""
+[[ "$tool" == "Bash" ]] && { shell_text="$(fold_or_block "${text//"$root"\//}")" || exit 2; shell_text="${text//"$root"\//}"$'\n'"$shell_text"; }
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
 oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"
