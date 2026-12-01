@@ -93,19 +93,23 @@ func snapshot(ctx context.Context, cfg *pgx.ConnConfig) (Snapshot, error) {
 func (atk) Invariant(string) string { return Invariant }
 
 func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive, Params: a.Params(env, ""), Invariant: a.Invariant("")}
-	report := func(format string, args ...any) proof.Attack {
-		res.Report = "Tried V then U on a fresh clone, " + fmt.Sprintf(format, args...)
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Params: a.Params(env, ""), Invariant: a.Invariant("")}
+	finish := func(f facts) proof.Attack {
+		status, why := decide(f)
+		res.Status, res.Report = status, "Tried V then U on a fresh clone, "+why
 		return res
 	}
+	report := func(format string, args ...any) proof.Attack { // the run stopped before comparing
+		return finish(facts{stopped: fmt.Sprintf(format, args...)})
+	}
 	if env.Undo == nil {
-		return report("expected a down migration, got none (no_down_migration).")
+		return finish(facts{noUndo: true})
 	}
 	if out := unsupported(&env.Plan, env.Undo); len(out) > 0 {
 		for _, o := range out {
 			env.NotChecked(o, "touches an object outside the schema comparison model ("+strings.Join(SupportedKinds, ", ")+"); rollback not verified")
 		}
-		return report("expected only objects inside the comparison model, got %s.", strings.Join(out, ", "))
+		return finish(facts{unsupported: out})
 	}
 	ref, work, drop, err := env.Twin(ctx, "atk004")
 	if err != nil {
@@ -127,8 +131,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 		o := env.Add(proof.Observation{Type: "rollback_failed", Subject: env.Undo.File.Name, Value: attack.Num(float64(u.Statement)),
 			ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: env.Undo.File.SHA, Error: "SQLSTATE " + u.SQLState + ": " + u.Error})
 		res.Evidence = []string{o}
-		res.Status = proof.AttackBroke
-		return report("expected U to succeed, got statement %d failing with %s: %s.", u.Statement, u.SQLState, u.Error)
+		return finish(facts{undoFailed: true, undoStatement: u.Statement, undoSQLState: u.SQLState, undoError: u.Error})
 	}
 
 	refSnap, err := snapshot(ctx, ref)
@@ -145,8 +148,8 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 	res.Evidence = []string{schemaObs}
 	env.NotChecked("comments and grants after rollback", "outside the ATK-004 comparison model ("+strings.Join(SupportedKinds, ", ")+")")
 
-	var dataBad []string
-	for _, d := range env.CompareData(ctx, ref, work, env.Plan.Subjects()) {
+	data := env.CompareData(ctx, ref, work, env.Plan.Subjects())
+	for _, d := range data {
 		now := attack.Ts(time.Now())
 		b := proof.Observation{Type: proof.ObsRollbackChecksumReference, Subject: d.Table, ScheduledAt: now, StartedAt: now, SHA: d.SHARef, Value: attack.Num(float64(d.RowsRef))}
 		af := proof.Observation{Type: proof.ObsRollbackChecksumRestored, Subject: d.Table, ScheduledAt: now, StartedAt: now, SHA: d.SHAWork, Value: attack.Num(float64(d.RowsWork))}
@@ -156,24 +159,9 @@ func (a atk) Run(ctx context.Context, env attack.Env, _ string) proof.Attack {
 		}
 		bid, aid := env.Add(b), env.Add(af)
 		res.Evidence = append(res.Evidence, bid, aid)
-		switch {
-		case d.Err != nil:
-			dataBad = append(dataBad, d.Table+": "+d.Err.Error())
-		case d.SHARef != d.SHAWork:
-			dataBad = append(dataBad, fmt.Sprintf("%s: data differs (%d rows before, %d after)", d.Table, d.RowsRef, d.RowsWork))
-		}
 		if d.ColumnOrderDiffers && d.Err == nil {
 			env.Warn(fmt.Sprintf("column order of %s differs after rollback", d.Table), []string{schemaObs})
 		}
 	}
-	switch {
-	case len(changes) > 0:
-		res.Status = proof.AttackBroke
-		return report("expected an empty schema diff, got %d difference(s): %s.", len(changes), describe(changes))
-	case len(dataBad) > 0:
-		res.Status = proof.AttackBroke
-		return report("expected the data restored, got %s.", strings.Join(dataBad, "; "))
-	}
-	res.Status = proof.AttackHeld
-	return report("expected an empty schema diff and equal data, got an empty diff (%d objects compared) and equal checksums on %s.", len(refSnap), strings.Join(env.Plan.Subjects(), ", "))
+	return finish(facts{changes: changes, data: data, compared: len(refSnap), subjects: env.Plan.Subjects()})
 }

@@ -64,9 +64,9 @@ func (atk) Params(_ attack.Env, table string) proof.AttackParams {
 func (atk) Invariant(table string) string { return "write_stall_budget." + table }
 
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: a.Params(env, table), Invariant: a.Invariant(table)}
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Params: a.Params(env, table), Invariant: a.Invariant(table)}
 	fail := func(why string) proof.Attack {
+		res.Status, why = decideRun(runFacts{stopped: why}, Result{}, "")
 		res.Report = fmt.Sprintf("Tried to write to %s during the index build, expected to observe the build, got: %s", table, why)
 		return res
 	}
@@ -138,11 +138,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	out := env.Add(proof.Observation{Type: "out_of_window_write_stall_ms", Subject: table, Value: attack.Num(dec.OutOfWindowMaxMS),
 		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA(dec.OutOfWindow)})
 	res.Evidence = append(ids.Evidence(), w, out)
-	res.Status = dec.Status
-	if !m.Completed && dec.Status == proof.AttackHeld {
-		res.Status = proof.AttackInconclusive
-		why = "the migration failed on the attack clone (" + m.SQLState + ")"
-	}
+	res.Status, why = decideRun(runFacts{migrationCompleted: m.Completed, sqlState: m.SQLState}, dec, why)
 	res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d slots inside), expected in-window write stalls at most %d ms, got %s; out-of-window max %.0f ms (reported only).",
 		table, windowMS, dec.SlotsInWindow, budgetMS, why, dec.OutOfWindowMaxMS)
 	return res

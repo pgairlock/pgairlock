@@ -34,3 +34,9 @@ func TestDecide(t *testing.T) {
 		}
 	}
 }
+
+func TestDecideStopped(t *testing.T) {
+	if got, why := Decide(Outcome{Stopped: "no clone: boom"}); got != proof.AttackInconclusive || why != "no clone: boom" {
+		t.Errorf("stopped run: got %q %q, want inconclusive with the stop reason", got, why)
+	}
+}

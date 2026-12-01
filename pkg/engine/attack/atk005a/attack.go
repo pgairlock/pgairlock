@@ -82,9 +82,9 @@ func (atk) Invariant(table string) string { return "read_stall_budget." + table 
 
 func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack {
 	hold := holdMS(env.Params)
-	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Status: proof.AttackInconclusive,
-		Params: a.Params(env, table), Invariant: a.Invariant(table)}
+	res := proof.Attack{ID: ID, Origin: proof.OriginCatalog, Params: a.Params(env, table), Invariant: a.Invariant(table)}
 	fail := func(why string) proof.Attack {
+		res.Status, why = Decide(Outcome{Stopped: why})
 		res.Report = fmt.Sprintf("Tried a %d ms lock convoy on %s, expected the conflict to materialize, got: %s", hold, table, why)
 		return res
 	}

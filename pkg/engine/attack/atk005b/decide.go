@@ -112,3 +112,23 @@ func coverageHole(in []probe.Sample, w Window, tolerance time.Duration) string {
 	}
 	return ""
 }
+
+// runFacts is what the run observed besides the samples.
+type runFacts struct {
+	stopped            string // the run stopped before measuring (the reason), if not empty
+	migrationCompleted bool
+	sqlState           string // of the migration failure
+}
+
+// decideRun is the run's status: inconclusive when it stopped before
+// measuring, and a held window becomes inconclusive when the migration failed
+// on the attack clone; otherwise the window decision (r, why) stands.
+func decideRun(f runFacts, r Result, why string) (proof.AttackStatus, string) {
+	switch {
+	case f.stopped != "":
+		return proof.AttackInconclusive, f.stopped
+	case !f.migrationCompleted && r.Status == proof.AttackHeld:
+		return proof.AttackInconclusive, "the migration failed on the attack clone (" + f.sqlState + ")"
+	}
+	return r.Status, why
+}
