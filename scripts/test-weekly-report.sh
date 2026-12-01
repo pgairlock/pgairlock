@@ -4,7 +4,9 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/repo/scripts" "$tmp/repo/.ai"
-cp "$root/scripts/weekly-report.sh" "$root/scripts/pr-queue.sh" "$tmp/repo/scripts/"
+cp "$root/scripts/weekly-report.sh" "$root/scripts/pr-queue.sh" "$root/scripts/check-ruleset.sh" "$tmp/repo/scripts/"
+mkdir -p "$tmp/repo/.github/rulesets"
+echo '{"name":"main rules","target":"branch","enforcement":"active","conditions":{},"rules":[{"type":"deletion"}]}' > "$tmp/repo/.github/rulesets/main.json"
 printf '# Lessons\n## L1: x\n- **Rule:** y\n## Inbox\nCandidates.\n- 2025-11-20: one\n- 2025-11-21: two\n' > "$tmp/repo/.ai/lessons.md"
 cat > "$tmp/gh" <<'EOF2'
 #!/usr/bin/env bash
@@ -21,6 +23,8 @@ case "$1 $2" in
   "run list") echo '[{"workflowName":"ci","event":"push","conclusion":"failure","url":"u1","createdAt":"2025-11-22T00:00:00Z"},
            {"workflowName":"ci","event":"push","conclusion":"success","url":"u2","createdAt":"2025-11-22T00:00:00Z"},
            {"workflowName":"guards","event":"push","conclusion":"cancelled","url":"u3","createdAt":"2025-11-22T00:00:00Z"}]' ;;
+  "api repos/o/r/rulesets") echo '[{"id":7,"name":"main rules"}]' ;;
+  "api repos/o/r/rulesets/7") echo "{\"name\":\"main rules\",\"target\":\"branch\",\"enforcement\":\"${FAKE_ENFORCEMENT:-active}\",\"conditions\":{},\"rules\":[{\"type\":\"deletion\"}],\"bypass_actors\":[]}" ;;
   "issue list") echo '[{"number":9,"title":"newer","createdAt":"2025-11-10T00:00:00Z"},{"number":8,"title":"older","createdAt":"2025-10-01T00:00:00Z"}]' ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
@@ -39,4 +43,8 @@ has "- ci (1): u1" "failures grouped by workflow"
 has "2 open; oldest: #8 older; #9 newer." "follow-ups oldest first"
 has "2 candidate(s)." "lesson inbox counted"
 has "- 2025-11-21: two" "inbox lines listed"
+has "- ruleset 'main rules' matches .github/rulesets/main.json" "ruleset in sync"
+out="$(FAKE_ENFORCEMENT=evaluate bash "$tmp/repo/scripts/weekly-report.sh" 7 o/r)" || { echo "FAIL weekly-report.sh exited $? on drift"; exit 1; }
+has "**drift** (rc 1)" "ruleset drift is reported, not fatal"
+has '+  "enforcement": "evaluate",' "drift shows the live value"
 exit $fail
