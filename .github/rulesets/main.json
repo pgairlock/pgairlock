@@ -1,0 +1,95 @@
+{
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
+    }
+  },
+  "enforcement": "active",
+  "name": "main: PRs with green checks",
+  "rules": [
+    {
+      "parameters": null,
+      "type": "deletion"
+    },
+    {
+      "parameters": null,
+      "type": "non_fast_forward"
+    },
+    {
+      "parameters": {
+        "allowed_merge_methods": [
+          "squash"
+        ],
+        "dismiss_stale_reviews_on_push": false,
+        "dismissal_restriction": {
+          "allowed_actors": [],
+          "enabled": false
+        },
+        "require_code_owner_review": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "require_last_push_approval": false,
+        "required_approving_review_count": 0,
+        "required_review_thread_resolution": false,
+        "required_reviewers": []
+      },
+      "type": "pull_request"
+    },
+    {
+      "parameters": {
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "ai-review",
+            "integration_id": 15368
+          },
+          {
+            "context": "build + unit",
+            "integration_id": 15368
+          },
+          {
+            "context": "e2e (console)",
+            "integration_id": 15368
+          },
+          {
+            "context": "gitleaks",
+            "integration_id": 15368
+          },
+          {
+            "context": "harness (hooks + agents)",
+            "integration_id": 15368
+          },
+          {
+            "context": "integration (postgres 17)",
+            "integration_id": 15368
+          },
+          {
+            "context": "private-check",
+            "integration_id": 15368
+          },
+          {
+            "context": "web (typecheck + test + build)",
+            "integration_id": 15368
+          }
+        ],
+        "strict_required_status_checks_policy": false
+      },
+      "type": "required_status_checks"
+    },
+    {
+      "parameters": {
+        "check_response_timeout_minutes": 60,
+        "grouping_strategy": "ALLGREEN",
+        "max_entries_to_build": 5,
+        "max_entries_to_merge": 1,
+        "merge_method": "SQUASH",
+        "min_entries_to_merge": 1,
+        "min_entries_to_merge_wait_minutes": 0
+      },
+      "type": "merge_queue"
+    }
+  ],
+  "target": "branch"
+}
