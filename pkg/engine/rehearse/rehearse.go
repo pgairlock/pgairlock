@@ -21,6 +21,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/probe"
+	"github.com/pgairlock/pgairlock/pkg/engine/script"
 	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
@@ -1291,20 +1292,26 @@ func requiredAttacks(p plan.Plan) []string {
 	return out
 }
 
-// migrate executes the forward file exactly as authored: a transactional file
-// as one simple-protocol batch between BEGIN and COMMIT, a no-transaction file
-// statement by statement in autocommit. Nothing is injected.
+// migrate executes the plan's script exactly as authored: segments in order,
+// each batch as exactly one simple-protocol call, a transaction segment
+// between the BEGIN and COMMIT the tool sends. For a single file that is a
+// transactional file as one batch between BEGIN and COMMIT, a no-transaction
+// file statement by statement in autocommit. Nothing is injected.
 func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
 	start := time.Now()
 	planned := len(p.Statements)
-	fail := func(n, executed int, err error) attack.Migration {
+	fail := func(n, executed int, b *script.Batch, base int, err error) attack.Migration {
 		m := attack.Migration{Statement: n, Error: err.Error(), Duration: time.Since(start), Planned: planned, Executed: executed,
 			SQLState: "XX000"} // not a server error (e.g. a lost connection): internal_error
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) {
 			m.SQLState, m.Error = pe.Code, pe.Message
-			if n == 0 && pe.Position > 0 {
-				m.Statement = statementAt(p, int(pe.Position)-1)
+			// The server's error position names the statement exactly; the caller's
+			// count of completed results is only the fallback (review of #283).
+			if pe.Position > 0 && b != nil {
+				if at := statementAt(*b, base, int(pe.Position)-1); at > 0 {
+					m.Statement = at
+				}
 			}
 		}
 		if m.Statement == 0 {
@@ -1319,40 +1326,68 @@ func migrate(ctx context.Context, c *pgx.Conn, p plan.Plan) attack.Migration {
 				m.Statement = only[0]
 			}
 		}
+		if m.Statement > 0 && m.Statement <= len(p.Statements) {
+			s := p.Statements[m.Statement-1]
+			m.Origin = fmt.Sprintf("%s:%d", s.File, s.Line)
+		}
 		return m
 	}
-	if p.File.Transactional {
-		if _, err := c.PgConn().Exec(ctx, "BEGIN").ReadAll(); err != nil {
-			return fail(0, 0, err)
-		}
-		// One simple-protocol batch: the server returns one result per completed statement.
-		results, err := c.PgConn().Exec(ctx, p.Parsed.Text).ReadAll()
-		if err != nil {
-			_, _ = c.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll()
-			return fail(0, len(results), err)
-		}
-		if _, err := c.PgConn().Exec(ctx, "COMMIT").ReadAll(); err != nil {
-			return fail(0, len(results), err)
-		}
-		return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: len(results), SQLState: proof.SQLStateSuccess}
+	if err := p.Script.Validate(); err != nil {
+		return fail(0, 0, nil, 0, err)
 	}
-	for i, s := range p.Statements {
-		if _, err := c.PgConn().Exec(ctx, s.SQL).ReadAll(); err != nil {
-			return fail(s.N, i, err)
+	if len(p.Script.Statements()) != planned { // never run something other than what was planned
+		return fail(0, 0, nil, 0, fmt.Errorf("rehearse: the script has %d statements, the plan %d", len(p.Script.Statements()), planned))
+	}
+	executed, base := 0, 0 // statements completed; statements of the script before the batch
+	for _, seg := range p.Script.Segments {
+		if seg.Tx {
+			if _, err := c.PgConn().Exec(ctx, "BEGIN").ReadAll(); err != nil {
+				return fail(0, executed, nil, 0, err)
+			}
+		}
+		for _, b := range seg.Batches {
+			// One simple-protocol call: the server returns one result per completed statement.
+			results, err := c.PgConn().Exec(ctx, b.SQL).ReadAll()
+			if err != nil {
+				if !seg.Tx {
+					// The server returned one result per statement before the
+					// failing one; the call completed nothing (a batch of several
+					// statements is one implicit transaction and rolls back).
+					return fail(base+min(len(results), len(b.Statements)-1)+1, executed, &b, base, err)
+				}
+				_, _ = c.PgConn().Exec(context.Background(), "ROLLBACK").ReadAll()
+				// The server position wins in fail; without one, the batch and the
+				// results it completed name the statement (review of #283).
+				return fail(base+min(len(results), len(b.Statements)-1)+1, executed+len(results), &b, base, err)
+			}
+			// In a transaction segment the server's results count, as for a
+			// transactional file; outside one every statement of the call completed.
+			if seg.Tx {
+				executed += len(results)
+			} else {
+				executed += len(b.Statements)
+			}
+			base += len(b.Statements)
+		}
+		if seg.Tx {
+			if _, err := c.PgConn().Exec(ctx, "COMMIT").ReadAll(); err != nil {
+				return fail(0, executed, nil, 0, err)
+			}
 		}
 	}
-	return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: planned, SQLState: proof.SQLStateSuccess}
+	return attack.Migration{Completed: true, Duration: time.Since(start), Planned: planned, Executed: executed, SQLState: proof.SQLStateSuccess}
 }
 
-// statementAt maps a byte offset in the file to the statement containing it.
-func statementAt(p plan.Plan, off int) int {
-	if off < 0 || off > len(p.Parsed.Text) {
+// statementAt maps a byte offset in the batch text to the script position of
+// the statement containing it (base: statements of the script before the batch).
+func statementAt(b script.Batch, base, off int) int {
+	if off < 0 || off > len(b.SQL) {
 		return 0
 	}
-	line := strings.Count(p.Parsed.Text[:off], "\n") + 1
-	for _, s := range p.Statements {
+	line := strings.Count(b.SQL[:off], "\n") + 1
+	for i, s := range b.Statements {
 		if line >= s.Line && line <= s.EndLine {
-			return s.N
+			return base + i + 1
 		}
 	}
 	return 0

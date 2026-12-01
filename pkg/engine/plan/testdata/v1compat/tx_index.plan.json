@@ -1,0 +1,125 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/tx_index.sql",
+      "Transactional": true,
+      "SHA": "sha256:c2988dc6eb72cedac115e49a8fb12400153139189534fa8dfd52aafedd62f24e"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 1,
+        "EndLine": 1,
+        "File": "db/tx_index.sql",
+        "SQL": "CREATE INDEX customer_interactions_customer_idx ON customer_interactions (customer_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.customer_interactions",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": [
+          "public.customer_interactions"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-005b",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_index.sql",
+          "n": 1,
+          "sql": "CREATE INDEX customer_interactions_customer_idx ON customer_interactions (customer_id)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.customer_interactions"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-005b",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.customer_interactions"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/tx_index.sql",
+      "Transactional": true,
+      "SHA": "sha256:c2988dc6eb72cedac115e49a8fb12400153139189534fa8dfd52aafedd62f24e"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 1,
+        "EndLine": 1,
+        "File": "db/tx_index.sql",
+        "SQL": "CREATE INDEX customer_interactions_customer_idx ON customer_interactions (customer_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.customer_interactions",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": [
+          "public.customer_interactions"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-005b",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_index.sql",
+          "n": 1,
+          "sql": "CREATE INDEX customer_interactions_customer_idx ON customer_interactions (customer_id)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": [
+            "public.customer_interactions"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-005b",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.customer_interactions"
+    ],
+    "Unknown": false,
+    "Class": "expand"
+  }
+}

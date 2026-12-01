@@ -1,0 +1,418 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/notx_begin_commit.sql",
+      "Transactional": false,
+      "SHA": "sha256:2717352232acf5438ebb5c531f05bc41144ada4548283ecb0f601a90e5960a19"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "SET lock_timeout = '2s'",
+        "Err": "",
+        "Kind": "set",
+        "Table": "",
+        "Operation": "set",
+        "Operations": [
+          "set"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 1,
+          "sql": "SET lock_timeout = '2s'",
+          "lock": "NONE",
+          "operation": "set",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "BEGIN",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 2,
+          "sql": "BEGIN",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 3,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "ALTER TABLE public.customers ADD COLUMN tier text",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_column",
+        "Operations": [
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 3,
+          "sql": "ALTER TABLE public.customers ADD COLUMN tier text",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "add_column",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 4,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY customers_tier_idx ON public.customers (tier)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.customers",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 4,
+          "sql": "CREATE INDEX CONCURRENTLY customers_tier_idx ON public.customers (tier)",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "create_index_concurrently",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "COMMIT",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 5,
+          "sql": "COMMIT",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      }
+    ],
+    "Findings": [
+      {
+        "Code": "concurrently_in_transaction",
+        "Statement": 4,
+        "Line": 5,
+        "Message": "CREATE INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
+      }
+    ],
+    "NewTables": null,
+    "Subjects": [
+      "public.customers"
+    ],
+    "Unknown": false,
+    "Class": "expand"
+  },
+  "public": {
+    "File": {
+      "Name": "db/notx_begin_commit.sql",
+      "Transactional": false,
+      "SHA": "sha256:2717352232acf5438ebb5c531f05bc41144ada4548283ecb0f601a90e5960a19"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "SET lock_timeout = '2s'",
+        "Err": "",
+        "Kind": "set",
+        "Table": "",
+        "Operation": "set",
+        "Operations": [
+          "set"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 1,
+          "sql": "SET lock_timeout = '2s'",
+          "lock": "NONE",
+          "operation": "set",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "BEGIN",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 2,
+          "sql": "BEGIN",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 3,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "ALTER TABLE public.customers ADD COLUMN tier text",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_column",
+        "Operations": [
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 3,
+          "sql": "ALTER TABLE public.customers ADD COLUMN tier text",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "add_column",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 4,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY customers_tier_idx ON public.customers (tier)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.customers",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 4,
+          "sql": "CREATE INDEX CONCURRENTLY customers_tier_idx ON public.customers (tier)",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "create_index_concurrently",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/notx_begin_commit.sql",
+        "SQL": "COMMIT",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_begin_commit.sql",
+          "n": 5,
+          "sql": "COMMIT",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      }
+    ],
+    "Findings": [
+      {
+        "Code": "concurrently_in_transaction",
+        "Statement": 4,
+        "Line": 5,
+        "Message": "CREATE INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
+      }
+    ],
+    "NewTables": null,
+    "Subjects": [
+      "public.customers"
+    ],
+    "Unknown": false,
+    "Class": "expand"
+  }
+}

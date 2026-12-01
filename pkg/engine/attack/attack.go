@@ -20,6 +20,7 @@ import (
 type Migration struct {
 	Completed bool
 	Statement int    // failing statement (0 if unknown or none)
+	Origin    string // path:line where the failing statement was written ("" if unknown or none)
 	SQLState  string // of the failure; "00000" on success
 	Error     string
 	Duration  time.Duration

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/engine/script"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -111,8 +112,16 @@ type Statement struct {
 	NewTable   bool        // the table was created earlier in the same file (nothing to protect)
 	Unknown    bool        // the statement is not understood: the proof cannot be green
 	// InTransaction reports that the statement runs inside a transaction
-	// block: the file's own, or an explicit BEGIN in a no-transaction file.
+	// block: the file's own (a transaction segment), an explicit BEGIN in a
+	// no-transaction file, or the implicit transaction of a batch of several
+	// statements outside a transaction segment.
 	InTransaction bool
+	// Tool: the migration tool sends the statement, no migration contains it.
+	Tool bool
+	// TxBoundary: the transaction of the previous statement ended before this
+	// one (the tool committed a transaction segment, or an implicit
+	// multi-statement call ended), so transaction-local settings are gone.
+	TxBoundary bool `json:"-"`
 }
 
 // Finding is a plan-level problem with the file itself.
@@ -130,10 +139,12 @@ type FileInfo struct {
 	SHA           string
 }
 
-// Plan is the classified forward migration.
+// Plan is the classified forward migration. File and Parsed describe a
+// single pgairlock file and are empty for a script of other sources.
 type Plan struct {
 	File       FileInfo
 	Parsed     parse.File
+	Script     script.Script // what rehearsal executes; Statements follow its order
 	Statements []Statement
 	Findings   []Finding
 }
@@ -248,9 +259,10 @@ type laterIndex struct {
 // only until something makes later names unresolved (a search_path, role or
 // RESET ALL change, or a statement that invalidates what the plan knows about
 // tables). Unqualified tables count only with a confirmed public search_path.
-func laterIndexes(f parse.File, o Options) map[string]laterIndex {
+func laterIndexes(stmts []slot, o Options) map[string]laterIndex {
 	out := map[string]laterIndex{}
-	for i, ps := range f.Statements {
+	for i, x := range stmts {
+		ps := x.Statement.Statement
 		if ps.Kind == parse.KindSet && ps.Set != nil {
 			switch strings.ToLower(ps.Set.Name) {
 			case "search_path", "all", "role", "session_authorization":
@@ -281,9 +293,54 @@ func laterIndexes(f parse.File, o Options) map[string]laterIndex {
 // environment: unqualified names are unresolved.
 func Build(f parse.File) Plan { return BuildWith(f, Options{}) }
 
-// BuildWith classifies every statement of the parsed file.
+// BuildWith classifies every statement of the parsed file: the file is
+// planned as the one-segment script that rehearsal executes (script.FromFile).
 func BuildWith(f parse.File, o Options) Plan {
-	p := Plan{File: FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}, Parsed: f}
+	p := BuildScript(script.FromFile(f), o)
+	p.File = FileInfo{Name: f.Name, Transactional: !f.NoTransaction, SHA: proof.FileSHA([]byte(f.Text))}
+	p.Parsed = f
+	return p
+}
+
+// slot is a statement of a script with its place: the segment's transaction
+// mode, the batch's issuer, and its position i of last+1 in the segment.
+type slot struct {
+	script.Statement
+	seg      *script.Segment
+	tool     bool
+	implicit bool // several statements in one call outside a transaction segment: PostgreSQL runs them as one implicit transaction
+	batch    int  // position of the batch in the script
+	i, last  int
+}
+
+func slots(sc script.Script) []slot {
+	var out []slot
+	batch := 0
+	for k := range sc.Segments {
+		seg := &sc.Segments[k]
+		first := len(out)
+		for _, b := range seg.Batches {
+			batch++
+			for _, ss := range b.Statements {
+				out = append(out, slot{Statement: ss, seg: seg, tool: b.Issuer == script.IssuerTool, implicit: !seg.Tx && len(b.Statements) > 1, batch: batch, i: len(out) - first})
+			}
+		}
+		for j := first; j < len(out); j++ {
+			out[j].last = len(out) - first - 1
+		}
+	}
+	return out
+}
+
+// BuildScript classifies every statement of the script in execution order.
+// Each segment commits before the next one starts, so what earlier segments
+// established (created tables, indexes, constraints, settings) carries over.
+// The tool's BEGIN and COMMIT around a transaction segment, and the tool's
+// SAVEPOINT and RELEASE SAVEPOINT in a segment that declares them, are no-ops
+// on the success path. Transaction control written in a migration keeps the
+// single-file rule, applied per segment: anything else makes the rest unknown.
+func BuildScript(sc script.Script, o Options) Plan {
+	p := Plan{Script: sc}
 	st := state{created: map[string]bool{}, createdUnq: map[string]bool{}, constraints: map[string]constraint{}, indexes: map[string]string{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
 	for name, table := range o.Indexes {
 		st.indexes[name] = table
@@ -297,13 +354,23 @@ func BuildWith(f parse.File, o Options) Plan {
 			st.constraints[constraintKey(key[:i], key[i+1:])] = k
 		}
 	}
-	st.later = laterIndexes(f, o)
+	all := slots(sc)
+	st.later = laterIndexes(all, o)
 	st.indexesComplete = o.IndexesComplete
-	explicit := false // inside an explicit BEGIN of a no-transaction file
-	last := len(f.Statements) - 1
-	onlySettings := true // every statement so far is SET or RESET
-	for i, ps := range f.Statements {
-		st.pos = i
+	explicit := false    // inside an explicit BEGIN outside a transaction segment
+	onlySettings := true // every statement of the segment so far is SET or RESET
+	for n, x := range all {
+		if x.i == 0 {
+			// A BEGIN left open by the previous segment: the tool's next
+			// BEGIN would run inside it, so nothing later is known.
+			st.txnBroken = st.txnBroken || explicit
+			explicit, onlySettings = false, true
+		}
+		i, last := x.i, x.last
+		ps := x.Statement.Statement
+		ps.N = n + 1 // positions are global to the script; lines are the origin's
+		ps.Line, ps.EndLine = x.Origin.Line, x.Origin.Line+ps.EndLine-ps.Line
+		st.pos = n
 		s := classify(ps, &st)
 		if invalidatesTables(ps) {
 			st.creationUnknown = true
@@ -319,14 +386,23 @@ func BuildWith(f parse.File, o Options) Plan {
 		// SAVEPOINT, ROLLBACK TO, RELEASE, PREPARE …) can undo DDL and
 		// settings the plan already counted, so it and every later
 		// statement are unknown (fail safe instead of modeling rollback).
-		if ps.Kind == parse.KindTransaction && !modeledTxn(ps, i, last, onlySettings) {
+		// The tool's own savepoints of a segment that declares them are
+		// released on the success path: nothing is undone.
+		toolSavepoint := x.tool && x.seg.Tx && x.seg.Savepoints == script.SavepointsPerMigration && (ps.Txn == "savepoint" || ps.Txn == "release")
+		if ps.Kind == parse.KindTransaction && !toolSavepoint && !modeledTxn(ps, i, last, onlySettings) {
 			st.txnBroken = true
 			s.Unknown = true
 		}
 		onlySettings = onlySettings && ps.Kind == parse.KindSet
-		s.File = f.Name
-		s.InTransaction = p.File.Transactional || explicit
-		if ps.Kind == parse.KindTransaction && !p.File.Transactional {
+		s.File, s.Tool = x.Origin.Path, x.tool
+		if n > 0 {
+			prev := all[n-1]
+			// An implicit call ends its transaction only when no explicit BEGIN
+			// inside it is still open (review of #283).
+			s.TxBoundary = (prev.seg != x.seg && prev.seg.Tx) || (prev.implicit && prev.batch != x.batch && !explicit)
+		}
+		s.InTransaction = x.seg.Tx || explicit || x.implicit
+		if ps.Kind == parse.KindTransaction && !x.seg.Tx {
 			switch ps.Txn {
 			case "begin":
 				explicit = true
@@ -411,8 +487,12 @@ func BuildWith(f parse.File, o Options) Plan {
 				verb = "DROP"
 			}
 			msg := verb + " INDEX CONCURRENTLY cannot run inside a transaction; add the header " + parse.NoTransactionHeader
-			if !p.File.Transactional {
+			switch {
+			case x.seg.Tx:
+			case explicit:
 				msg = verb + " INDEX CONCURRENTLY cannot run inside the explicit transaction opened by BEGIN; run it outside BEGIN … COMMIT"
+			default:
+				msg = verb + " INDEX CONCURRENTLY cannot run inside the implicit transaction of a call with several statements; send it in a call of its own"
 			}
 			p.Findings = append(p.Findings, Finding{Code: "concurrently_in_transaction", Statement: s.N, Line: s.Line, Message: msg})
 		}

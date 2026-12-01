@@ -1,0 +1,544 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/tx_begin_commit.sql",
+      "Transactional": true,
+      "SHA": "sha256:189a8f8ff21af7dc37a3eff0058848c81b6d1adccd91319febe6269bf7d0cbe8"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 1,
+        "EndLine": 1,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "BEGIN",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 1,
+          "sql": "BEGIN",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "CREATE TABLE public.audit_log (id bigint PRIMARY KEY, customer_id bigint REFERENCES public.customers (id))",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.audit_log",
+        "Operation": "create_table+add_fk",
+        "Operations": [
+          "create_table",
+          "add_fk"
+        ],
+        "Lock": "SHARE ROW EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 2,
+          "sql": "CREATE TABLE public.audit_log (id bigint PRIMARY KEY, customer_id bigint REFERENCES public.customers (id))",
+          "lock": "SHARE ROW EXCLUSIVE",
+          "operation": "create_table_and_add_fk",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 3,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "CREATE INDEX audit_log_customer_idx ON public.audit_log (customer_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.audit_log",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 3,
+          "sql": "CREATE INDEX audit_log_customer_idx ON public.audit_log (customer_id)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 4,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "SAVEPOINT s1",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 4,
+          "sql": "SAVEPOINT s1",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "ALTER TABLE public.customers ADD COLUMN audited boolean DEFAULT false",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_column",
+        "Operations": [
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 5,
+          "sql": "ALTER TABLE public.customers ADD COLUMN audited boolean DEFAULT false",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 6,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "RELEASE SAVEPOINT s1",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 6,
+          "sql": "RELEASE SAVEPOINT s1",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 7,
+        "Line": 7,
+        "EndLine": 7,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "COMMIT",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 7,
+          "sql": "COMMIT",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": [
+      "public.audit_log"
+    ],
+    "Subjects": [
+      "public.customers"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/tx_begin_commit.sql",
+      "Transactional": true,
+      "SHA": "sha256:189a8f8ff21af7dc37a3eff0058848c81b6d1adccd91319febe6269bf7d0cbe8"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 1,
+        "EndLine": 1,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "BEGIN",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 1,
+          "sql": "BEGIN",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "CREATE TABLE public.audit_log (id bigint PRIMARY KEY, customer_id bigint REFERENCES public.customers (id))",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.audit_log",
+        "Operation": "create_table+add_fk",
+        "Operations": [
+          "create_table",
+          "add_fk"
+        ],
+        "Lock": "SHARE ROW EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 2,
+          "sql": "CREATE TABLE public.audit_log (id bigint PRIMARY KEY, customer_id bigint REFERENCES public.customers (id))",
+          "lock": "SHARE ROW EXCLUSIVE",
+          "operation": "create_table_and_add_fk",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 3,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "CREATE INDEX audit_log_customer_idx ON public.audit_log (customer_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.audit_log",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 3,
+          "sql": "CREATE INDEX audit_log_customer_idx ON public.audit_log (customer_id)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 4,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "SAVEPOINT s1",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 4,
+          "sql": "SAVEPOINT s1",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "ALTER TABLE public.customers ADD COLUMN audited boolean DEFAULT false",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_column",
+        "Operations": [
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 5,
+          "sql": "ALTER TABLE public.customers ADD COLUMN audited boolean DEFAULT false",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 6,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "RELEASE SAVEPOINT s1",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 6,
+          "sql": "RELEASE SAVEPOINT s1",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 7,
+        "Line": 7,
+        "EndLine": 7,
+        "File": "db/tx_begin_commit.sql",
+        "SQL": "COMMIT",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_begin_commit.sql",
+          "n": 7,
+          "sql": "COMMIT",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": [
+      "public.audit_log"
+    ],
+    "Subjects": [
+      "public.customers"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  }
+}

@@ -13,6 +13,12 @@ import (
 // scratchDB creates a throwaway database for checksum tests and returns a connection to it.
 func scratchDB(t *testing.T) *pgx.Conn {
 	t.Helper()
+	return scratchDBNamed(t, "pgairlock_clone_it_checksum")
+}
+
+// scratchDBNamed creates the throwaway database db and returns a connection to it.
+func scratchDBNamed(t *testing.T, db string) *pgx.Conn {
+	t.Helper()
 	dsn := labtest.DSN(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, dsn)
@@ -20,7 +26,6 @@ func scratchDB(t *testing.T) *pgx.Conn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close(ctx) })
-	const db = "pgairlock_clone_it_checksum"
 	_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+db)
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+db); err != nil {
 		t.Fatal(err)

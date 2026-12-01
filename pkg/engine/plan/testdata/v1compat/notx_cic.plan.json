@@ -1,0 +1,187 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/notx_cic.sql",
+      "Transactional": false,
+      "SHA": "sha256:49f3f2a759b24dff21a20bcf05a6658eaf5695552522842508193196e0defaff"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/notx_cic.sql",
+        "SQL": "SET lock_timeout = '2s'",
+        "Err": "",
+        "Kind": "set",
+        "Table": "",
+        "Operation": "set",
+        "Operations": [
+          "set"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_cic.sql",
+          "n": 1,
+          "sql": "SET lock_timeout = '2s'",
+          "lock": "NONE",
+          "operation": "set",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/notx_cic.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY customer_interactions_customer_idx ON customer_interactions (customer_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.customer_interactions",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.customer_interactions"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_cic.sql",
+          "n": 2,
+          "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_idx ON customer_interactions (customer_id)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.customer_interactions"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.customer_interactions"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/notx_cic.sql",
+      "Transactional": false,
+      "SHA": "sha256:49f3f2a759b24dff21a20bcf05a6658eaf5695552522842508193196e0defaff"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/notx_cic.sql",
+        "SQL": "SET lock_timeout = '2s'",
+        "Err": "",
+        "Kind": "set",
+        "Table": "",
+        "Operation": "set",
+        "Operations": [
+          "set"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_cic.sql",
+          "n": 1,
+          "sql": "SET lock_timeout = '2s'",
+          "lock": "NONE",
+          "operation": "set",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/notx_cic.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY customer_interactions_customer_idx ON customer_interactions (customer_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.customer_interactions",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.customer_interactions"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_cic.sql",
+          "n": 2,
+          "sql": "CREATE INDEX CONCURRENTLY customer_interactions_customer_idx ON customer_interactions (customer_id)",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "create_index_concurrently",
+          "subjects": [
+            "public.customer_interactions"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.customer_interactions"
+    ],
+    "Unknown": false,
+    "Class": "expand"
+  }
+}

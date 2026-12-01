@@ -1,0 +1,773 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/tx_new_table.sql",
+      "Transactional": true,
+      "SHA": "sha256:a305352ef69ee8e6489ef54bc60d92e4bd9d5ebc027ef1360f8adfc2ccf9bf0c"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE TABLE public.shipments (id bigint PRIMARY KEY, order_id bigint NOT NULL, CONSTRAINT shipments_order_fk FOREIGN KEY (order_id) REFERENCES public.orders (id))",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.shipments",
+        "Operation": "create_table+add_fk",
+        "Operations": [
+          "create_table",
+          "add_fk"
+        ],
+        "Lock": "SHARE ROW EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 1,
+          "sql": "CREATE TABLE public.shipments (id bigint PRIMARY KEY, order_id bigint NOT NULL, CONSTRAINT shipments_order_fk FOREIGN KEY (order_id) REFERENCES public.orders (id))",
+          "lock": "SHARE ROW EXCLUSIVE",
+          "operation": "create_table_and_add_fk",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE INDEX shipments_order_idx ON public.shipments (order_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.shipments",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 2,
+          "sql": "CREATE INDEX shipments_order_idx ON public.shipments (order_id)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 3,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/tx_new_table.sql",
+        "SQL": "ALTER TABLE public.shipments VALIDATE CONSTRAINT shipments_order_fk",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.shipments",
+        "Operation": "validate_constraint",
+        "Operations": [
+          "validate_constraint"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 3,
+          "sql": "ALTER TABLE public.shipments VALIDATE CONSTRAINT shipments_order_fk",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "validate_constraint",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 4,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE TABLE notes (id bigint)",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.notes",
+        "Operation": "create_table",
+        "Operations": [
+          "create_table"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 4,
+          "sql": "CREATE TABLE notes (id bigint)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE INDEX notes_id_idx ON notes (id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.notes",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": [
+          "public.notes"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-005b",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 5,
+          "sql": "CREATE INDEX notes_id_idx ON notes (id)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.notes"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-005b",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 6,
+        "Line": 7,
+        "EndLine": 7,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY orders_created_idx ON public.orders (created_at)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.orders",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 6,
+          "sql": "CREATE INDEX CONCURRENTLY orders_created_idx ON public.orders (created_at)",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "create_index_concurrently",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 7,
+        "Line": 8,
+        "EndLine": 8,
+        "File": "db/tx_new_table.sql",
+        "SQL": "DROP INDEX IF EXISTS public.shipments_order_idx",
+        "Err": "",
+        "Kind": "drop",
+        "Table": "public.shipments_order_idx",
+        "Operation": "drop_index",
+        "Operations": [
+          "drop_index"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 7,
+          "sql": "DROP INDEX IF EXISTS public.shipments_order_idx",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "drop_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 8,
+        "Line": 9,
+        "EndLine": 9,
+        "File": "db/tx_new_table.sql",
+        "SQL": "ALTER TABLE public.orders RENAME COLUMN note TO memo",
+        "Err": "",
+        "Kind": "rename",
+        "Table": "public.orders",
+        "Operation": "rename",
+        "Operations": [
+          "rename"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "ATK-001",
+          "ATK-004",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": true,
+        "Proof": {
+          "one_way": true,
+          "file": "db/tx_new_table.sql",
+          "n": 8,
+          "sql": "ALTER TABLE public.orders RENAME COLUMN note TO memo",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "rename",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "ATK-004",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 9,
+        "Line": 10,
+        "EndLine": 10,
+        "File": "db/tx_new_table.sql",
+        "SQL": "DELETE FROM public.orders WHERE id \u003c 0",
+        "Err": "",
+        "Kind": "dml",
+        "Table": "public.orders",
+        "Operation": "unknown",
+        "Operations": [
+          "unknown"
+        ],
+        "Lock": "",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 9,
+          "sql": "DELETE FROM public.orders WHERE id \u003c 0",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": [
+      {
+        "Code": "concurrently_in_transaction",
+        "Statement": 6,
+        "Line": 7,
+        "Message": "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header -- pgairlock:no-transaction"
+      }
+    ],
+    "NewTables": [
+      "public.shipments"
+    ],
+    "Subjects": [
+      "public.orders",
+      "public.notes"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/tx_new_table.sql",
+      "Transactional": true,
+      "SHA": "sha256:a305352ef69ee8e6489ef54bc60d92e4bd9d5ebc027ef1360f8adfc2ccf9bf0c"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE TABLE public.shipments (id bigint PRIMARY KEY, order_id bigint NOT NULL, CONSTRAINT shipments_order_fk FOREIGN KEY (order_id) REFERENCES public.orders (id))",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.shipments",
+        "Operation": "create_table+add_fk",
+        "Operations": [
+          "create_table",
+          "add_fk"
+        ],
+        "Lock": "SHARE ROW EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 1,
+          "sql": "CREATE TABLE public.shipments (id bigint PRIMARY KEY, order_id bigint NOT NULL, CONSTRAINT shipments_order_fk FOREIGN KEY (order_id) REFERENCES public.orders (id))",
+          "lock": "SHARE ROW EXCLUSIVE",
+          "operation": "create_table_and_add_fk",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE INDEX shipments_order_idx ON public.shipments (order_id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.shipments",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 2,
+          "sql": "CREATE INDEX shipments_order_idx ON public.shipments (order_id)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 3,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/tx_new_table.sql",
+        "SQL": "ALTER TABLE public.shipments VALIDATE CONSTRAINT shipments_order_fk",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.shipments",
+        "Operation": "validate_constraint",
+        "Operations": [
+          "validate_constraint"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 3,
+          "sql": "ALTER TABLE public.shipments VALIDATE CONSTRAINT shipments_order_fk",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "validate_constraint",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 4,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE TABLE notes (id bigint)",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.notes",
+        "Operation": "create_table",
+        "Operations": [
+          "create_table"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 4,
+          "sql": "CREATE TABLE notes (id bigint)",
+          "lock": "NONE",
+          "operation": "create_table",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 5,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE INDEX notes_id_idx ON notes (id)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.notes",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 5,
+          "sql": "CREATE INDEX notes_id_idx ON notes (id)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 6,
+        "Line": 7,
+        "EndLine": 7,
+        "File": "db/tx_new_table.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY orders_created_idx ON public.orders (created_at)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.orders",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 6,
+          "sql": "CREATE INDEX CONCURRENTLY orders_created_idx ON public.orders (created_at)",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "create_index_concurrently",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 7,
+        "Line": 8,
+        "EndLine": 8,
+        "File": "db/tx_new_table.sql",
+        "SQL": "DROP INDEX IF EXISTS public.shipments_order_idx",
+        "Err": "",
+        "Kind": "drop",
+        "Table": "public.shipments_order_idx",
+        "Operation": "drop_index",
+        "Operations": [
+          "drop_index"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 7,
+          "sql": "DROP INDEX IF EXISTS public.shipments_order_idx",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "drop_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 8,
+        "Line": 9,
+        "EndLine": 9,
+        "File": "db/tx_new_table.sql",
+        "SQL": "ALTER TABLE public.orders RENAME COLUMN note TO memo",
+        "Err": "",
+        "Kind": "rename",
+        "Table": "public.orders",
+        "Operation": "rename",
+        "Operations": [
+          "rename"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "ATK-001",
+          "ATK-004",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": true,
+        "Proof": {
+          "one_way": true,
+          "file": "db/tx_new_table.sql",
+          "n": 8,
+          "sql": "ALTER TABLE public.orders RENAME COLUMN note TO memo",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "rename",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "ATK-004",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 9,
+        "Line": 10,
+        "EndLine": 10,
+        "File": "db/tx_new_table.sql",
+        "SQL": "DELETE FROM public.orders WHERE id \u003c 0",
+        "Err": "",
+        "Kind": "dml",
+        "Table": "public.orders",
+        "Operation": "unknown",
+        "Operations": [
+          "unknown"
+        ],
+        "Lock": "",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_new_table.sql",
+          "n": 9,
+          "sql": "DELETE FROM public.orders WHERE id \u003c 0",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": [
+      {
+        "Code": "concurrently_in_transaction",
+        "Statement": 6,
+        "Line": 7,
+        "Message": "CREATE INDEX CONCURRENTLY cannot run inside a transaction; add the header -- pgairlock:no-transaction"
+      }
+    ],
+    "NewTables": [
+      "public.shipments",
+      "public.notes"
+    ],
+    "Subjects": [
+      "public.orders"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  }
+}
