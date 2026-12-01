@@ -2,6 +2,7 @@
 # Deterministic merge gate for the maintainer's orchestrator. Adds a PR to the merge queue on main (W6) only if:
 #   - every required check is present and green (also enforced by the main ruleset; checked here before enqueueing),
 #   - labels ai-review:changes and status:blocked (set and removed by a maintainer) are absent, and trusted approval markers exist for the CURRENT head commit,
+#   - a review marker overrides a failed AI review only when its author did not open the PR (author != approver, #56),
 #   - risk:high PRs carry approvals from two distinct reviewers,
 #   - the PR is not a draft and is mergeable.
 # Agents never call this script; the deny rule in .claude/settings.json blocks direct `gh pr merge` for them.
@@ -9,7 +10,7 @@ set -euo pipefail
 pr="$1"
 # GitHub computes mergeability lazily (UNKNOWN right after the base branch moves): poll briefly, never treat UNKNOWN as mergeable.
 for ((attempt = 0; ; attempt++)); do
-  j="$(gh pr view "$pr" --json isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName,files,changedFiles)"
+  j="$(gh pr view "$pr" --json author,isDraft,mergeable,labels,statusCheckRollup,comments,headRefOid,body,headRefName,baseRefName,files,changedFiles)"
   [[ "$(jq -r .mergeable <<<"$j")" != "UNKNOWN" || attempt -ge ${PGAIRLOCK_MERGEABLE_POLLS:-12} ]] && break
   sleep "${PGAIRLOCK_MERGEABLE_WAIT:-5}"
 done
@@ -33,6 +34,10 @@ labels="$(jq -r '[.labels[].name] | join(",")' <<<"$j")"
 trusted="${PGAIRLOCK_REVIEW_AUTHOR:?set PGAIRLOCK_REVIEW_AUTHOR to the trusted maintainer login that records reviews}"
 n="$(jq --arg who "$trusted" --arg sha "$head_sha" '[.comments[] | select(.author.login == $who) | .body
       | capture("^<!-- ai-review:(?<r>codex|second) approve sha=(?<s>[0-9a-f]+) -->")? | select(.s == $sha and .r == "codex")] | length' <<<"$j")"
+# Author != approver (#56): a marker posted by the PR's own author is a self-approval and overrides nothing.
+if (( n > 0 )) && [[ "$(jq -r '.author.login // ""' <<<"$j")" == "$trusted" ]]; then
+  echo "note: ignoring the review marker: $trusted authored this PR (self-approval)"; n=0
+fi
 bad="$(jq -r --argjson override "$n" '[.statusCheckRollup[] | select((.conclusion // .state) as $c | ($c != "SUCCESS" and $c != "SKIPPED" and $c != "NEUTRAL"))
       | select(($override > 0 and ((.name // .context) | test("^(ai-review|ai-review prepare|claude-review)$"))) | not)] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
