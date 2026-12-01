@@ -397,7 +397,9 @@ func BuildScript(sc script.Script, o Options) Plan {
 		s.File, s.Tool = x.Origin.Path, x.tool
 		if n > 0 {
 			prev := all[n-1]
-			s.TxBoundary = (prev.seg != x.seg && prev.seg.Tx) || (prev.implicit && prev.batch != x.batch)
+			// An implicit call ends its transaction only when no explicit BEGIN
+			// inside it is still open (review of #283).
+			s.TxBoundary = (prev.seg != x.seg && prev.seg.Tx) || (prev.implicit && prev.batch != x.batch && !explicit)
 		}
 		s.InTransaction = x.seg.Tx || explicit || x.implicit
 		if ps.Kind == parse.KindTransaction && !x.seg.Tx {

@@ -92,6 +92,9 @@ func (t *timeouts) apply(s plan.Statement) {
 		t.localSet = false
 	}
 	switch {
+	case s.Tool && !s.Unknown && (s.Txn == "savepoint" || s.Txn == "release"):
+		// The tool's savepoints of a segment that declares them: the plan models
+		// them as no-ops on the success path (review of #283).
 	case s.Txn != "" && s.Unknown:
 		t.lost = true
 	case s.Txn == "begin":
