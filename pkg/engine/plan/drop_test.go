@@ -58,3 +58,52 @@ func TestPlan_DropResolvedFromEarlierStatements(t *testing.T) {
 		t.Errorf("DROP INDEX CONCURRENTLY in a transactional file: findings %+v", p.Findings)
 	}
 }
+
+// The re-runnable form of a concurrent build drops the index first:
+// DROP INDEX CONCURRENTLY IF EXISTS i; CREATE INDEX CONCURRENTLY IF NOT EXISTS i ON t.
+// On a re-run after an interrupted build the drop removes the invalid index i,
+// which can only be the index this file creates, so it locks that table. The
+// rule needs IF EXISTS, a later CREATE INDEX of the same name on one resolved
+// table, and nothing in between that makes names unresolved.
+func TestPlan_DropIfExistsOfAnIndexTheFileCreatesLater(t *testing.T) {
+	const nt = "-- pgairlock:no-transaction\n"
+	cases := []struct {
+		name, sql string
+		opts      Options
+		op        Operation
+		subjects  string
+		unknown   bool
+	}{
+		{"drop-first rerunnable form", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "public.customers", false},
+		{"qualified names", nt + "DROP INDEX CONCURRENTLY IF EXISTS public.q_idx;\nCREATE INDEX CONCURRENTLY q_idx ON public.customers (name);",
+			Options{}, DropIndexConcurrentlyOp, "public.customers", false},
+		{"without IF EXISTS", nt + "DROP INDEX CONCURRENTLY q_idx;\nCREATE INDEX CONCURRENTLY q_idx ON customers (name);",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+		{"another name later", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY r_idx ON customers (name);",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+		{"same name on two tables", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);\nCREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON orgs (name);",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+		{"search_path changed before the create", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nSET search_path = other;\nCREATE INDEX CONCURRENTLY q_idx ON customers (name);",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+		{"unconfirmed search_path", nt + "DROP INDEX CONCURRENTLY IF EXISTS q_idx;\nCREATE INDEX CONCURRENTLY q_idx ON customers (name);",
+			Options{}, DropIndexConcurrentlyOp, "", true},
+		{"create only before the drop", nt + "CREATE INDEX CONCURRENTLY IF NOT EXISTS q_idx ON customers (name);\nDROP INDEX CONCURRENTLY IF EXISTS q_idx;",
+			Options{PublicSearchPath: true}, DropIndexConcurrentlyOp, "", true},
+	}
+	for _, c := range cases {
+		p := BuildWith(parse.ParseFile("V.sql", c.sql), c.opts)
+		var s *Statement
+		for i := range p.Statements {
+			if p.Statements[i].Kind == parse.KindDrop {
+				s = &p.Statements[i]
+			}
+		}
+		if s == nil {
+			t.Fatalf("%s: no drop statement", c.name)
+		}
+		if s.Unknown != c.unknown || (!c.unknown && (s.Operation != c.op || strings.Join(s.Subjects, ",") != c.subjects)) {
+			t.Errorf("%s: got op=%s subjects=%v unknown=%v, want op=%s subjects=%s unknown=%v", c.name, s.Operation, s.Subjects, s.Unknown, c.op, c.subjects, c.unknown)
+		}
+	}
+}
