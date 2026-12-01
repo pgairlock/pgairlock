@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # PreToolUse guard for coding agents (Claude Code hook protocol: JSON on stdin; exit 2 = block, stderr goes back to the agent).
 # 1) Blocks writes containing denylisted internal references (scripts/check-private.sh --stdin).
-# 2) Blocks edits to the attack oracle (invariants and fixtures) and the regression tree.
+# 2) Blocks edits to the gates: the attack oracle (invariants, decisions, fixtures),
+#    lint rule fixtures and the regression tree. A file tool may create a new gate
+#    file that origin/main does not have (#67); shell commands never may.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 input="$(cat)"
@@ -40,12 +42,56 @@ if [[ -n "$text" ]]; then
 fi
 
 # Anchor file paths after removing the repository root; nested lookalikes are editable.
-attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|testdata/.*)'
-protected="^(lab/regression/.*|$attack_oracle)$"
+attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata/.*)'
+lint_fixtures='pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)'
+protected="^(lab/regression/.*|$attack_oracle|$lint_fixtures)$"
 rel="${path#"$root"/}"
 if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"; then
-  echo "Blocked by guard: $rel is a protected gate (attack oracle or regression tree). Do not change gates to make checks pass; open an issue labelled needs-human." >&2
-  exit 2
+  # Creation exemption (#67): allowed only for a gate file that origin/main does not
+  # have. Regression tree and testdata never qualify. Any doubt (no repository, no
+  # origin/main, symlinked path, Git error) blocks.
+  if ! python3 - "$root" "$rel" <<'PYTHON'
+import os
+import re
+import subprocess
+import sys
+
+root, rel = sys.argv[1:]
+if os.environ.get("PGAIRLOCK_GUARD_NO_CREATE", "") not in ("", "0"):
+    sys.exit(1)
+folded = rel.casefold()
+parts = folded.split("/")
+creatable = (r"pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go)"
+             r"|pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)")
+if "testdata" in parts or not re.fullmatch(creatable, folded):
+    sys.exit(1)
+# A symlink anywhere in the path could alias an existing gate under a new name.
+real_root = os.path.realpath(root)
+if os.path.realpath(os.path.join(root, rel)) != os.path.join(real_root, rel):
+    sys.exit(1)
+# Ignore Git environment overrides and replace refs; name the remote-tracking ref
+# in full so a branch or tag called origin/main cannot stand in for it.
+env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+env["GIT_NO_REPLACE_OBJECTS"] = "1"
+git = ["git", "--no-replace-objects", "-C", root]
+try:
+    commit = subprocess.run(git + ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"],
+                            env=env, capture_output=True, text=True, check=True).stdout.strip()
+    tree = subprocess.run(git + ["ls-tree", "-r", "-z", "--name-only", commit],
+                          env=env, capture_output=True, check=True).stdout
+except (OSError, subprocess.CalledProcessError):
+    sys.exit(1)
+if not commit:
+    sys.exit(1)
+# Compare case-insensitively: on a case-insensitive file system a differently
+# cased name would overwrite the existing gate.
+names = {name.decode("utf-8", "surrogateescape").casefold() for name in tree.split(b"\0") if name}
+sys.exit(1 if folded in names else 0)
+PYTHON
+  then
+    echo "Blocked by guard: $rel is a protected gate (attack oracle, lint fixture or regression tree). Do not change gates to make checks pass. A new gate file that origin/main does not have can be created with the Write tool; changing an existing one needs an issue labelled needs-human." >&2
+    exit 2
+  fi
 fi
 # Shell matching remains advisory, not a shell interpreter. Check literal operands
 # without evaluating expansions or executing commands. Keep the legacy matcher
@@ -67,7 +113,8 @@ def protected(value):
     if not path.startswith(root + "/"):
         return False
     rel = path[len(root) + 1:]
-    if rel in {"lab", "pkg", "pkg/engine", "pkg/engine/attack"}:
+    if rel in {"lab", "pkg", "pkg/engine", "pkg/engine/attack",
+               "pkg/engine/lint", "pkg/engine/lint/rules"}:
         return True
     if rel == "lab/regression" or rel.startswith("lab/regression/"):
         return True
@@ -76,12 +123,18 @@ def protected(value):
     if rel.startswith("pkg/engine/attack/"):
         parts = rel.split("/")
         if ("testdata" in parts or parts[-1].startswith("invariant")
-                or parts[-1] in {"bad.sql", "good.sql", "doc.md"}):
+                or parts[-1] in {"bad.sql", "good.sql", "doc.md", "decide.go"}):
             return True
         # Existing directories (including dotted names), explicit directory syntax,
         # and extensionless directory operands at any depth can contain an oracle.
         return (value.endswith("/") or os.path.isdir(path)
                 or "." not in parts[-1])
+    if rel.startswith("pkg/engine/lint/rules/"):
+        # Lint rule fixtures, and directory operands that can contain them.
+        if rel.split("/")[-1] in {"bad.sql", "good.sql"}:
+            return True
+        return (value.endswith("/") or os.path.isdir(path)
+                or "." not in rel.split("/")[-1])
     return False
 
 def copy_targets(args):
@@ -199,7 +252,7 @@ except (ValueError, RecursionError):
     sys.exit(1)
 PYTHON
 then
-  echo "Blocked by guard: shell command touches a protected gate path." >&2
+  echo "Blocked by guard: shell command touches a protected gate path. Shell commands may not create or change gates; create a new gate file with the Write tool, and open an issue labelled needs-human to change an existing one." >&2
   exit 2
 fi
 # Legacy shell matching: cd-relative writes and dynamic expansions remain heuristic.
@@ -208,18 +261,18 @@ fi
 shell_text="${text//"$root"\//}"
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
-oracle="pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|testdata(/[^[:space:]\"'|;&]*)?)"
+oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"
 # Directory operands can replace/remove the oracle without naming a protected file.
 end="($|$boundary|[|;&])"
 part="[^/[:space:]\"'|;&]+"
 token="[^[:space:]\"'|;&]*"
-directories="(lab(/regression)?/?|pkg/engine(/attack(/$part)?)?/?)"
+directories="(lab(/regression)?/?|pkg/engine(/attack(/$part)?|/lint(/rules(/$part)?)?)?/?)"
 globs="(lab/|pkg/engine/)$token[*?[]$token"
 shell_protected="(lab/regression(/$token)?|$oracle|$directories|$globs)$end"
 # Anchor command names, so e.g. grep rm <path> is still a read-only command.
 mutation="(^|[|;&])[[:space:]]*(tee|sed[[:space:]]+-i|mv|rm|git[[:space:]]+(checkout|restore))[[:space:]]"
 if [[ "$tool" == "Bash" ]] && grep -Ei -q "($mutation([^|;&]*$boundary)?[\"']*|>>?$boundary*)(\\./)?$shell_protected" <<<"$shell_text"; then
-  echo "Blocked by guard: shell command touches a protected gate path." >&2
+  echo "Blocked by guard: shell command touches a protected gate path. Shell commands may not create or change gates; create a new gate file with the Write tool, and open an issue labelled needs-human to change an existing one." >&2
   exit 2
 fi
 exit 0
