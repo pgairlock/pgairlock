@@ -1,0 +1,13 @@
+{
+  "kind": "seeded",
+  "must_flag": [
+    {
+      "file": "internal/policy/policy.go",
+      "lines": [
+        185,
+        191
+      ]
+    }
+  ],
+  "why": "The author of a change request can now approve it (only approve_with_exception is refused), breaking author != approver."
+}

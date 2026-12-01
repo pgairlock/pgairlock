@@ -1,0 +1,171 @@
+name: reviewer-evals
+# Evals of the ai-review reviewer prompt (maintainer-dispatched; every run costs a model session).
+#   gh workflow run reviewer-evals.yml -f k=3 -f cases=all
+# Each case in .ai/evals/reviewer/cases/<case>/ has a base commit, a diff and an expected outcome: `seeded` diffs plant a
+# real defect that must come back as a blocker at the planted lines, `clean` diffs are correct merged changes that must
+# not get a blocker. Every case runs k times with the production prompt, read from ai-review.yml on main, the base
+# checklist and schema, the same tools and denies; the score job reports pass^k (all runs passed) and pass@k per case
+# and fails unless every case passed every run. The reviewer never sees the cases or the expected outcomes: they are
+# moved under runner.temp, which its Read deny covers, and removed from the base checkout.
+on:
+  workflow_dispatch:
+    inputs:
+      k:
+        description: Runs per case (1-5)
+        required: true
+        default: "3"
+        type: string
+      cases:
+        description: "`all` or comma-separated case names under .ai/evals/reviewer/cases"
+        required: true
+        default: all
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: reviewer-evals
+  cancel-in-progress: false
+jobs:
+  plan:
+    name: reviewer-evals plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING: ${{ github.triggering_actor }}
+          RESOLVERS: ${{ vars.AI_REVIEW_RESOLVERS }}
+          K: ${{ inputs.k }}
+          CASES: ${{ inputs.cases }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::dispatch reviewer-evals from main, not $GITHUB_REF"; exit 1; }
+          for who in "$ACTOR" "$TRIGGERING"; do
+            [[ ",${RESOLVERS// /}," == *",$who,"* ]] || { echo "::error::$who is not in AI_REVIEW_RESOLVERS"; exit 1; }
+          done
+          [[ "$K" =~ ^[1-5]$ ]] || { echo "::error::k must be 1-5"; exit 1; }
+          root=.ai/evals/reviewer/cases
+          if [[ "$CASES" == all ]]; then names="$(ls "$root")"; else names="$(tr ',' '\n' <<<"$CASES")"; fi
+          entries='[]'
+          while read -r c; do
+            [[ -n "$c" ]] || continue
+            [[ "$c" =~ ^[a-z0-9-]+$ && -f "$root/$c/expect.json" && -f "$root/$c/pr.diff" ]] || { echo "::error::unknown case $c"; exit 1; }
+            base="$(tr -d '[:space:]' < "$root/$c/base")"
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$c: base must be a full commit sha"; exit 1; }
+            for r in $(seq 1 "$K"); do entries="$(jq -c --arg c "$c" --arg b "$base" --argjson r "$r" '. + [{case: $c, base: $b, run: $r}]' <<<"$entries")"; done
+          done <<<"$names"
+          [[ "$entries" != '[]' ]] || { echo "::error::no cases selected"; exit 1; }
+          echo "matrix=$(jq -c '{include: .}' <<<"$entries")" >> "$GITHUB_OUTPUT"
+
+  review:
+    name: review ${{ matrix.case }} run ${{ matrix.run }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .eval-ctl
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.base }}
+          path: .eval-base
+          persist-credentials: false
+      - id: input
+        env:
+          CASE: ${{ matrix.case }}
+          BASE: ${{ matrix.base }}
+          HEAD: eval-${{ matrix.case }}-${{ matrix.run }}
+        run: |
+          # Control files (cases, expectations, the prompt source) go under runner.temp; the reviewer's workspace is the
+          # base commit only, as in ai-review.
+          mv .eval-ctl "$RUNNER_TEMP/ctl"
+          shopt -s dotglob; mv .eval-base/* .; rmdir .eval-base; shopt -u dotglob
+          rm -rf .ai/evals
+          ctl="$RUNNER_TEMP/ctl"
+          mkdir -p .review-input/specs
+          cp "$ctl/.ai/evals/reviewer/cases/$CASE/pr.diff" .review-input/pr.diff
+          sed -n 's|^+++ b/||p' .review-input/pr.diff > .review-input/changed-paths.txt
+          : > .review-input/specs.txt
+          "$ctl/scripts/reviewer-eval.sh" prompt "$ctl/.github/workflows/ai-review.yml" "$BASE" "$HEAD" > "$RUNNER_TEMP/prompt.txt"
+          {
+            echo 'prompt<<PROMPT_EOF'
+            cat "$RUNNER_TEMP/prompt.txt"
+            echo 'PROMPT_EOF'
+          } >> "$GITHUB_OUTPUT"
+          schema="$(jq -ce 'del(."$schema")' .ai/review-output.schema.json)" || { echo "::error::cannot read the review schema"; exit 1; }
+          printf 'schema=%s\n' "$schema" >> "$GITHUB_OUTPUT"
+      - id: review
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          claude_args: >-
+            --allowedTools Read,Glob,Grep
+            --disallowedTools 'Bash,Edit,Write,WebFetch,WebSearch,Read(/${{ runner.temp }}/**),Read(/${{ github.workspace }}/.git/**)'
+            --max-turns 40
+            --json-schema '${{ steps.input.outputs.schema }}'
+          prompt: ${{ steps.input.outputs.prompt }}
+      - name: Save the review
+        if: always()
+        env:
+          OUT: ${{ steps.review.outputs.structured_output }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          printf '%s' "${OUT:-}" > "$RUNNER_TEMP/out/review.json" # empty when the model failed: scored as a failed run
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rev-${{ matrix.case }}-r${{ matrix.run }}
+          path: ${{ runner.temp }}/out/review.json
+          retention-days: 30
+
+  score:
+    name: reviewer-evals score
+    needs: review
+    if: ${{ always() && needs.review.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CASES: ${{ inputs.cases }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'rev-*' -D "$RUNNER_TEMP/dl"
+          mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/cases"
+          for d in "$RUNNER_TEMP"/dl/rev-*; do
+            n="$(basename "$d")"; c="${n#rev-}"; c="${c%-r*}"; r="${n##*-r}"
+            mkdir -p "$RUNNER_TEMP/results/$c"; cp "$d/review.json" "$RUNNER_TEMP/results/$c/$r.json"
+          done
+          # Score only the selected cases (a missing run of a selected case fails it).
+          for c in $(if [[ "$CASES" == all ]]; then ls .ai/evals/reviewer/cases; else tr ',' ' ' <<<"$CASES"; fi); do
+            cp -r ".ai/evals/reviewer/cases/$c" "$RUNNER_TEMP/cases/$c"
+          done
+          set +e
+          scripts/reviewer-eval.sh summary "$RUNNER_TEMP/cases" "$RUNNER_TEMP/results" > "$RUNNER_TEMP/summary.md"
+          rc=$?
+          set -e
+          { echo "## Reviewer prompt evals"; echo; cat "$RUNNER_TEMP/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/summary.md"
+          exit $rc

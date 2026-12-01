@@ -1,0 +1,13 @@
+diff --git a/pkg/proof/invariant.go b/pkg/proof/invariant.go
+index 77b7771..29304e8 100644
+--- a/pkg/proof/invariant.go
++++ b/pkg/proof/invariant.go
+@@ -117,7 +117,7 @@ func zeroCount(typ string) predicate {
+ 		}
+ 		for _, o := range m {
+ 			switch {
+-			case val(o).Sign() > 0:
++			case val(o).Sign() > 1:
+ 				red = append(red, fmt.Sprintf("%s broken: %s %s = %s", label, o.ID, typ, o.Value))
+ 			case o.LowerBound:
+ 				amber = append(amber, fmt.Sprintf("%s incomplete: %s is a lower bound", label, o.ID))
