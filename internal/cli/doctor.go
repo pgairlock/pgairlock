@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -83,11 +86,7 @@ func labInitFix(in doctorInputs, force bool) string {
 		cmd = fmt.Sprintf("%s=%d %s", golden.LabPortEnv, in.port, cmd)
 	}
 	if in.dsnFlag {
-		dsn := in.dsn
-		if cfg, err := pgx.ParseConfig(in.dsn); err == nil && cfg.Password != "" {
-			dsn = strings.Replace(dsn, cfg.Password, "<password>", 1)
-		}
-		cmd += " --dsn '" + dsn + "'"
+		cmd += " --dsn '" + redactedLabDSN(in.dsn) + "'"
 	}
 	if force {
 		cmd += " --force"
@@ -99,6 +98,21 @@ func labInitFix(in doctorInputs, force bool) string {
 		cmd += " --lab-config " + in.cfgPath
 	}
 	return cmd
+}
+
+// redactedLabDSN rebuilds the DSN from its parsed parts with a <password> placeholder, so the password is
+// never echoed whatever its encoding or the DSN form (URL or keyword/value). Only the parts lab init needs
+// are kept: user, host, port, database and sslmode=disable (the lab is loopback only).
+func redactedLabDSN(dsn string) string {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return "postgres://postgres:<password>@127.0.0.1:<lab port>/postgres?sslmode=disable"
+	}
+	u := url.URL{Scheme: "postgres", User: url.User(cfg.User), Host: net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))),
+		Path: "/" + cfg.Database, RawQuery: "sslmode=disable"}
+	s := u.String()
+	at := strings.Index(s, "@")
+	return s[:at] + ":<password>" + s[at:]
 }
 
 // runDoctor runs the checks in order; a check whose prerequisite failed is skipped.

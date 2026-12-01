@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -271,5 +272,27 @@ func TestDoctorFixKeepsExplicitEndpoint(t *testing.T) {
 	}
 	if strings.Contains(fix, "secret") {
 		t.Errorf("fix leaks the password: %q", fix)
+	}
+}
+
+// Review of #278: the password is never echoed, whatever its encoding or the DSN form.
+func TestDoctorFixRedactsEveryPasswordForm(t *testing.T) {
+	for _, tc := range []struct{ name, dsn, password string }{
+		{"percent-encoded", "postgres://postgres:p%40ss%3Aw%2Frd@127.0.0.1:6543/postgres?sslmode=disable", "p@ss:w/rd"},
+		{"password inside the user name", "postgres://lab:la@127.0.0.1:6543/postgres?sslmode=disable", "la"},
+		{"keyword form", "host=127.0.0.1 port=6543 user=postgres password='k3y w0rd' dbname=postgres sslmode=disable", "k3y w0rd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := doctorInputs{dsn: tc.dsn, port: fakeLabPort, dsnFlag: true, template: defaultTemplate, cfgPath: golden.DefaultLabConfigPath()}
+			fix := labInitFix(in, false)
+			for _, leak := range []string{tc.password, url.QueryEscape(tc.password), url.PathEscape(tc.password)} {
+				if strings.Contains(fix, ":"+leak+"@") || strings.Contains(fix, "password="+leak) || strings.Contains(fix, "password='"+leak) {
+					t.Errorf("fix leaks the password: %q", fix)
+				}
+			}
+			if !strings.Contains(fix, "<password>") || !strings.Contains(fix, "127.0.0.1:6543") {
+				t.Errorf("fix = %q, want the endpoint with a <password> placeholder", fix)
+			}
+		})
 	}
 }
