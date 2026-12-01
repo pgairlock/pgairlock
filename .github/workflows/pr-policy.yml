@@ -1,0 +1,59 @@
+name: pr-policy
+# W2 (stacks), W3 (size) and W4 (work in progress by class) from .ai/specs/2026-11-29-delivery-workflow.md.
+# The script is read from the base commit, so a PR cannot change the rules it is judged by.
+# Labels (size:exception, stack), ready-for-review and base changes re-run it; the hourly schedule re-runs the latest
+# red result of every open PR, so a PR blocked by W4 turns green once the queue shrinks.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number || 'schedule' }}
+  cancel-in-progress: true
+jobs:
+  pr-policy:
+    name: pr-policy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read # label events
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: check size, stacks and work in progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [[ -x scripts/pr-policy.sh ]] || { echo "pr-policy: the base commit has no scripts/pr-policy.sh yet; nothing to check"; exit 0; }
+          scripts/pr-policy.sh "$PR" "$GITHUB_REPOSITORY"
+
+  recheck:
+    name: pr-policy re-check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # re-run failed pr-policy runs
+      pull-requests: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          R="$GITHUB_REPOSITORY"
+          for head in $(gh api --paginate "repos/$R/pulls?state=open&per_page=100" --jq '.[] | select(.draft | not) | .head.sha'); do
+            run="$(gh run list -R "$R" --workflow pr-policy.yml --commit "$head" --limit 1 --json databaseId,conclusion,status \
+              --jq '.[0] | select(.status == "completed" and .conclusion == "failure") | .databaseId')"
+            [[ -z "$run" ]] && continue
+            echo "re-running pr-policy run $run for $head"
+            gh run rerun -R "$R" "$run" --failed || echo "::warning::could not re-run $run"
+          done
