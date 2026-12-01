@@ -39,6 +39,7 @@ grep -q -- '--squash --auto' "$FAKE_MERGE_LOG" && ! grep -q -- '--delete-branch'
 ai_ok="$(jq -c '. + [{"__typename":"CheckRun","name":"ai-review","workflowName":"ai-review","conclusion":"SUCCESS"}]' <<<"$checks_ok")"
 ai_fail="$(jq -c '. + [{"name":"ai-review","conclusion":"FAILURE"}]' <<<"$checks_ok")"
 pr '[]' "$ai_ok" '[]';                                                                            expect merge  "green ai-review check without a marker"
+pr '["status:blocked"]' "$checks_ok" "$one";                                                     expect refuse "status:blocked set by a maintainer"
 pr '[]' "$(jq -c '. + [{"__typename":"StatusContext","context":"ai-review","state":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "a commit status named ai-review cannot approve"
 pr '[]' "$(jq -c '. + [{"__typename":"CheckRun","name":"ai-review","workflowName":"other","conclusion":"SUCCESS"}]' <<<"$checks_ok")" '[]'; expect refuse "an ai-review check from another workflow cannot approve"
 pr '[]' "$ai_ok" '[]' '[{"path":".github/workflows/ai-review.yml"}]'; expect refuse "a workflow change is not approved by its own ai-review check"
