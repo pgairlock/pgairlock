@@ -36,3 +36,5 @@ Each entry is a `## L<n>: <title>` heading followed by exactly four fields, in t
 
 ## Inbox
 Candidates that are not confirmed yet. Agents do not load this section. Each line: date, what happened, the PR or run where it was seen.
+- 2026-11-30: a gate script that the workflow reads from the base commit got new arguments in the same PR; the old base gate rejected them (exit 2) until the workflow checked for support first. Keep base-read interfaces backward compatible within one PR (#208).
+- 2026-11-30: resolving a rebase conflict took the branch's side of a README link and reverted a newer release link from `main`; it had to be fixed in a follow-up. Compare both sides of every conflict hunk with `main` before choosing (#197, #209).
