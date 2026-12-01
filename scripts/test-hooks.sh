@@ -81,6 +81,13 @@ rm -rf "$fake"
 json="$(jq -nc --arg path "$root/docs/large.md" '{tool_name:"Write",tool_input:{file_path:$path,content:("a" * 200000)}}')"
 if (( ${#json} > 200000 )); then run 0 "Write with 200 KB of content" "$json"
 else echo "FAIL Write with 200 KB of content: test input not built (${#json} bytes)"; fail=1; fi
+# Folding must not unprotect a name that matched before (#273 review): NFKC turns U+2100 into "a/c".
+for p in '"pkg/engine/attack/atk005/invariant\u2100.go"' '"pkg/engine/attack/atk005/\u2100/bad.sql"'; do
+  json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Edit",tool_input:{file_path:($root + "/" + $p),new_string:"x"}}')"
+  run 2 "Edit protects $p" "$json" "protected gate"
+  json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("rm " + $p)}}')"
+  run 2 "Bash rm protects $p" "$json" "protected gate"
+done
 for p in '"docs/za\u017c\u00f3\u0142\u0107.md"' '"pkg/engine/attack/atk005/r\u00e9sum\u00e9.go"'; do
   json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
   run 0 "Write allows non-ASCII $p" "$json"

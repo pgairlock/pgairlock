@@ -56,11 +56,11 @@ rel="${path#"$root"/}"
 folded_rel="$(fold_or_block "$rel")" || exit 2
 # Git internals (refs, config, a worktree's .git file) decide what origin/main is, and
 # so which gate files count as new: never writable through a file tool (PR #227).
-if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$folded_rel"; then
+if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$rel"$'\n'"$folded_rel"; then
   echo "Blocked by guard: $rel is inside Git internals, a protected gate (refs decide which gate files are new). Use git commands that do not move refs; open an issue labelled needs-human if you need this." >&2
   exit 2
 fi
-if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$folded_rel"; then
+if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"$'\n'"$folded_rel"; then
   # Creation exemption (#67): allowed only for a gate file that origin/main does not
   # have. Regression tree and testdata never qualify. Any doubt (no repository, no
   # origin/main, symlinked path, Git error) blocks.
@@ -128,6 +128,9 @@ def fold(value):
 
 root, command = sys.argv[1:]
 real_root = root
+# Check every path both folded and as written (lower-cased, the rule before #226): folding must
+# never unprotect a name, e.g. NFKC turns U+2100 into "a/c" (#273 review).
+FOLDS = (fold, str.lower)
 root = fold(root)
 
 def git_dirs():
@@ -142,13 +145,16 @@ def git_dirs():
     for line in out.splitlines():
         if line:
             full = os.path.join(real_root, line)
-            dirs += [fold(os.path.normpath(full)), fold(os.path.realpath(full))]
+            dirs += [f(p) for f in FOLDS for p in (os.path.normpath(full), os.path.realpath(full))]
     return dirs
 
 GIT_DIRS = git_dirs()
 
 def git_internal(value):
-    path = fold(os.path.normpath(os.path.join(root, os.path.expanduser(value))))
+    return any(_git_internal(value, f) for f in FOLDS)
+
+def _git_internal(value, f):
+    path = f(os.path.normpath(os.path.join(real_root, os.path.expanduser(value))))
     parts = path.split("/")
     if ".git" in parts or parts[-1] == ".gitconfig" or path.endswith("/git/config"):
         return True
@@ -243,12 +249,16 @@ def check_env_assignment(word):
         raise ValueError("Git config from the environment")
 
 def protected(value):
+    return any(_protected(value, f) for f in FOLDS)
+
+def _protected(value, f):
+    root = f(real_root)
     if git_internal(value):
         return True
     # Normalize literal absolute/relative operands, including //, /./ and /../.
     # Match on the folded path; check existence on the path as written (#273 review).
     on_disk = os.path.normpath(os.path.join(real_root, value))
-    path = fold(os.path.normpath(os.path.join(root, value)))
+    path = f(os.path.normpath(os.path.join(real_root, value)))
     if path == root or root.startswith(path.rstrip("/") + "/"):
         return True
     if not path.startswith(root + "/"):
@@ -408,7 +418,7 @@ fi
 # Strip literal absolute repo prefixes, then require a path-token boundary.
 # Bare regression tree targets must match too (rm/checkout need no trailing slash).
 shell_text=""
-[[ "$tool" == "Bash" ]] && { shell_text="$(fold_or_block "${text//"$root"\//}")" || exit 2; }
+[[ "$tool" == "Bash" ]] && { shell_text="$(fold_or_block "${text//"$root"\//}")" || exit 2; shell_text="${text//"$root"\//}"$'\n'"$shell_text"; }
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
 oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"
