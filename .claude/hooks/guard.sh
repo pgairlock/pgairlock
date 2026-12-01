@@ -11,7 +11,8 @@ input="$(cat)"
 # U+212A (Kelvin sign) as "k" and U+017F (long s) as "s". NFKC + casefold also folds
 # compatibility forms such as fullwidth letters (stricter than APFS, never looser).
 # Arguments that are not valid UTF-8 round-trip through surrogateescape. Callers must fail closed (#273 review).
-fold() { python3 -c 'import sys, unicodedata as u; sys.stdout.reconfigure(errors="surrogateescape"); print(u.normalize("NFKC", u.normalize("NFKC", sys.argv[1]).casefold()))' "$1"; }
+# Input goes through stdin, not argv: a large command must not hit the per-argument size limit (#273 review).
+fold() { printf '%s' "$1" | python3 -c 'import sys, unicodedata as u; sys.stdin.reconfigure(errors="surrogateescape"); sys.stdout.reconfigure(errors="surrogateescape"); print(u.normalize("NFKC", u.normalize("NFKC", sys.stdin.read()).casefold()))'; }
 fold_or_block() { fold "$1" || { echo "Blocked by guard: cannot normalize the path or command for the gate check." >&2; exit 2; }; }
 
 tool="$(jq -r '.tool_name // ""' <<<"$input")"
@@ -406,7 +407,8 @@ fi
 # Legacy shell matching: cd-relative writes and dynamic expansions remain heuristic.
 # Strip literal absolute repo prefixes, then require a path-token boundary.
 # Bare regression tree targets must match too (rm/checkout need no trailing slash).
-shell_text="$(fold_or_block "${text//"$root"\//}")" || exit 2
+shell_text=""
+[[ "$tool" == "Bash" ]] && { shell_text="$(fold_or_block "${text//"$root"\//}")" || exit 2; }
 boundary="[[:space:]\"']"
 segment="[^/[:space:]\"'|;&]+/"
 oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata(/[^[:space:]\"'|;&]*)?)|pkg/engine/lint/rules/($segment)*(bad|good)\.sql)"
