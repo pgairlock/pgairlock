@@ -1,0 +1,39 @@
+name: stale
+# W5: a pull request with no activity for 24 h is labelled `stale`; after another 48 h without activity it is closed.
+# Drafts and PRs labelled `pinned` (set by maintainers) are exempt. Any update removes `stale`. Issues are not touched.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: stale
+  cancel-in-progress: false
+jobs:
+  stale:
+    name: stale pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+      issues: write # labels live on the issue side of a PR
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: 1
+          days-before-pr-close: 2
+          stale-pr-label: stale
+          exempt-pr-labels: pinned
+          exempt-draft-pr: true
+          remove-pr-stale-when-updated: true
+          delete-branch: false
+          operations-per-run: 100
+          stale-pr-message: >-
+            No activity for 24 hours, so this PR is labelled `stale`. It will be closed after another 48 hours without
+            activity. Push, comment or ask a maintainer for the `pinned` label to keep it open.
+          close-pr-message: >-
+            Closed after 72 hours without activity (W5). Reopen it, or open a new PR from a fresh branch, when the work
+            continues.
