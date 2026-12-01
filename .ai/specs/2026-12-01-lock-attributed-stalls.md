@@ -55,6 +55,13 @@ For `read_stall_budget` / `write_stall_budget`:
 - This is a public contract change: a `needs-human` issue records the maintainer's decision before implementation (AGENTS.md "ask first").
 - Engine version bump; existing approvals become stale as on any engine change.
 
+### Implementation notes (PR 1, sampler and estimator)
+- **Clocks.** Probe samples are timed on the client, polls and `waitstart` on the server. The estimator bounds the server−client offset from each poll's round trip, keeps the range all polls agree on and widens each sample's interval by it (bounds only get wider). Polls that disagree (a clock step) make the sample incomplete and drop its lower bound.
+- **Matching an execution.** An active row whose `query_start` lies outside the sample's widened execution interval makes the sample incomplete; an idle row at the edges of an execution counts as not waiting.
+- **Ambiguous polls** (`Lock` without an ungranted `pg_locks` row, or `waitstart` still null) add nothing to the lower bound and do not count as boundary polls for the unseen-episode bound.
+- **Polls that count** for gaps, the unseen bound and coverage are those whose `[t_before, t_after]` lies inside the execution interval; polls that only overlap it contribute episodes. A gap is measured between consecutive `t_before`, including from the sample's start and to its end.
+- **Incomplete coverage keeps a proven lower bound** (it only raises the upper bound), so a proven break survives a later sampler drop (L-AC3c).
+
 ## Invariants and acceptance criteria
 - **L-AC1** Given a controlled blocker that holds `ACCESS EXCLUSIVE` on the probed table from the moment a write probe is observed waiting until 300 ms later, Then that sample's lock-wait bounds contain the measured wait and the write invariant is broken (deterministic; replaces wall-clock assumptions). The existing plain-index integration test stays as an empirical check.
 - **L-AC2** Given `CREATE INDEX CONCURRENTLY` with a bounded load generator on the lab server (measured CPU and I/O load recorded in the test log), When the trial runs 3 times on fresh clones, Then no run is broken; a run is held or, when the sampler could not keep coverage, unobserved with the reason; and at least one run must contain a sample whose total latency exceeds the budget without lock waits, otherwise the test is reported as not exercising its claim.
@@ -88,6 +95,7 @@ For `read_stall_budget` / `write_stall_budget`:
 - Lock waits shorter than the sampler resolution.
 
 ## Changelog
+- 2026-12-01: implementation notes from PR 1 (clock offset, execution matching, ambiguous polls, polls that count).
 - 2026-12-01: draft.
 - 2026-12-01: PR review: the unseen-episode bound spans from the previous poll's `t_before` to the next poll's `t_after` (L-AC4e).
 - 2026-12-01: PR review: polls bracketed by `t_before`/`t_after`, each bound uses its conservative endpoint (L-AC4d).
