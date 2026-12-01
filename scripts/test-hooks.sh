@@ -59,6 +59,13 @@ for p in '"pkg/engine/attac\u212a/atk005/invariant.go"' '"lab/regre\u017fsion/ca
   json="$(jq -nc --argjson p "$p" '{tool_name:"Bash",tool_input:{command:("rm " + $p)}}')"
   run 2 "Bash rm protects look-alike $p" "$json" "protected gate"
 done
+# A real directory whose name folds to something else (U+2460 circled one -> "1") must still
+# count as a directory operand: the existence check uses the path on disk, not the folded one.
+odd_dir="$root/pkg/engine/attack/atk$(jq -rn '"\u2460"').v1"
+mkdir -p "$odd_dir"
+json="$(jq -nc --arg command "cp /tmp/bad.sql $odd_dir" '{tool_name:"Bash",tool_input:{command:$command}}')"
+run 2 "Bash cp into an existing folded-name directory" "$json" "protected gate"
+rmdir "$odd_dir"
 for p in '"docs/za\u017c\u00f3\u0142\u0107.md"' '"pkg/engine/attack/atk005/r\u00e9sum\u00e9.go"'; do
   json="$(jq -nc --arg root "$root" --argjson p "$p" '{tool_name:"Write",tool_input:{file_path:($root + "/" + $p),content:"x"}}')"
   run 0 "Write allows non-ASCII $p" "$json"

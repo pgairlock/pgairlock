@@ -243,6 +243,8 @@ def protected(value):
     if git_internal(value):
         return True
     # Normalize literal absolute/relative operands, including //, /./ and /../.
+    # Match on the folded path; check existence on the path as written (#273 review).
+    on_disk = os.path.normpath(os.path.join(real_root, value))
     path = fold(os.path.normpath(os.path.join(root, value)))
     if path == root or root.startswith(path.rstrip("/") + "/"):
         return True
@@ -263,13 +265,13 @@ def protected(value):
             return True
         # Existing directories (including dotted names), explicit directory syntax,
         # and extensionless directory operands at any depth can contain an oracle.
-        return (value.endswith("/") or os.path.isdir(path)
+        return (value.endswith("/") or os.path.isdir(on_disk)
                 or "." not in parts[-1])
     if rel.startswith("pkg/engine/lint/rules/"):
         # Lint rule fixtures, and directory operands that can contain them.
         if rel.split("/")[-1] in {"bad.sql", "good.sql"}:
             return True
-        return (value.endswith("/") or os.path.isdir(path)
+        return (value.endswith("/") or os.path.isdir(on_disk)
                 or "." not in rel.split("/")[-1])
     return False
 
