@@ -1,0 +1,243 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// A fake lab endpoint for unit tests; nothing connects to it.
+const (
+	fakeLabDSN  = "postgres://postgres:secret@127.0.0.1:6543/postgres?sslmode=disable"
+	fakeLabPort = 6543
+)
+
+type fakeLab struct {
+	version   int
+	roles     map[string]labRole
+	loginErr  map[string]error
+	tmpl      *labTemplate
+	closed    bool
+	connected bool
+}
+
+func (f *fakeLab) ServerVersionNum(context.Context) (int, error) { return f.version, nil }
+func (f *fakeLab) Role(_ context.Context, name string) (labRole, bool, error) {
+	r, ok := f.roles[name]
+	return r, ok, nil
+}
+func (f *fakeLab) Template(context.Context, string) (labTemplate, bool, error) {
+	if f.tmpl == nil {
+		return labTemplate{}, false, nil
+	}
+	return *f.tmpl, true, nil
+}
+func (f *fakeLab) Login(_ context.Context, user, _ string) error { return f.loginErr[user] }
+func (f *fakeLab) Close()                                        { f.closed = true }
+
+var goodRole = labRole{Login: true}
+
+func healthyLab() *fakeLab {
+	return &fakeLab{
+		version:  170004,
+		roles:    map[string]labRole{"r_rehearse": goodRole, "r_probe": goodRole},
+		loginErr: map[string]error{},
+		tmpl:     &labTemplate{IsTemplate: true, AllowConn: false, Size: 512 << 20},
+	}
+}
+
+func writeLabConfig(t *testing.T, mode os.FileMode) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "lab.json")
+	b := []byte(`{"rehearse":{"user":"r_rehearse","password":"a"},"probe":{"user":"r_probe","password":"b"}}`)
+	if err := os.WriteFile(p, b, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func doctorWith(t *testing.T, lab *fakeLab, mutate func(*doctorInputs)) map[string]doctorCheck {
+	t.Helper()
+	in := doctorInputs{dsn: fakeLabDSN, port: fakeLabPort, cfgPath: writeLabConfig(t, 0o600), template: "tmpl",
+		connect: func(context.Context, string, int) (labInspector, error) {
+			lab.connected = true
+			return lab, nil
+		}}
+	if mutate != nil {
+		mutate(&in)
+	}
+	checks := runDoctor(context.Background(), in)
+	want := []string{"lab_endpoint", "lab_connect", "server_version", "lab_config", "lab_roles", "template", "disk"}
+	if len(checks) != len(want) {
+		t.Fatalf("got %d checks, want %d: %+v", len(checks), len(want), checks)
+	}
+	out := map[string]doctorCheck{}
+	for i, c := range checks {
+		if c.Name != want[i] {
+			t.Fatalf("check %d is %q, want %q", i, c.Name, want[i])
+		}
+		if c.Status != "pass" && c.Status != "skip" && c.Fix == "" && !strings.HasPrefix(c.Detail, "skipped") {
+			t.Errorf("%s is %s without a fix", c.Name, c.Status)
+		}
+		out[c.Name] = c
+	}
+	return out
+}
+
+func wantStatus(t *testing.T, got map[string]doctorCheck, want map[string]string) {
+	t.Helper()
+	for name, st := range want {
+		if got[name].Status != st {
+			t.Errorf("%s = %s (%s), want %s", name, got[name].Status, got[name].Detail, st)
+		}
+	}
+}
+
+func TestDoctorHealthyLabPasses(t *testing.T) {
+	lab := healthyLab()
+	got := doctorWith(t, lab, nil)
+	wantStatus(t, got, map[string]string{"lab_endpoint": "pass", "lab_connect": "pass", "server_version": "pass",
+		"lab_config": "pass", "lab_roles": "pass", "template": "pass", "disk": "skip"})
+	if !strings.Contains(got["template"].Detail, "512.0 MiB") || !strings.Contains(got["disk"].Detail, "512.0 MiB") {
+		t.Errorf("size not reported: %q / %q", got["template"].Detail, got["disk"].Detail)
+	}
+	if !lab.closed {
+		t.Error("connection not closed")
+	}
+}
+
+func TestDoctorEndpointRejectedSkipsServerChecks(t *testing.T) {
+	lab := healthyLab()
+	got := doctorWith(t, lab, func(in *doctorInputs) {
+		in.dsn = "postgres://postgres:secret@db.example.com:6543/postgres"
+	})
+	wantStatus(t, got, map[string]string{"lab_endpoint": "fail", "lab_connect": "skip", "server_version": "skip",
+		"lab_config": "pass", "lab_roles": "skip", "template": "skip", "disk": "skip"})
+	if lab.connected {
+		t.Error("connected to a non-lab endpoint")
+	}
+	if strings.Contains(got["lab_endpoint"].Detail, "secret") {
+		t.Errorf("detail leaks the password: %q", got["lab_endpoint"].Detail)
+	}
+}
+
+func TestDoctorConnectErrorSuggestsStartingTheLab(t *testing.T) {
+	got := doctorWith(t, healthyLab(), func(in *doctorInputs) {
+		in.connect = func(context.Context, string, int) (labInspector, error) { return nil, errors.New("connection refused") }
+	})
+	wantStatus(t, got, map[string]string{"lab_endpoint": "pass", "lab_connect": "fail", "server_version": "skip",
+		"lab_roles": "skip", "template": "skip", "disk": "skip"})
+	if !strings.Contains(got["lab_connect"].Fix, "docker compose -f lab/compose.yaml up -d") {
+		t.Errorf("fix = %q", got["lab_connect"].Fix)
+	}
+}
+
+func TestDoctorVersionOutOfRangeWarns(t *testing.T) {
+	for _, v := range []int{130010, 190000} {
+		lab := healthyLab()
+		lab.version = v
+		got := doctorWith(t, lab, nil)
+		wantStatus(t, got, map[string]string{"server_version": "warn", "template": "pass"})
+	}
+}
+
+func TestDoctorConfigMissing(t *testing.T) {
+	got := doctorWith(t, healthyLab(), func(in *doctorInputs) { in.cfgPath = filepath.Join(t.TempDir(), "none.json") })
+	wantStatus(t, got, map[string]string{"lab_config": "fail", "lab_roles": "skip"})
+	if !strings.Contains(got["lab_config"].Fix, "pgairlock lab init") {
+		t.Errorf("fix = %q", got["lab_config"].Fix)
+	}
+}
+
+func TestDoctorConfigReadableByOthers(t *testing.T) {
+	got := doctorWith(t, healthyLab(), func(in *doctorInputs) { in.cfgPath = writeLabConfig(t, 0o644) })
+	wantStatus(t, got, map[string]string{"lab_config": "fail", "lab_roles": "skip"})
+	if !strings.Contains(got["lab_config"].Fix, "chmod 600") {
+		t.Errorf("fix = %q", got["lab_config"].Fix)
+	}
+}
+
+func TestDoctorRoleProblems(t *testing.T) {
+	cases := map[string]func(*fakeLab){
+		"missing":      func(l *fakeLab) { delete(l.roles, "r_probe") },
+		"superuser":    func(l *fakeLab) { l.roles["r_rehearse"] = labRole{Login: true, Superuser: true} },
+		"nologin":      func(l *fakeLab) { l.roles["r_probe"] = labRole{} },
+		"member":       func(l *fakeLab) { l.roles["r_probe"] = labRole{Login: true, MemberOf: []string{"pg_monitor"}} },
+		"bad_password": func(l *fakeLab) { l.loginErr["r_rehearse"] = errors.New("password authentication failed") },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			lab := healthyLab()
+			mutate(lab)
+			got := doctorWith(t, lab, nil)
+			wantStatus(t, got, map[string]string{"lab_roles": "fail", "template": "pass"})
+			// The template exists, so lab init needs --force to get past it.
+			if !strings.Contains(got["lab_roles"].Fix, "pgairlock lab init --force") {
+				t.Errorf("fix = %q", got["lab_roles"].Fix)
+			}
+		})
+	}
+}
+
+func TestDoctorTemplateProblems(t *testing.T) {
+	missing := healthyLab()
+	missing.tmpl = nil
+	got := doctorWith(t, missing, nil)
+	wantStatus(t, got, map[string]string{"template": "fail", "disk": "skip"})
+	if !strings.Contains(got["template"].Fix, "pgairlock lab init --template tmpl") || strings.Contains(got["template"].Fix, "--force") {
+		t.Errorf("missing fix = %q", got["template"].Fix)
+	}
+	for _, tmpl := range []labTemplate{{IsTemplate: false}, {IsTemplate: true, AllowConn: true}} {
+		lab := healthyLab()
+		lab.tmpl = &tmpl
+		got := doctorWith(t, lab, nil)
+		wantStatus(t, got, map[string]string{"template": "fail"})
+		if !strings.Contains(got["template"].Fix, "--force") {
+			t.Errorf("unmarked fix = %q", got["template"].Fix)
+		}
+	}
+}
+
+func TestDoctorCommandJSONAndExitCodes(t *testing.T) {
+	orig := doctorConnect
+	defer func() { doctorConnect = orig }()
+	lab := healthyLab()
+	doctorConnect = func(context.Context, string, int) (labInspector, error) { return lab, nil }
+	cfg := writeLabConfig(t, 0o600)
+	run := func(args ...string) (int, string) {
+		var out, errb bytes.Buffer
+		code := Run(context.Background(), append([]string{"doctor", "--lab-dsn", fakeLabDSN, "--lab-port", "6543",
+			"--lab-config", cfg, "--template", "tmpl"}, args...), Deps{Stdout: &out, Stderr: &errb, Getenv: func(string) string { return "" }})
+		return code, out.String() + errb.String()
+	}
+	code, out := run()
+	if code != 0 || !strings.Contains(out, "lab_roles") || !strings.Contains(out, "pass") {
+		t.Fatalf("healthy: exit %d\n%s", code, out)
+	}
+	lab.tmpl = nil
+	code, out = run("--json")
+	if code != 5 {
+		t.Fatalf("failing check: exit %d, want 5\n%s", code, out)
+	}
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Checks []doctorCheck `json:"checks"`
+		} `json:"data"`
+		Recovery []string `json:"recovery"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("not one JSON envelope: %v\n%s", err, out)
+	}
+	if len(env.Data.Checks) != 7 || env.Data.Checks[5].Status != "fail" || len(env.Recovery) == 0 {
+		t.Fatalf("envelope: %+v", env)
+	}
+}

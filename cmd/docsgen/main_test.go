@@ -42,7 +42,7 @@ func TestGenerateCoversRegistries(t *testing.T) {
 	for _, a := range attack.All() {
 		check(filepath.Join(out, "attacks", strings.ToLower(a.ID())+".md"), "## Bad example", "## Good example")
 	}
-	check(filepath.Join(out, "cli.md"), "pgairlock lint", "pgairlock rehearse", "pgairlock prove", "pgairlock mcp", "| 4 |")
+	check(filepath.Join(out, "cli.md"), "pgairlock lint", "pgairlock rehearse", "pgairlock prove", "pgairlock doctor", "pgairlock mcp", "| 4 |")
 	check(filepath.Join(out, "mcp-tools.md"), "`propose_change`", "`get_proof`", "`describe_schema`", "Input schema")
 	b, _ := os.ReadFile(filepath.Join(out, "mcp-tools.md"))
 	for _, forbidden := range []string{"`approve", "`apply"} {

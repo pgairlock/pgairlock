@@ -45,6 +45,8 @@ psql "$PGAIRLOCK_LAB_DSN" -c 'ALTER DATABASE pgairlock_golden IS_TEMPLATE true A
 export PGAIRLOCK_TEMPLATE=pgairlock_golden
 ```
 
+If something fails after `pgairlock lab init`, run `pgairlock doctor`: it checks the lab read-only and prints a fix for each failed check.
+
 ## 4. Lint, plan, rehearse
 
 ```sh
