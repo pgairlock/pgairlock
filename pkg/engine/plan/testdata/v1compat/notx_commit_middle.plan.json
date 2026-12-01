@@ -1,0 +1,478 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/notx_commit_middle.sql",
+      "Transactional": false,
+      "SHA": "sha256:a0062352f16299d019b84f9ba2e6316074bf4ba7bfb03dfc908d1d031a968945"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "BEGIN",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 1,
+          "sql": "BEGIN",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "CREATE TABLE public.orders_archive (id bigint PRIMARY KEY, total numeric)",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.orders_archive",
+        "Operation": "create_table",
+        "Operations": [
+          "create_table"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 2,
+          "sql": "CREATE TABLE public.orders_archive (id bigint PRIMARY KEY, total numeric)",
+          "lock": "NONE",
+          "operation": "create_table",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 3,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "CREATE INDEX orders_archive_total_idx ON public.orders_archive (total)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.orders_archive",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 3,
+          "sql": "CREATE INDEX orders_archive_total_idx ON public.orders_archive (total)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 4,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "COMMIT",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 4,
+          "sql": "COMMIT",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY orders_total_idx ON public.orders (total)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.orders",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 5,
+          "sql": "CREATE INDEX CONCURRENTLY orders_total_idx ON public.orders (total)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 6,
+        "Line": 7,
+        "EndLine": 7,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "ALTER TABLE public.orders ADD COLUMN note text",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.orders",
+        "Operation": "add_column",
+        "Operations": [
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 6,
+          "sql": "ALTER TABLE public.orders ADD COLUMN note text",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": [
+      "public.orders_archive"
+    ],
+    "Subjects": [
+      "public.orders"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/notx_commit_middle.sql",
+      "Transactional": false,
+      "SHA": "sha256:a0062352f16299d019b84f9ba2e6316074bf4ba7bfb03dfc908d1d031a968945"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "BEGIN",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 1,
+          "sql": "BEGIN",
+          "lock": "NONE",
+          "operation": "transaction",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 3,
+        "EndLine": 3,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "CREATE TABLE public.orders_archive (id bigint PRIMARY KEY, total numeric)",
+        "Err": "",
+        "Kind": "create_table",
+        "Table": "public.orders_archive",
+        "Operation": "create_table",
+        "Operations": [
+          "create_table"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 2,
+          "sql": "CREATE TABLE public.orders_archive (id bigint PRIMARY KEY, total numeric)",
+          "lock": "NONE",
+          "operation": "create_table",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 3,
+        "Line": 4,
+        "EndLine": 4,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "CREATE INDEX orders_archive_total_idx ON public.orders_archive (total)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.orders_archive",
+        "Operation": "create_index",
+        "Operations": [
+          "create_index"
+        ],
+        "Lock": "SHARE",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 3,
+          "sql": "CREATE INDEX orders_archive_total_idx ON public.orders_archive (total)",
+          "lock": "SHARE",
+          "operation": "create_index",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 4,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "COMMIT",
+        "Err": "",
+        "Kind": "transaction",
+        "Table": "",
+        "Operation": "transaction",
+        "Operations": [
+          "transaction"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 4,
+          "sql": "COMMIT",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 5,
+        "Line": 6,
+        "EndLine": 6,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY orders_total_idx ON public.orders (total)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.orders",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 5,
+          "sql": "CREATE INDEX CONCURRENTLY orders_total_idx ON public.orders (total)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 6,
+        "Line": 7,
+        "EndLine": 7,
+        "File": "db/notx_commit_middle.sql",
+        "SQL": "ALTER TABLE public.orders ADD COLUMN note text",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.orders",
+        "Operation": "add_column",
+        "Operations": [
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.orders"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_commit_middle.sql",
+          "n": 6,
+          "sql": "ALTER TABLE public.orders ADD COLUMN note text",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.orders"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": [
+      "public.orders_archive"
+    ],
+    "Subjects": [
+      "public.orders"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  }
+}

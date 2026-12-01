@@ -1,0 +1,352 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/notx_do_batches.sql",
+      "Transactional": false,
+      "SHA": "sha256:2e4a1bb30134594e15ad64ee8b46af8ac571032e7c95482ee1d5068584ba7be9"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "SET lock_timeout = '2s'",
+        "Err": "",
+        "Kind": "set",
+        "Table": "",
+        "Operation": "set",
+        "Operations": [
+          "set"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 1,
+          "sql": "SET lock_timeout = '2s'",
+          "lock": "NONE",
+          "operation": "set",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 6,
+        "EndLine": 9,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "ALTER TABLE sales_order_lines\n  ADD COLUMN base_quantity numeric(18,6) NOT NULL DEFAULT 0,\n  ADD COLUMN base_unit text,\n  ADD COLUMN unit_conversion jsonb",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.sales_order_lines",
+        "Operation": "add_column+add_column+add_column",
+        "Operations": [
+          "add_column",
+          "add_column",
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.sales_order_lines"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 2,
+          "sql": "ALTER TABLE sales_order_lines\n  ADD COLUMN base_quantity numeric(18,6) NOT NULL DEFAULT 0,\n  ADD COLUMN base_unit text,\n  ADD COLUMN unit_conversion jsonb",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.sales_order_lines"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 3,
+        "Line": 10,
+        "EndLine": 23,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "DO $$\nDECLARE\n  last_id sales_order_lines.id%TYPE;\n  batch_max sales_order_lines.id%TYPE;\nBEGIN\n  LOOP\n    SELECT max(id) INTO batch_max FROM (SELECT id FROM sales_order_lines WHERE last_id IS NULL OR id \u003e last_id ORDER BY id LIMIT 5000) b;\n    EXIT WHEN batch_max IS NULL;\n    UPDATE sales_order_lines SET base_quantity = coalesce(quantity, 0), base_unit = quantity_unit\n      WHERE (last_id IS NULL OR id \u003e last_id) AND id \u003c= batch_max AND unit_conversion IS NULL;\n    last_id := batch_max;\n    COMMIT;\n  END LOOP;\nEND $$",
+        "Err": "",
+        "Kind": "other",
+        "Table": "",
+        "Operation": "unknown",
+        "Operations": [
+          "unknown"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 3,
+          "sql": "DO $$\nDECLARE\n  last_id sales_order_lines.id%TYPE;\n  batch_max sales_order_lines.id%TYPE;\nBEGIN\n  LOOP\n    SELECT max(id) INTO batch_max FROM (SELECT id FROM sales_order_lines WHERE last_id IS NULL OR id \u003e last_id ORDER BY id LIMIT 5000) b;\n    EXIT WHEN batch_max IS NULL;\n    UPDATE sales_order_lines SET base_quantity = coalesce(quantity, 0), base_unit = quantity_unit\n      WHERE (last_id IS NULL OR id \u003e last_id) AND id \u003c= batch_max AND unit_conversion IS NULL;\n    last_id := batch_max;\n    COMMIT;\n  END LOOP;\nEND $$",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 4,
+        "Line": 24,
+        "EndLine": 24,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY sales_order_lines_base_qty_idx ON sales_order_lines (organization_id, tenant_id, base_unit, base_quantity)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.sales_order_lines",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.sales_order_lines"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 4,
+          "sql": "CREATE INDEX CONCURRENTLY sales_order_lines_base_qty_idx ON sales_order_lines (organization_id, tenant_id, base_unit, base_quantity)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.sales_order_lines"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.sales_order_lines"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/notx_do_batches.sql",
+      "Transactional": false,
+      "SHA": "sha256:2e4a1bb30134594e15ad64ee8b46af8ac571032e7c95482ee1d5068584ba7be9"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 5,
+        "EndLine": 5,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "SET lock_timeout = '2s'",
+        "Err": "",
+        "Kind": "set",
+        "Table": "",
+        "Operation": "set",
+        "Operations": [
+          "set"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 1,
+          "sql": "SET lock_timeout = '2s'",
+          "lock": "NONE",
+          "operation": "set",
+          "subjects": null,
+          "requires": null
+        }
+      },
+      {
+        "N": 2,
+        "Line": 6,
+        "EndLine": 9,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "ALTER TABLE sales_order_lines\n  ADD COLUMN base_quantity numeric(18,6) NOT NULL DEFAULT 0,\n  ADD COLUMN base_unit text,\n  ADD COLUMN unit_conversion jsonb",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.sales_order_lines",
+        "Operation": "add_column+add_column+add_column",
+        "Operations": [
+          "add_column",
+          "add_column",
+          "add_column"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.sales_order_lines"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 2,
+          "sql": "ALTER TABLE sales_order_lines\n  ADD COLUMN base_quantity numeric(18,6) NOT NULL DEFAULT 0,\n  ADD COLUMN base_unit text,\n  ADD COLUMN unit_conversion jsonb",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "add_column_and_add_column_and_add_column",
+          "subjects": [
+            "public.sales_order_lines"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 3,
+        "Line": 10,
+        "EndLine": 23,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "DO $$\nDECLARE\n  last_id sales_order_lines.id%TYPE;\n  batch_max sales_order_lines.id%TYPE;\nBEGIN\n  LOOP\n    SELECT max(id) INTO batch_max FROM (SELECT id FROM sales_order_lines WHERE last_id IS NULL OR id \u003e last_id ORDER BY id LIMIT 5000) b;\n    EXIT WHEN batch_max IS NULL;\n    UPDATE sales_order_lines SET base_quantity = coalesce(quantity, 0), base_unit = quantity_unit\n      WHERE (last_id IS NULL OR id \u003e last_id) AND id \u003c= batch_max AND unit_conversion IS NULL;\n    last_id := batch_max;\n    COMMIT;\n  END LOOP;\nEND $$",
+        "Err": "",
+        "Kind": "other",
+        "Table": "",
+        "Operation": "unknown",
+        "Operations": [
+          "unknown"
+        ],
+        "Lock": "",
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 3,
+          "sql": "DO $$\nDECLARE\n  last_id sales_order_lines.id%TYPE;\n  batch_max sales_order_lines.id%TYPE;\nBEGIN\n  LOOP\n    SELECT max(id) INTO batch_max FROM (SELECT id FROM sales_order_lines WHERE last_id IS NULL OR id \u003e last_id ORDER BY id LIMIT 5000) b;\n    EXIT WHEN batch_max IS NULL;\n    UPDATE sales_order_lines SET base_quantity = coalesce(quantity, 0), base_unit = quantity_unit\n      WHERE (last_id IS NULL OR id \u003e last_id) AND id \u003c= batch_max AND unit_conversion IS NULL;\n    last_id := batch_max;\n    COMMIT;\n  END LOOP;\nEND $$",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": null,
+          "requires": [
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 4,
+        "Line": 24,
+        "EndLine": 24,
+        "File": "db/notx_do_batches.sql",
+        "SQL": "CREATE INDEX CONCURRENTLY sales_order_lines_base_qty_idx ON sales_order_lines (organization_id, tenant_id, base_unit, base_quantity)",
+        "Err": "",
+        "Kind": "create_index",
+        "Table": "public.sales_order_lines",
+        "Operation": "create_index_concurrently",
+        "Operations": [
+          "create_index_concurrently"
+        ],
+        "Lock": "SHARE UPDATE EXCLUSIVE",
+        "Subjects": [
+          "public.sales_order_lines"
+        ],
+        "Requires": [
+          "write_stall_budget",
+          "ATK-003",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": false,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/notx_do_batches.sql",
+          "n": 4,
+          "sql": "CREATE INDEX CONCURRENTLY sales_order_lines_base_qty_idx ON sales_order_lines (organization_id, tenant_id, base_unit, base_quantity)",
+          "lock": "SHARE UPDATE EXCLUSIVE",
+          "operation": "create_index_concurrently",
+          "subjects": [
+            "public.sales_order_lines"
+          ],
+          "requires": [
+            "write_stall_budget",
+            "ATK-003",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.sales_order_lines"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  }
+}

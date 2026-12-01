@@ -1,0 +1,99 @@
+//go:build integration
+
+package rehearse
+
+import (
+	"context"
+	"testing"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/plan"
+	"github.com/pgairlock/pgairlock/pkg/engine/script"
+)
+
+const (
+	ledgerTable = "CREATE TABLE public.ledger (id int, account int);\n"
+	ledgerCIC   = "CREATE INDEX CONCURRENTLY ledger_account_idx ON public.ledger (account);\n"
+)
+
+// M-AC2b: every batch is one simple-protocol call, also outside a transaction
+// segment. Two statements in one call run as one implicit transaction, so
+// CREATE INDEX CONCURRENTLY fails there (25001); as two calls it succeeds.
+func TestRehearseScript_BatchIsOneCall(t *testing.T) {
+	ctx := context.Background()
+	c := scratchDBNamed(t, "pgairlock_clone_it_script_batch")
+	exists := func(relname string) bool {
+		var ok bool
+		if err := c.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_class WHERE relname = $1)", relname).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	one := plan.BuildScript(script.Script{Segments: []script.Segment{{Batches: []script.Batch{
+		script.Parse(script.IssuerMigration, "src/Migration1.ts", "Migration1", 10, ledgerTable+ledgerCIC),
+	}}}}, plan.Options{})
+	m := migrate(ctx, c, one)
+	if m.Completed || m.SQLState != "25001" {
+		t.Fatalf("one call with CREATE INDEX CONCURRENTLY: %+v, want SQLSTATE 25001", m)
+	}
+	if m.Statement != 2 || m.Origin != "src/Migration1.ts:11" {
+		t.Errorf("failure attributed to statement %d at %q, want 2 at src/Migration1.ts:11", m.Statement, m.Origin)
+	}
+	if exists("ledger") {
+		t.Fatal("the implicit transaction of the failed call must roll back the table")
+	}
+
+	two := plan.BuildScript(script.Script{Segments: []script.Segment{{Batches: []script.Batch{
+		script.Parse(script.IssuerMigration, "src/Migration1.ts", "Migration1", 10, ledgerTable),
+		script.Parse(script.IssuerMigration, "src/Migration1.ts", "Migration1", 11, ledgerCIC),
+	}}}}, plan.Options{})
+	if m := migrate(ctx, c, two); !m.Completed || m.Executed != 2 || m.Planned != 2 {
+		t.Fatalf("two calls: %+v, want both statements completed", m)
+	}
+	if !exists("ledger_account_idx") {
+		t.Fatal("index not built")
+	}
+}
+
+// A transaction segment with the tool's savepoint around each migration
+// (MikroORM) runs: BEGIN, every batch as its own call, COMMIT. A failure in
+// the second migration is attributed to its statement and origin.
+func TestRehearseScript_ToolSavepointsPerMigration(t *testing.T) {
+	ctx := context.Background()
+	c := scratchDBNamed(t, "pgairlock_clone_it_script_savepoint")
+	exists := func(relname string) bool {
+		var ok bool
+		if err := c.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_class WHERE relname = $1)", relname).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	tool := func(sql string) script.Batch { return script.Parse(script.IssuerTool, "", "", 1, sql) }
+	run := func(second string) (plan.Plan, script.Script) {
+		sc := script.Script{Segments: []script.Segment{{Tx: true, Savepoints: script.SavepointsPerMigration, Batches: []script.Batch{
+			tool("savepoint trx_1"), script.Parse(script.IssuerMigration, "Migration1.ts", "Migration1", 5, ledgerTable), tool("release savepoint trx_1"),
+			tool("savepoint trx_2"), script.Parse(script.IssuerMigration, "Migration2.ts", "Migration2", 7, second), tool("release savepoint trx_2"),
+		}}}}
+		return plan.BuildScript(sc, plan.Options{}), sc
+	}
+
+	bad, _ := run("-- index\nCREATE INDEX ledger_x_idx ON public.no_such_table (account);\n")
+	m := migrate(ctx, c, bad)
+	if m.Completed || m.SQLState != "42P01" || m.Statement != 5 || m.Origin != "Migration2.ts:8" {
+		t.Fatalf("failing second migration: %+v, want 42P01 at statement 5, Migration2.ts:8", m)
+	}
+	if exists("ledger") {
+		t.Fatal("the segment transaction must roll back on failure")
+	}
+
+	good, _ := run("CREATE INDEX ledger_account_idx ON public.ledger (account);\n")
+	if good.Unknown() {
+		t.Fatalf("tool savepoints made the plan unknown")
+	}
+	if m := migrate(ctx, c, good); !m.Completed || m.Planned != 6 || m.Executed != 6 {
+		t.Fatalf("savepoint segment: %+v, want 6 statements completed", m)
+	}
+	if !exists("ledger_account_idx") {
+		t.Fatal("index not built")
+	}
+}

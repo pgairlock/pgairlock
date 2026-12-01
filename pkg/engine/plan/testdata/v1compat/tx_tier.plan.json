@@ -1,0 +1,228 @@
+{
+  "default": {
+    "File": {
+      "Name": "db/tx_tier.sql",
+      "Transactional": true,
+      "SHA": "sha256:8b5198c7235ac320e4e4f2385e329725aae481e8e6819069f02ded22a2e6575a"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 1,
+        "EndLine": 1,
+        "File": "db/tx_tier.sql",
+        "SQL": "ALTER TABLE customers ADD COLUMN tier text NOT NULL",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_column_not_null_no_default",
+        "Operations": [
+          "add_column_not_null_no_default"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "ATK-001",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_tier.sql",
+          "n": 1,
+          "sql": "ALTER TABLE customers ADD COLUMN tier text NOT NULL",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      },
+      {
+        "N": 2,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/tx_tier.sql",
+        "SQL": "ALTER TABLE customers ADD CONSTRAINT customers_email_key UNIQUE (email)",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_unique",
+        "Operations": [
+          "add_unique"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": true,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_tier.sql",
+          "n": 2,
+          "sql": "ALTER TABLE customers ADD CONSTRAINT customers_email_key UNIQUE (email)",
+          "lock": "UNKNOWN",
+          "operation": "unknown",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved",
+            "statement_understood"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.customers"
+    ],
+    "Unknown": true,
+    "Class": "one_way"
+  },
+  "public": {
+    "File": {
+      "Name": "db/tx_tier.sql",
+      "Transactional": true,
+      "SHA": "sha256:8b5198c7235ac320e4e4f2385e329725aae481e8e6819069f02ded22a2e6575a"
+    },
+    "Statements": [
+      {
+        "N": 1,
+        "Line": 1,
+        "EndLine": 1,
+        "File": "db/tx_tier.sql",
+        "SQL": "ALTER TABLE customers ADD COLUMN tier text NOT NULL",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_column_not_null_no_default",
+        "Operations": [
+          "add_column_not_null_no_default"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "ATK-001",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_tier.sql",
+          "n": 1,
+          "sql": "ALTER TABLE customers ADD COLUMN tier text NOT NULL",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "add_column_not_null_no_default",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "ATK-001",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      },
+      {
+        "N": 2,
+        "Line": 2,
+        "EndLine": 2,
+        "File": "db/tx_tier.sql",
+        "SQL": "ALTER TABLE customers ADD CONSTRAINT customers_email_key UNIQUE (email)",
+        "Err": "",
+        "Kind": "alter_table",
+        "Table": "public.customers",
+        "Operation": "add_unique",
+        "Operations": [
+          "add_unique"
+        ],
+        "Lock": "ACCESS EXCLUSIVE",
+        "Subjects": [
+          "public.customers"
+        ],
+        "Requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ],
+        "NewTable": false,
+        "Unknown": false,
+        "InTransaction": true,
+        "OneWay": false,
+        "Proof": {
+          "one_way": false,
+          "file": "db/tx_tier.sql",
+          "n": 2,
+          "sql": "ALTER TABLE customers ADD CONSTRAINT customers_email_key UNIQUE (email)",
+          "lock": "ACCESS EXCLUSIVE",
+          "operation": "add_unique",
+          "subjects": [
+            "public.customers"
+          ],
+          "requires": [
+            "read_stall_budget",
+            "write_stall_budget",
+            "ATK-005a",
+            "rows_preserved",
+            "data_preserved"
+          ]
+        }
+      }
+    ],
+    "Findings": null,
+    "NewTables": null,
+    "Subjects": [
+      "public.customers"
+    ],
+    "Unknown": false,
+    "Class": "one_way"
+  }
+}

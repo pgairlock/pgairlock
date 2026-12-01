@@ -1,0 +1,109 @@
+{
+  "manifest": {
+    "attack_params": {
+      "ATK-001": {
+        "query_ids": []
+      },
+      "ATK-003.public.orders": {
+        "cancel_in_phase": "building index",
+        "table": "public.orders"
+      },
+      "ATK-004": {},
+      "ATK-005a.public.orders": {
+        "hold_ms": 5000,
+        "table": "public.orders"
+      }
+    },
+    "attack_registry": [
+      {
+        "id": "ATK-001",
+        "version": "1"
+      },
+      {
+        "id": "ATK-003",
+        "version": "1"
+      },
+      {
+        "id": "ATK-004",
+        "version": "1"
+      },
+      {
+        "id": "ATK-005a",
+        "version": "1"
+      },
+      {
+        "id": "ATK-005b",
+        "version": "1"
+      }
+    ],
+    "attacks": [
+      {
+        "id": "ATK-001",
+        "version": "1"
+      },
+      {
+        "id": "ATK-003",
+        "version": "1"
+      },
+      {
+        "id": "ATK-004",
+        "version": "1"
+      },
+      {
+        "id": "ATK-005a",
+        "version": "1"
+      }
+    ],
+    "budgets": {
+      "read_stall_budget.public.orders": 200,
+      "write_stall_budget.public.orders": 200
+    },
+    "concurrency": 0,
+    "engine_version": "0.1.0-dev",
+    "files": [
+      {
+        "name": "db/tx_new_table.sql",
+        "role": "forward",
+        "sha": "sha256:a305352ef69ee8e6489ef54bc60d92e4bd9d5ebc027ef1360f8adfc2ccf9bf0c",
+        "transactional": true
+      }
+    ],
+    "fixture_seed": 42,
+    "golden_schema_sha": "golden-sha",
+    "qps": 0,
+    "rules": [
+      {
+        "id": "PGA001",
+        "version": "2"
+      },
+      {
+        "id": "PGA006",
+        "version": "2"
+      },
+      {
+        "id": "PGA007",
+        "version": "1"
+      },
+      {
+        "id": "PGA008",
+        "version": "1"
+      },
+      {
+        "id": "PGA009",
+        "version": "1"
+      },
+      {
+        "id": "PGA010",
+        "version": "1"
+      },
+      {
+        "id": "PGA011",
+        "version": "1"
+      }
+    ],
+    "schema": "pgairlock.manifest/v1",
+    "server_version_num": 170002,
+    "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+  },
+  "manifest_sha": "sha256:8805ae9b483a238a5b53ddc98876e51cfc6da3783df29d829b0fe82b47f0675b"
+}

@@ -1,0 +1,89 @@
+{
+  "manifest": {
+    "attack_params": {
+      "ATK-005a.public.customers": {
+        "hold_ms": 5000,
+        "table": "public.customers"
+      }
+    },
+    "attack_registry": [
+      {
+        "id": "ATK-001",
+        "version": "1"
+      },
+      {
+        "id": "ATK-003",
+        "version": "1"
+      },
+      {
+        "id": "ATK-004",
+        "version": "1"
+      },
+      {
+        "id": "ATK-005a",
+        "version": "1"
+      },
+      {
+        "id": "ATK-005b",
+        "version": "1"
+      }
+    ],
+    "attacks": [
+      {
+        "id": "ATK-005a",
+        "version": "1"
+      }
+    ],
+    "budgets": {
+      "read_stall_budget.public.customers": 200,
+      "write_stall_budget.public.customers": 200
+    },
+    "concurrency": 0,
+    "engine_version": "0.1.0-dev",
+    "files": [
+      {
+        "name": "db/tx_begin_commit.sql",
+        "role": "forward",
+        "sha": "sha256:189a8f8ff21af7dc37a3eff0058848c81b6d1adccd91319febe6269bf7d0cbe8",
+        "transactional": true
+      }
+    ],
+    "fixture_seed": 42,
+    "golden_schema_sha": "golden-sha",
+    "qps": 0,
+    "rules": [
+      {
+        "id": "PGA001",
+        "version": "2"
+      },
+      {
+        "id": "PGA006",
+        "version": "2"
+      },
+      {
+        "id": "PGA007",
+        "version": "1"
+      },
+      {
+        "id": "PGA008",
+        "version": "1"
+      },
+      {
+        "id": "PGA009",
+        "version": "1"
+      },
+      {
+        "id": "PGA010",
+        "version": "1"
+      },
+      {
+        "id": "PGA011",
+        "version": "1"
+      }
+    ],
+    "schema": "pgairlock.manifest/v1",
+    "server_version_num": 170002,
+    "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+  },
+  "manifest_sha": "sha256:74cdb061695d8c7f9be548044d036c7b1eccb3e7e05f381be6bd306d5f5730c6"
+}
