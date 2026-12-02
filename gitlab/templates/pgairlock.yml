@@ -256,7 +256,12 @@ pgairlock:
         if ((${#src[@]} > 0)); then
           "$bin" lint --json "${src[@]}" > "$out/lint.json"; rc=$?
         else
-          "$bin" lint --json -- "${files[@]}" > "$out/lint.json"; rc=$?
+          # Undo (U…) files are rollbacks, not forward migrations: lint plans each file on its
+          # own, so a DROP in an undo file would fail the job (review of #309).
+          local lintfiles=() lf
+          for lf in "${files[@]}"; do [[ "$(basename "$lf")" == U* ]] || lintfiles+=("$lf"); done
+          if ((${#lintfiles[@]} == 0)); then err "only undo (U...) files changed; nothing to rehearse"; code=2; return; fi
+          "$bin" lint --json -- "${lintfiles[@]}" > "$out/lint.json"; rc=$?
         fi
         case "$rc" in
           0 | 1)

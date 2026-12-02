@@ -236,6 +236,9 @@ printf 'CREATE TABLE u5 (id int);\n' > "$repo/migrations/V5__u.sql"; printf 'DRO
 runjob unchangedundo PGAIRLOCK_FILES="migrations/V5__u.sql"
 expect "job unchanged sibling undo is used" 1 "$(grep -c -F -- '--file migrations/V5__u.sql --undo migrations/U5__u.sql' "$jlog")"
 rm -f "$repo/migrations/V5__u.sql" "$repo/migrations/U5__u.sql"
+# Review of #309: undo files are not linted as forward migrations.
+runjob lintundo PGAIRLOCK_FILES=$'migrations/V6__t.sql\nmigrations/U6__t.sql'
+expect "job lint excludes undo files" "lint --json -- migrations/V6__t.sql" "$(grep '^lint' "$jlog")"
 runjob option PGAIRLOCK_FILES="--help"
 expect "job option-like file name: usage exit-code" 2 "$(cat "$jout/exit-code")"
 runjob undoonly PGAIRLOCK_FILES="migrations/U4__idx.sql"
