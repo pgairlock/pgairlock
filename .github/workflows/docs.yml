@@ -1,7 +1,7 @@
 name: docs
 on:
   pull_request:
-    paths: ["docs/site/**", "cmd/docsgen/**", "pkg/engine/lint/**", "pkg/engine/attack/**", "internal/cli/**", "internal/mcp/**"]
+    paths: ["docs/site/**", "cmd/docsgen/**", "pkg/engine/lint/**", "pkg/engine/attack/**", "internal/cli/**", "internal/mcp/**", "lab/gallery/**", "lab/cmd/gallery/**", "docs/gallery/**"]
   push:
     branches: [main]
 
