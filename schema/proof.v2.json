@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/proof.v2.json",
+  "title": "pgairlock Change Proof v2",
+  "description": "The Change Proof of an execution script read from a migration tool's layout. A single pgairlock file keeps writing proof.v1.json. Same as v1 except: schema, manifest_sha (of a manifest.v2.json) and change, where files is replaced by script_sha, source and segments (the same values as the manifest's) and each statement's file is the path it was written in. A *_concurrently statement that PostgreSQL refuses inside a transaction block is red when its segment is tx or its batch holds several statements (implicit transaction), checked by code. Readers of v1 only reject this document by its schema constant (intended).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "proof_digest", "manifest_sha", "label", "change", "trials", "observations",
+    "invariants", "attacks", "verdict", "warnings", "not_checked", "ai_notes", "runs"
+  ],
+  "properties": {
+    "schema": { "const": "pgairlock.proof/v2" },
+    "proof_digest": { "$ref": "proof.v1.json#/properties/proof_digest" },
+    "manifest_sha": { "description": "sha256 of the canonical manifest (manifest.v2.json) the rehearsal ran under.", "$ref": "proof.v1.json#/$defs/sha256" },
+    "label": { "$ref": "proof.v1.json#/properties/label" },
+    "evaluation": { "$ref": "proof.v1.json#/properties/evaluation" },
+    "change": { "$ref": "#/$defs/change" },
+    "trials": { "$ref": "proof.v1.json#/properties/trials" },
+    "observations": { "$ref": "proof.v1.json#/properties/observations" },
+    "invariants": { "$ref": "proof.v1.json#/properties/invariants" },
+    "attacks": { "$ref": "proof.v1.json#/properties/attacks" },
+    "verdict": { "$ref": "proof.v1.json#/properties/verdict" },
+    "warnings": { "$ref": "proof.v1.json#/properties/warnings" },
+    "not_checked": { "$ref": "proof.v1.json#/properties/not_checked" },
+    "ai_notes": { "$ref": "proof.v1.json#/properties/ai_notes" },
+    "runs": { "$ref": "proof.v1.json#/properties/runs" }
+  },
+  "if": {
+    "required": ["evaluation", "invariants"],
+    "properties": {
+      "evaluation": { "const": "lock_wait/v1" },
+      "invariants": { "contains": { "required": ["id"], "properties": { "id": { "pattern": "^(read|write)_stall_budget(\\.|$)" } } } }
+    }
+  },
+  "then": {
+    "properties": { "observations": { "contains": { "required": ["type"], "properties": { "type": { "const": "probe_lock_wait_ms" } } } } }
+  },
+  "$defs": {
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "class", "script_sha", "source", "segments", "statements"],
+      "properties": {
+        "class": { "$ref": "proof.v1.json#/$defs/change/properties/class" },
+        "id": { "$ref": "proof.v1.json#/$defs/change/properties/id" },
+        "script_sha": { "$ref": "manifest.v2.json#/properties/script_sha" },
+        "source": { "$ref": "manifest.v2.json#/$defs/source" },
+        "segments": { "$ref": "manifest.v2.json#/$defs/segments" },
+        "statements": { "$ref": "proof.v1.json#/$defs/change/properties/statements" }
+      }
+    }
+  }
+}

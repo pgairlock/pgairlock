@@ -95,11 +95,16 @@ const (
 	ClassOneWay   ChangeClass = "one_way"
 )
 
+// Change is change in proof.v1.json, or in proof.v2.json when Source is set:
+// v2 replaces files with the script (script_sha, source, segments).
 type Change struct {
-	Class      ChangeClass  `json:"class"`
-	ID         string       `json:"id"`
-	Files      []ChangeFile `json:"files"`
-	Statements []Statement  `json:"statements"`
+	Class      ChangeClass     `json:"class"`
+	ID         string          `json:"id"`
+	Files      []ChangeFile    `json:"files"`
+	ScriptSHA  string          `json:"script_sha,omitempty"`
+	Source     *Source         `json:"source,omitempty"`
+	Segments   []ScriptSegment `json:"segments,omitempty"`
+	Statements []Statement     `json:"statements"`
 }
 
 type ChangeFile struct {
@@ -283,6 +288,13 @@ func (p Proof) MarshalJSON() ([]byte, error) {
 	q.NotChecked = orEmpty(q.NotChecked)
 	q.AINotes = cloneMap(q.AINotes, func(n AINote) AINote { n.Cites = orEmpty(n.Cites); return n })
 	q.Runs = orEmpty(q.Runs)
+	if q.Schema == SchemaProofV2 {
+		// The outer change shadows the embedded one: v2 has no change.files.
+		return json.Marshal(struct {
+			plain
+			Change changeV2 `json:"change"`
+		}{q, q.Change.v2()})
+	}
 	return json.Marshal(q)
 }
 

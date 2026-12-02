@@ -9,20 +9,24 @@ import (
 )
 
 // schemaFor maps an example file name to its schema by longest name prefix,
-// e.g. "change-request-draft.json" -> "change-request.v1.json".
+// e.g. "change-request-draft.json" -> "change-request.v1.json"; a v2 schema's
+// prefix ends in -v2 ("proof-v2-red.json" -> "proof.v2.json").
 func schemaFor(t *testing.T, file string) string {
 	t.Helper()
-	best := ""
+	best, schema := "", ""
 	for _, n := range Names {
 		base := strings.TrimSuffix(n, ".v1.json")
+		if v2, ok := strings.CutSuffix(n, ".v2.json"); ok {
+			base = v2 + "-v2"
+		}
 		if strings.HasPrefix(filepath.Base(file), base) && len(base) > len(best) {
-			best = base
+			best, schema = base, n
 		}
 	}
 	if best == "" {
 		t.Fatalf("%s: no schema matches the file name prefix", file)
 	}
-	return best + ".v1.json"
+	return schema
 }
 
 func examples(t *testing.T, dir string) []string {
@@ -36,8 +40,8 @@ func examples(t *testing.T, dir string) []string {
 }
 
 func TestAllSchemasCompile(t *testing.T) {
-	if len(Names) != 8 {
-		t.Fatalf("expected 8 schemas, got %v", Names)
+	if len(Names) != 10 {
+		t.Fatalf("expected 10 schemas, got %v", Names)
 	}
 	for _, n := range Names {
 		if _, err := Compile(n); err != nil {

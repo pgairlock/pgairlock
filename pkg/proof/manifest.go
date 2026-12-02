@@ -2,11 +2,14 @@ package proof
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 )
 
-// Manifest mirrors schema/manifest.v1.json: every input that determines a
+// Manifest mirrors schema/manifest.v1.json, or manifest.v2.json for an
+// execution script read from a migration tool (Schema SchemaManifestV2: files
+// is replaced by source, segments and script_sha): every input that determines a
 // rehearsal's outcome. Clone names and timestamps are deliberately absent, so
 // the same inputs on another clone or another day give the same sha.
 type Manifest struct {
@@ -36,6 +39,10 @@ type Manifest struct {
 	// covers the whole file). Omitted when no workload file is configured, so
 	// probes-only manifests keep their sha.
 	Workload *Workload `json:"workload,omitempty"`
+	// v2 only: the tool and facts, the script description, and its binding (ScriptSHA).
+	Source    *Source         `json:"source,omitempty"`
+	Segments  []ScriptSegment `json:"segments,omitempty"`
+	ScriptSHA string          `json:"script_sha,omitempty"`
 }
 
 // Workload is the declared synthetic workload's parameters as recorded in the
@@ -135,6 +142,14 @@ func (m Manifest) normalized() Manifest {
 		return out
 	}
 	m.Files = orEmpty(m.Files)
+	if m.Schema == SchemaManifestV2 {
+		m.Files = nil
+		if m.Source != nil {
+			s := m.Source.normalized()
+			m.Source = &s
+		}
+		m.Segments = normalizedSegments(m.Segments)
+	}
 	m.Rules = sortRefs(m.Rules)
 	m.Attacks = sortRefs(m.Attacks)
 	if len(m.AttackRegistry) > 0 {
@@ -154,7 +169,18 @@ func (m Manifest) normalized() Manifest {
 // as freshly built ones.
 func (m Manifest) MarshalJSON() ([]byte, error) {
 	type plain Manifest
-	return CanonicalJSON(plain(m.normalized()))
+	n := m.normalized()
+	if n.Schema == SchemaManifestV2 {
+		b, err := json.Marshal(plain(n))
+		if err != nil {
+			return nil, err
+		}
+		if b, err = dropKey(b, "files"); err != nil {
+			return nil, err
+		}
+		return CanonicalJSON(b)
+	}
+	return CanonicalJSON(plain(n))
 }
 
 // ManifestSHA returns "sha256:<hex>" of the canonical JSON of the normalized manifest.

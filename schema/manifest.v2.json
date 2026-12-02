@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pgairlock.dev/schema/manifest.v2.json",
+  "title": "pgairlock Manifest v2",
+  "description": "The manifest of an execution script read from a migration tool's layout (pgairlock rehearse --from <tool>). A single pgairlock file keeps writing manifest.v1.json. Same as v1 except: files is replaced by source and segments, and script_sha binds the effective script. manifest_sha is computed as in v1 (canonical JSON of this document). Readers of v1 only reject this document by its schema constant (intended).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "source", "segments", "script_sha", "golden_schema_sha", "fixture_seed", "workload_sha", "qps", "concurrency",
+    "rules", "attacks", "attack_params", "budgets", "server_version_num", "engine_version"
+  ],
+  "properties": {
+    "schema": { "const": "pgairlock.manifest/v2" },
+    "source": { "$ref": "#/$defs/source" },
+    "segments": { "$ref": "#/$defs/segments" },
+    "script_sha": {
+      "description": "sha256 of the canonical JSON of {segments, tool, tool_version, driver, config, facts}: the batch text shas (resolved SQL after placeholder substitution), order, segment and batch boundaries, issuers, savepoint modes and statement origins, plus source.config and every fact, declared or not. The engine recomputes it from the migrations before a bound rehearsal and refuses a mismatch.",
+      "$ref": "manifest.v1.json#/$defs/sha256"
+    },
+    "golden_schema_sha": { "$ref": "manifest.v1.json#/properties/golden_schema_sha" },
+    "fixture_seed": { "$ref": "manifest.v1.json#/properties/fixture_seed" },
+    "workload_sha": { "$ref": "manifest.v1.json#/properties/workload_sha" },
+    "qps": { "$ref": "manifest.v1.json#/properties/qps" },
+    "concurrency": { "$ref": "manifest.v1.json#/properties/concurrency" },
+    "rules": { "$ref": "manifest.v1.json#/properties/rules" },
+    "attacks": { "$ref": "manifest.v1.json#/properties/attacks" },
+    "attack_registry": { "$ref": "manifest.v1.json#/properties/attack_registry" },
+    "attack_params": { "$ref": "manifest.v1.json#/properties/attack_params" },
+    "budgets": { "$ref": "manifest.v1.json#/properties/budgets" },
+    "server_version_num": { "$ref": "manifest.v1.json#/properties/server_version_num" },
+    "engine_version": { "$ref": "manifest.v1.json#/properties/engine_version" },
+    "expected_transformations": { "$ref": "manifest.v1.json#/properties/expected_transformations" },
+    "workload": { "$ref": "manifest.v1.json#/properties/workload" }
+  },
+  "$defs": {
+    "source": {
+      "description": "The migration tool and every fact that decides how it runs the script.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "tool_version", "version_source", "config", "files", "pending", "facts"],
+      "properties": {
+        "tool": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "tool_version": { "type": "string", "minLength": 1 },
+        "version_source": { "description": "Where tool_version came from: flag (--tool-version) or the path of the lockfile it was read from.", "type": "string", "minLength": 1 },
+        "driver": { "description": "Database driver, when the tool has a choice (absent otherwise).", "type": "string", "minLength": 1 },
+        "config": { "description": "Resolved options that affect semantics (for Flyway: locations, group, mixed, executeInTransaction, postgresql.transactional.lock, placeholders.<name>, …).", "type": "object", "additionalProperties": { "type": "string" } },
+        "files": {
+          "description": "Every file the adapter read, sorted by path (slash-separated, relative to --dir).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "sha": { "description": "sha256 of the file bytes.", "$ref": "manifest.v1.json#/$defs/sha256" }
+            }
+          }
+        },
+        "pending": { "description": "Migration ids in execution order.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "facts": {
+          "description": "Semantics the rehearsal does not establish by itself. kind declared: the user declared it (a required source_semantics_declared invariant, never verified: the proof is at best amber). kind unreproduced: the tool does it and pgairlock does not reproduce it (amber, or red when the outcome is known: Flyway's flyway.postgresql.transactional.lock with CREATE INDEX CONCURRENTLY breaks tool_runner_completes). Any other kind is unknown to code (amber).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "name", "detail"],
+            "properties": {
+              "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "name": { "type": "string", "minLength": 1, "pattern": "^[^@]+$" },
+              "migration": { "type": "string", "minLength": 1 },
+              "path": { "type": "string", "minLength": 1 },
+              "detail": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "segments": {
+      "description": "The execution script in order. Each segment commits before the next starts; tx: the tool sends BEGIN before its batches and COMMIT after them. Each batch is exactly one simple-protocol call (several statements in one call outside a tx segment run as one implicit transaction).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tx", "savepoints", "batches"],
+        "properties": {
+          "tx": { "type": "boolean" },
+          "savepoints": { "description": "per_migration: the tool sends SAVEPOINT / RELEASE SAVEPOINT around each migration (tx segments only).", "enum": ["none", "per_migration"] },
+          "batches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["issuer", "sha", "statements"],
+              "properties": {
+                "issuer": { "description": "migration: written in a migration. tool: sent by the tool's runner itself (excluded from lint findings, executed and planned).", "enum": ["migration", "tool"] },
+                "sha": { "description": "sha256 of the batch text exactly as sent.", "$ref": "manifest.v1.json#/$defs/sha256" },
+                "statements": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["n", "origin"],
+                    "properties": {
+                      "n": { "description": "Position in the script (proof change.statements[].n).", "type": "integer", "minimum": 1 },
+                      "origin": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["path", "line", "migration"],
+                        "properties": {
+                          "path": { "type": "string" },
+                          "line": { "type": "integer", "minimum": 0 },
+                          "migration": { "type": "string" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

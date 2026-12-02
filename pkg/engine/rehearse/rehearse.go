@@ -17,11 +17,11 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules" // register lint rules
 	"github.com/pgairlock/pgairlock/pkg/engine/load"
-	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/probe"
 	"github.com/pgairlock/pgairlock/pkg/engine/script"
+	"github.com/pgairlock/pgairlock/pkg/engine/source"
 	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
@@ -86,6 +86,11 @@ type Options struct {
 	// (from Manifest, possibly with budgets overlaid by the state store). Its
 	// files and golden schema must match; its sha is the proof's manifest_sha.
 	Manifest *proof.Manifest
+	// Source, when set, is an execution script read from a migration tool's
+	// layout (pkg/engine/source). It is rehearsed instead of Forward (which
+	// stays empty; no undo) and written as manifest and proof v2, with its
+	// facts as required invariants (sourceFacts).
+	Source *source.Result
 	// Transformations are the change request's declared expected data
 	// transformations (part of the manifest).
 	Transformations []proof.Transformation
@@ -181,6 +186,8 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		p       proof.Proof
 		env     attack.Env
 		planned planned
+		// required invariants of the migration source's facts
+		factInvariants []proof.Invariant
 	)
 	// Every clone operation, trial and attack runs as a step of one lease:
 	// validated under the fencing token, heartbeating while it runs.
@@ -195,15 +202,27 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		if err != nil {
 			return err
 		}
-		pl = plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
+		if pl, undo, err = o.buildPlan(popts); err != nil {
+			return err
+		}
 		r.plan = pl
-		if o.Undo != nil {
-			u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
-			undo = &u
+		// A bound manifest must describe this script before anything runs.
+		if o.Manifest != nil {
+			if err := checkScript(*o.Manifest, o.Source); err != nil {
+				return err
+			}
 		}
 
 		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label, Evaluation: proof.EvalLockWaitV1,
 			Change: proof.Change{Class: pl.ChangeClass(undo), ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
+		if o.Source != nil {
+			src, segs, sha, err := describeScript(*o.Source)
+			if err != nil {
+				return err
+			}
+			p.Schema, p.Change.Files = proof.SchemaProofV2, nil
+			p.Change.Source, p.Change.Segments, p.Change.ScriptSHA = &src, segs, sha
+		}
 		for _, s := range pl.Statements {
 			if len(s.Subjects) > 0 {
 				p.Change.Statements = append(p.Change.Statements, s.Proof())
@@ -213,11 +232,16 @@ func Run(ctx context.Context, o Options) (Result, error) {
 				if s.Err != "" {
 					why = fmt.Sprintf("statement %d does not parse: %s", s.N, s.Err)
 				}
-				r.b.add(proof.Observation{Type: "plan_unknown_statement", Subject: pl.File.Name, ScheduledAt: attack.Ts(time.Now()),
+				subject, what := pl.File.Name, fmt.Sprintf("statement %d (line %d)", s.N, s.Line)
+				if o.Source != nil { // a script names where the statement was written (M-AC5)
+					subject, what = s.File, fmt.Sprintf("statement %d (%s:%d)", s.N, s.File, s.Line)
+				}
+				r.b.add(proof.Observation{Type: "plan_unknown_statement", Subject: subject, ScheduledAt: attack.Ts(time.Now()),
 					StartedAt: attack.Ts(time.Now()), SHA: attack.SHA(s.SQL), Error: why})
-				p.NotChecked = append(p.NotChecked, proof.NotChecked{What: fmt.Sprintf("statement %d (line %d)", s.N, s.Line), Why: why})
+				p.NotChecked = append(p.NotChecked, proof.NotChecked{What: what, Why: why})
 			}
 		}
+		factInvariants = r.sourceFacts()
 
 		env = r.env(undo, true)
 		planned = planAttacks(pl, env)
@@ -231,7 +255,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		}
 		p.Trials = []proof.Trial{perf, corr}
 		if o.Manifest != nil {
-			if err := checkBinding(*o.Manifest, pl, undo, r.goldenSHA, o.Transformations, o.Workload); err != nil {
+			if err := checkBinding(*o.Manifest, o.Source, pl, undo, r.goldenSHA, o.Transformations, o.Workload); err != nil {
 				return err
 			}
 		}
@@ -257,7 +281,11 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: id, Why: "required by the plan but not implemented in this engine version; the proof cannot be green"})
 	}
 
-	p.Invariants = r.invariants(p.Attacks)
+	p.Invariants = append(r.invariants(p.Attacks), factInvariants...)
+	if o.Source != nil {
+		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: o.Source.Source.Tool + " history table writes",
+			Why: "pgairlock does not write the tool's schema history table; one row in a small table, it does not change the outcome of a migration (informational)"})
+	}
 	p.Observations = r.b.obs
 	if !r.replayed {
 		p.NotChecked = append(p.NotChecked, proof.NotChecked{What: "application workload replay (not run in v0.1)", Why: "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"})
@@ -466,6 +494,12 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 	if o.Workload != nil {
 		m.QPS, m.Concurrency = o.Workload.OfferedQPS, o.Workload.Concurrency
 	}
+	if o.Source != nil {
+		// describeScript cannot fail here: buildPlan already described the script.
+		src, segs, sha, _ := describeScript(*o.Source)
+		m.Schema, m.Files = proof.SchemaManifestV2, nil
+		m.Source, m.Segments, m.ScriptSHA = &src, segs, sha
+	}
 	return m
 }
 
@@ -545,8 +579,15 @@ func changedColumns(ts []proof.Transformation, table string, maps []colMap) []co
 	})
 }
 
-// checkBinding refuses a bound manifest whose files or golden schema differ from what is rehearsed.
-func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string, decl []proof.Transformation, wl *workload.Config) error {
+// checkBinding refuses a bound manifest whose files (or, for a migration
+// source src, whose script: checkScript) or golden schema differ from what is rehearsed.
+func checkBinding(m proof.Manifest, src *source.Result, pl plan.Plan, undo *plan.Plan, golden string, decl []proof.Transformation, wl *workload.Config) error {
+	if err := checkScript(m, src); err != nil {
+		return err
+	}
+	if src != nil {
+		return checkInputs(m, golden, decl, wl)
+	}
 	want := []proof.ManifestFile{{Name: pl.File.Name, Role: proof.RoleForward, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}
 	if undo != nil {
 		want = append(want, proof.ManifestFile{Name: undo.File.Name, Role: proof.RoleUndo, Transactional: undo.File.Transactional, SHA: undo.File.SHA})
@@ -554,6 +595,11 @@ func checkBinding(m proof.Manifest, pl plan.Plan, undo *plan.Plan, golden string
 	if !slices.Equal(m.Files, want) {
 		return fmt.Errorf("rehearse: manifest files %v do not match the rehearsed files %v", m.Files, want)
 	}
+	return checkInputs(m, golden, decl, wl)
+}
+
+// checkInputs refuses a bound manifest whose golden schema, declarations or workload differ.
+func checkInputs(m proof.Manifest, golden string, decl []proof.Transformation, wl *workload.Config) error {
 	if m.GoldenSchemaSHA != golden {
 		return fmt.Errorf("rehearse: golden schema changed since the manifest was computed (%s, now %s)", m.GoldenSchemaSHA, golden)
 	}
@@ -594,12 +640,10 @@ func Manifest(ctx context.Context, o Options) (proof.Manifest, error) {
 		if err != nil {
 			return err
 		}
-		pl = plan.BuildWith(parse.ParseFile(o.Forward.Name, o.Forward.SQL), popts)
-		r.plan = pl
-		if o.Undo != nil {
-			u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
-			undo = &u
+		if pl, undo, err = o.buildPlan(popts); err != nil {
+			return err
 		}
+		r.plan = pl
 		cfg, drop, _, err := r.newClone(ctx, "manifest")
 		if err != nil {
 			return fmt.Errorf("rehearse: manifest clone: %w", err)
@@ -1029,6 +1073,11 @@ func (r *run) recordMigration(t *proof.Trial, m attack.Migration) {
 		return
 	}
 	t.MigrationError = fmt.Sprintf("statement %d failed: SQLSTATE %s: %s", m.Statement, m.SQLState, m.Error)
+	if st := r.o.Source; st != nil && m.Statement > 0 && m.Statement <= len(st.Script.Statements()) {
+		// A script names where the failing statement was written (M-AC5).
+		o := st.Script.Statements()[m.Statement-1].Origin
+		t.MigrationError = fmt.Sprintf("statement %d (migration %s, %s:%d) failed: SQLSTATE %s: %s", m.Statement, o.Migration, o.Path, o.Line, m.SQLState, m.Error)
+	}
 	r.b.add(proof.Observation{Type: "migration_failed", Subject: r.plan.File.Name, Value: attack.Num(float64(m.Statement)),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: r.plan.File.SHA, Error: t.MigrationError})
 }

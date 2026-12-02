@@ -18,6 +18,8 @@ const schemas = [
   "change-request.v1.json",
   "envelope.v1.json",
   "manifest.v1.json",
+  "proof.v2.json",
+  "manifest.v2.json",
 ];
 const examples = ["red", "amber", "green"].map((v) => `proof-${v}.json`);
 

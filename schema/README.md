@@ -1,4 +1,4 @@
-# JSON Schemas (v1)
+# JSON Schemas (v1, and v2 of the manifest and the proof)
 
 These files are pgairlock's public contract (JSON Schema draft 2020-12). Go types in `pkg/proof` and `internal/envelope` mirror them; the `schema` Go package embeds them and validates documents (`schema.Validate("proof.v1.json", b)`).
 
@@ -7,6 +7,7 @@ These files are pgairlock's public contract (JSON Schema draft 2020-12). Go type
 | `proof.v1.json` | The **Change Proof**: the change, the trials run on clones, numbered observations, invariants, attacks, the verdict, warnings, what was not checked, AI notes and model runs. Labelled "evidence from this workload on this clone": not a production guarantee. |
 | `observation.v1.json` | One numbered measurement (`O-<n>`): type, probe (`read`/`write`), subject, value (kept as its JSON literal, exact above 2^53), whether the value is only a lower bound, timestamps, the sha of the raw samples, and an `error` when the probe failed. |
 | `manifest.v1.json` | Every input that decides a rehearsal's outcome: migration files (bytes sha, role, transactional flag), golden schema sha, fixture seed, workload sha, QPS, concurrency, rules and attacks used (id + version), attack parameters, budgets, `server_version_num`, engine version, and the declared `expected_transformations` (omitted when none). No clone names, no timestamps. |
+| `manifest.v2.json`, `proof.v2.json` | The manifest and the proof of an **execution script** read from a migration tool's layout (`--from <tool>`, spec `2026-12-01-migration-sources`). A single pgairlock file keeps writing v1, byte for byte. v2 replaces `files` with `source` (tool, version and where it came from, resolved semantic `config`, files read with sha256, `pending` migration ids, `facts`), `segments` (each `tx` or not, `savepoints`, batches with `issuer` and the sha of the text sent, statements with their number and origin `path`, `line`, `migration`) and `script_sha`. Everything else is the v1 definition, by reference. |
 | `attack-params.v1.json` | Parameters of one attack: a flat object of snake_case keys with scalar or array-of-scalar values. |
 | `change-request.v1.json` | A proposed migration, its author (user or token) and its lifecycle status (`draft` → `linted` → `rehearsed_*` → `approved` / `approved_with_exception` / `rejected` → `deployed`, or `stale`), and its optional declared `expected_transformations` (`row_count_delta`, `column_changed`, `column_dropped`). |
 | `plan.v1.json` | The data inside `pgairlock plan --json`: file, transaction mode, statements (operation, lock, subjects, requirements, unknown flag, SQL), and findings. Compound operations use `+`; no modeled lock is `""`. The CLI does not expose the engine one-way marker or per-statement unknown reasons. |
@@ -18,11 +19,12 @@ These files are pgairlock's public contract (JSON Schema draft 2020-12). Go type
 
 - **Canonical JSON**: object keys sorted, no insignificant whitespace, no HTML escaping, numbers as encoded by Go's `encoding/json`. Lists are always `[]`, never `null`. Attack parameter numbers, observation values, `offered_qps`, `completed_qps` and `cost_usd` keep their JSON literal (integers above 2^53 are not rounded); observation values are compared exactly.
 - **`manifest_sha`** = `sha256:` + hex sha256 of the canonical manifest. Rules and attacks are sorted by id, then version, before hashing; files keep execution order. Any edit to a migration file changes it, which makes an earlier proof `stale`.
+- **`script_sha`** (v2) = `sha256:` + hex sha256 of the canonical JSON of `{segments, tool, tool_version, driver, config, facts}`: the resolved SQL of every batch (by its sha), order, segment and batch boundaries, issuers, savepoint modes, statement origins, `source.config` and every fact or declaration. A bound rehearsal recomputes it from the migrations before anything runs and refuses a mismatch (and a v1 manifest for a script, or a v2 manifest for a file).
 - **`proof_digest`** = `sha256:` + hex sha256 of the canonical proof with the `proof_digest` field removed. An approval binds to this value.
 
 ## Versioning
 
-Within v1, changes are **additive only**: new optional fields. A new enum value (verdict, status, origin, lock, role) is not additive, because consumers branch on these values. Never remove or rename a field, never make an optional field required, never change a field's meaning or type, and never change how a fingerprint is computed. Anything else is a new major version (`*.v2.json`, `pgairlock.proof/v2`) living next to v1. Changing these files needs a maintainer's agreement first (see `AGENTS.md`).
+Within v1, changes are **additive only**: new optional fields. A new enum value (verdict, status, origin, lock, role) is not additive, because consumers branch on these values. Never remove or rename a field, never make an optional field required, never change a field's meaning or type, and never change how a fingerprint is computed. Anything else is a new major version (`*.v2.json`, `pgairlock.proof/v2`) living next to v1. `manifest.v2.json` and `proof.v2.json` are such versions: they `$ref` the v1 definitions they keep, so v1 files and v1 output stay unchanged; readers of this version accept both (`schema.ProofSchemaFor`), an older reader rejects v2 by its `schema` constant (intended). Changing these files needs a maintainer's agreement first (see `AGENTS.md`).
 
 ## Verdict rules
 
@@ -38,6 +40,8 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - a `held` attack's evidence, or any applicable observation it does not cite, fails the predicate (or the declared budget) of the invariant the attack names, when that invariant is required or not declared;
 - a trial reports `migration_completed: true` together with a `migration_error` (contradictory; the schema also rejects it);
 - a `*_concurrently` statement that PostgreSQL refuses inside a transaction block (`create_index_concurrently`, `drop_index_concurrently`, `reindex_concurrently`, `detach_partition_concurrently`, and any unknown `*_concurrently` form, fail closed) runs in a `transactional` file (`statements[].file`), or names a repeated file name of which any copy is `transactional`. `refresh_materialized_view_concurrently` is allowed in a transaction block. JSON Schema cannot cross-reference files, so only code checks this;
+- in a v2 proof, such a `*_concurrently` statement runs in a `tx` segment, or in a batch of several statements outside one (the implicit transaction of one simple-protocol call): judged on `change.segments`, which v2 has instead of `transactional` files;
+- a required `tool_runner_completes.<fact>@<migration>` invariant has a `tool_runner_hang` observation of its subject, cited or not: the tool's runner is known never to finish that migration. Flyway (`postgresql.transactional.lock=true`, the default) with `CREATE INDEX CONCURRENTLY` in a non-transactional migration, verified with Flyway 13.13.0; the reason names the fix `flyway.postgresql.transactional.lock=false`;
 - a known concurrent statement declares a lock other than the strongest one it takes: `EXCLUSIVE` for `refresh_materialized_view_concurrently`, `ACCESS EXCLUSIVE` for `detach_partition_concurrently` (on the partition; the parent gets `SHARE UPDATE EXCLUSIVE`), `SHARE UPDATE EXCLUSIVE` for the others.
 
 **Amber** when the proof is not red and any of these holds:
@@ -58,7 +62,9 @@ The verdict is computed by code (`proof.ComputeVerdict`) from the observations. 
 - a `broke` attack on an optional invariant that no statement requires. A broken attack is **never green**: its evidence must be present and usable and is run through the named invariant's check (predicate, or the declared budget). Evidence that confirms the break, contradicts it (the check holds), or does not measure the invariant (wrong type, probe or subject) is reported, and the proof is at least amber. A `broke` attack that cites no evidence, or a missing, failed or unusable observation, is amber for the same reason;
 - a statement names no file, or a file that is not in `change.files`;
 - a `*_concurrently` statement declares lock `UNKNOWN`, or its form is not known to code (its lock is unverified);
-- no trial was run, or no required invariant was checked.
+- no trial was run, or no required invariant was checked;
+- (v2) a source fact: a `declared` fact's required `source_semantics_declared.<subject>` invariant and an `unreproduced` fact's `source_semantics_unreproduced.<subject>` are never verified, whatever their status; a fact not covered by a required invariant of a kind its kind allows, or a fact of an unknown kind, is amber too (`<subject>` is the fact name, then `@` and the migration id when it applies to one). Each fact has a `source_fact` observation;
+- (v2) a statement does not appear exactly once in `change.segments`, or names a file other than the origin path the script runs it from; the proof has no `source`.
 
 **Green** otherwise.
 
