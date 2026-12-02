@@ -32,11 +32,17 @@ jobs:
       - run: go test -race -count=1 ./...
 
   integration:
-    name: integration (postgres 17)
+    # One job per supported major (README: 14 to 18); a failure names the version in the job name.
+    # The ruleset requires the aggregate `integration (all versions)` below, not each version.
+    name: integration (postgres ${{ matrix.postgres }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # report every version, not only the first failure
+      matrix:
+        postgres: ["14", "15", "16", "17", "18"]
     services:
       postgres:
-        image: postgres:17
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: lab
         ports: ["5432:5432"]
@@ -51,6 +57,21 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -tags integration -count=1 -p 1 ./...
+
+  integration-all:
+    # The single required check for the matrix: green only when every version passed.
+    # always(): a failed or cancelled version must turn this red, not skip it (a skipped required check would pass).
+    name: integration (all versions)
+    if: ${{ always() }}
+    needs: integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: every postgres version passed
+        env:
+          RESULT: ${{ needs.integration.result }}
+        run: |
+          echo "integration matrix: $RESULT"
+          test "$RESULT" = success
 
   spike:
     # Informational only: timing assertions depend on runner load. Not a required check.

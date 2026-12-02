@@ -193,9 +193,11 @@ func hostLoad(a *pgx.Conn) (busy, total int64, loadavg string) {
 	return busy, total, strings.TrimSpace(loadavg)
 }
 
-func ioCounters(a *pgx.Conn) (reads, writes int64) {
-	_ = a.QueryRow(context.Background(), "SELECT coalesce(sum(reads), 0)::bigint, coalesce(sum(writes), 0)::bigint FROM pg_stat_io").Scan(&reads, &writes)
-	return reads, writes
+// ioCounters is a load diagnostic only. pg_stat_io exists from PostgreSQL 16;
+// on 14 and 15 ok is false and the log says so instead of printing zeros.
+func ioCounters(a *pgx.Conn) (reads, writes int64, ok bool) {
+	err := a.QueryRow(context.Background(), "SELECT coalesce(sum(reads), 0)::bigint, coalesce(sum(writes), 0)::bigint FROM pg_stat_io").Scan(&reads, &writes)
+	return reads, writes, err == nil
 }
 
 // L-AC2: CREATE INDEX CONCURRENTLY rehearsed three times on fresh clones while
@@ -226,20 +228,24 @@ func TestRehearse_ConcurrentIndexHoldsUnderLoad(t *testing.T) {
 	for run := 1; run <= 3; run++ {
 		t.Run(fmt.Sprintf("run_%d", run), func(t *testing.T) {
 			b0, t0, _ := hostLoad(a)
-			r0, w0 := ioCounters(a)
+			r0, w0, io0 := ioCounters(a)
 			g := startLoad(t, lcfg, workers)
 			start := time.Now()
 			p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
 			took := time.Since(start)
 			g.Stop()
 			b1, t1, la := hostLoad(a)
-			r1, w1 := ioCounters(a)
+			r1, w1, io1 := ioCounters(a)
+			io := "n/a (pg_stat_io needs PostgreSQL 16)"
+			if io0 && io1 {
+				io = fmt.Sprintf("reads +%d writes +%d", r1-r0, w1-w0)
+			}
 			cpu := "n/a"
 			if t1 > t0 {
 				cpu = fmt.Sprintf("%.0f%%", 100*float64(b1-b0)/float64(t1-t0))
 			}
-			t.Logf("load: %d workers, %d statements (%d errors) in %v; server CPU busy %s, loadavg %q; pg_stat_io reads +%d writes +%d",
-				workers, g.queries.Load(), g.errs.Load(), took.Round(time.Millisecond), cpu, la, r1-r0, w1-w0)
+			t.Logf("load: %d workers, %d statements (%d errors) in %v; server CPU busy %s, loadavg %q; pg_stat_io %s",
+				workers, g.queries.Load(), g.errs.Load(), took.Round(time.Millisecond), cpu, la, io)
 
 			lockWaitEvidence(t, p)
 			obs := obsIndex(p)

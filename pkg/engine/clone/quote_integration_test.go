@@ -55,9 +55,10 @@ func newHostileNames() hostileNames {
 
 var (
 	quotedIdent = `"(?:[^"]|"")+"`
-	// The only lab statements the clone code may send: fixed templates with quoted identifiers.
+	// The only lab statements the clone code may send: fixed templates with quoted identifiers
+	// (no STRATEGY clause on PostgreSQL 14, which has no such option).
 	cloneTemplates = []*regexp.Regexp{
-		regexp.MustCompile(`\A` + `CREATE DATABASE ` + quotedIdent + ` TEMPLATE ` + quotedIdent + ` STRATEGY FILE_COPY\z`),
+		regexp.MustCompile(`\A` + `CREATE DATABASE ` + quotedIdent + ` TEMPLATE ` + quotedIdent + `( STRATEGY FILE_COPY)?\z`),
 		regexp.MustCompile(`\A` + `DROP DATABASE IF EXISTS ` + quotedIdent + `( WITH \(FORCE\))?\z`),
 	}
 )

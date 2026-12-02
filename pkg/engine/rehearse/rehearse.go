@@ -860,8 +860,7 @@ func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.C
 	// The work copy is made from the reference inside a lease step; the
 	// reference is the clone recorded under the lease.
 	if err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
-		if _, err := lab.Exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
-			pgx.Identifier{workName}.Sanitize(), pgx.Identifier{name}.Sanitize())); err != nil {
+		if _, err := lab.Exec(ctx, clone.CreateDatabaseSQL(lab, workName, name)); err != nil {
 			return fmt.Errorf("rehearse: twin %s: %w", workName, err)
 		}
 		return prepareClone(ctx, lab, workName, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)

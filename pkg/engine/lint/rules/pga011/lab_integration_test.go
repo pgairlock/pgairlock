@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func TestPG17ValidatedCheckSkipsScan(t *testing.T) {
+// The scan elision PGA011's advice relies on (PostgreSQL 12+) holds on every
+// supported major, 14 to 18.
+func TestValidatedCheckSkipsScan(t *testing.T) {
 	dsn := os.Getenv("PGAIRLOCK_TEST_DSN")
 	if dsn == "" {
 		t.Skip("PGAIRLOCK_TEST_DSN required")
@@ -42,8 +44,8 @@ func TestPG17ValidatedCheckSkipsScan(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version/10000 != 17 {
-		t.Fatalf("need PG17, got %d", version)
+	if major := version / 10000; major < 14 || major > 18 {
+		t.Fatalf("need a supported PostgreSQL (14 to 18), got %d", version)
 	}
 	// Temporary objects are session-local and cleaned even on assertion failure.
 	exec("SET client_min_messages = debug1; CREATE TEMP TABLE pga011_lab(id int); INSERT INTO pga011_lab SELECT generate_series(1,1000)")

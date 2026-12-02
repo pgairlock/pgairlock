@@ -88,7 +88,7 @@ From source (Go 1.27+): `go build -o bin/pgairlock ./cmd/pgairlock`. `scripts/bu
 
 ## 60-second demo
 
-Needs Docker and the `pgairlock` binary. From a clone of this repository (the demo migrations are in [`docs/demo/`](docs/demo/)):
+Needs Docker and the `pgairlock` binary. The lab may run PostgreSQL 14, 15, 16, 17 or 18 (the supported range; the demo uses 17). From a clone of this repository (the demo migrations are in [`docs/demo/`](docs/demo/)):
 
 ```sh
 # 1. The lab: a local Postgres only pgairlock talks to (127.0.0.1:55432 is the default lab port).
@@ -256,7 +256,7 @@ Details and the tests behind each claim: [security-notes.md](security-notes.md).
 
 ## Status and limitations
 
-Early (v0.2.x). A proof is **evidence from this workload on this clone**, not a guarantee about production. Stall budgets are measured on the probe series; a declared `--workload` is recorded in the manifest and replayed synthetically during the performance trial (observations only, not production traffic), and locks come from the plan, not from `pg_locks` during the run. See [v0.2.0 release notes](.github/release-notes/v0.2.0.md#limitations-in-v020) and [v0.1.0 limitations](.github/release-notes/v0.1.0.md#limitations-in-v01).
+Early (v0.2.x). **Supported PostgreSQL: 14 to 18.** CI runs the integration suite on each of the five majors; `pgairlock doctor` warns outside that range. A proof is **evidence from this workload on this clone**, not a guarantee about production. Stall budgets are measured on the probe series; a declared `--workload` is recorded in the manifest and replayed synthetically during the performance trial (observations only, not production traffic), and locks come from the plan, not from `pg_locks` during the run. See [v0.2.0 release notes](.github/release-notes/v0.2.0.md#limitations-in-v020) and [v0.1.0 limitations](.github/release-notes/v0.1.0.md#limitations-in-v01).
 
 ## Contributing
 

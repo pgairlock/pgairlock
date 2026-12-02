@@ -617,8 +617,7 @@ func (l *Lease) CreateClone(ctx context.Context, template, name string) (Clone, 
 			return err
 		}
 		start := time.Now()
-		if _, err := lab.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+
-			pgx.Identifier{template}.Sanitize()+" STRATEGY FILE_COPY"); err != nil {
+		if _, err := lab.Exec(ctx, CreateDatabaseSQL(lab, name, template)); err != nil {
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "42P04" {
 				// A non-cooperating creator won: relinquish the intent, never
