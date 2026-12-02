@@ -78,6 +78,10 @@ INSERT INTO flyway_schema_history VALUES
 	if err != nil || !h.Missing || len(h.Flyway) > 0 {
 		t.Errorf("without a history table: %+v, %v; want Missing", h, err)
 	}
+	// The golden template's public schema has tables: Flyway would refuse it (review of #305).
+	if !h.NonEmptySchema {
+		t.Errorf("golden template without a history table: NonEmptySchema = false, want true")
+	}
 	// Not a lab template: refused by the clone protocol, nothing is left.
 	if _, err := rehearse.ReadHistory(ctx, a, "postgres", table, nil); err == nil {
 		t.Error("reading from a database that is not a lab template: want an error")

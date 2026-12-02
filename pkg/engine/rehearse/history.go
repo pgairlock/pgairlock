@@ -74,7 +74,25 @@ func readFlyway(ctx context.Context, c *pgx.Conn, h *source.History) error {
 	}
 	if !exists {
 		h.Missing = true
-		return nil
+		// Flyway's PostgreSQLSchema.doEmpty at flyway-13.13.0: tables, views,
+		// sequences, TOAST, non-array/composite types and functions that no
+		// extension owns (review of #305).
+		err := tx.QueryRow(ctx, `SELECT EXISTS (
+    SELECT c.oid FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_catalog.pg_depend d ON d.objid = c.oid AND d.deptype = 'e'
+    WHERE n.nspname = $1 AND d.objid IS NULL AND c.relkind IN ('r', 'v', 'S', 't')
+  UNION ALL
+    SELECT t.oid FROM pg_catalog.pg_type t
+    JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_catalog.pg_depend d ON d.objid = t.oid AND d.deptype = 'e'
+    WHERE n.nspname = $1 AND d.objid IS NULL AND t.typcategory NOT IN ('A', 'C')
+  UNION ALL
+    SELECT p.oid FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    LEFT JOIN pg_catalog.pg_depend d ON d.objid = p.oid AND d.deptype = 'e'
+    WHERE n.nspname = $1 AND d.objid IS NULL)`, h.Table.Schema).Scan(&h.NonEmptySchema)
+		return err
 	}
 	rows, err := tx.Query(ctx, "SELECT installed_rank, coalesce(version, ''), description, type, script, checksum, success FROM "+ident+" ORDER BY installed_rank")
 	if err != nil {

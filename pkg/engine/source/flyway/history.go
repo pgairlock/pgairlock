@@ -55,8 +55,15 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 		return nil, source.Errorf("", 0, "--pending history: the history was not read (internal error: no history supplied)")
 	}
 	all, err := selectPending(migs, source.Pending{})
-	if err != nil || h.Missing {
-		return all, err
+	if err != nil {
+		return nil, err
+	}
+	if h.Missing && h.NonEmptySchema {
+		// Flyway 13.13.0 (baselineOnMigrate off): NON_EMPTY_SCHEMA_WITHOUT_SCHEMA_HISTORY_TABLE (review of #305).
+		return nil, source.Errorf("", 0, "Flyway refuses to migrate: found non-empty schema %q but no schema history table %s; baseline the database first", h.Table.Schema, h.Table)
+	}
+	if h.Missing {
+		return all, nil
 	}
 	resolvedV := map[string]migration{}
 	resolvedR := map[string]migration{}

@@ -101,7 +101,10 @@ func (h HistoryTable) String() string { return h.Schema + "." + h.Table }
 type History struct {
 	Table   HistoryTable
 	Missing bool // the table does not exist: nothing is applied
-	Flyway  []FlywayApplied
+	// NonEmptySchema: with Missing, the history table's schema already holds
+	// objects (Flyway refuses such a database unless it is baselined).
+	NonEmptySchema bool
+	Flyway         []FlywayApplied
 }
 
 // FlywayApplied is one row of flyway_schema_history.

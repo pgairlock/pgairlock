@@ -92,6 +92,10 @@ func TestFlywayHistory_OnlyNewerVersions(t *testing.T) {
 	wantPending(t, dir, applied(rowV1, rowV2, rowView))
 	// A missing history table: nothing is applied.
 	wantPending(t, dir, &source.History{Missing: true}, "1", "2", "R:view")
+	// Review of #305: Flyway 13.13.0 refuses a non-empty schema without a history
+	// table (baselineOnMigrate is off): NON_EMPTY_SCHEMA_WITHOUT_SCHEMA_HISTORY_TABLE.
+	_, err := loadHistory(t, dir, &source.History{Missing: true, NonEmptySchema: true})
+	wantSemanticsError(t, err, "", "non-empty schema")
 }
 
 // Repeatables are pending when the latest applied row's checksum matches
