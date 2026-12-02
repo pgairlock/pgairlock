@@ -44,7 +44,7 @@ bad="$(jq -r --argjson override "$n" '[.statusCheckRollup[] | select((.conclusio
       | select(($override > 0 and ((.name // .context) | test("^(ai-review|ai-review prepare|claude-review)$"))) | not)] | length' <<<"$j")"
 [[ "$bad" == "0" ]] || { echo "refuse: $bad check(s) not green"; exit 1; }
 # The main ruleset requires the same checks on pull_request and merge_group; this list fails fast before enqueueing.
-required=("build + unit" "integration (postgres 17)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
+required=("build + unit" "integration (all versions)" "private-check" "gitleaks" "govulncheck" "harness (hooks + agents)" "conventional PR title" "codeql (go)")
 for c in "${required[@]}"; do
   ok="$(jq --arg c "$c" '[.statusCheckRollup[] | select((.name // .context) == $c) | select((.conclusion // .state) == "SUCCESS")] | length' <<<"$j")"
   (( ok >= 1 )) || { echo "refuse: required check missing or not green: $c"; exit 1; }

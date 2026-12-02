@@ -43,7 +43,7 @@ type Clone struct {
 }
 
 // CreateFromTemplate takes the clone lease on admin and creates database name
-// from template with STRATEGY FILE_COPY. admin must be connected to the
+// from template with STRATEGY FILE_COPY (see CreateDatabaseSQL). admin must be connected to the
 // maintenance database (postgres). The lease stays held by the admin session,
 // bound to name, until Drop(name) on the same session. The template must be
 // marked datistemplate and disallow connections. Connection registration must
@@ -69,9 +69,7 @@ func CreateFromTemplate(ctx context.Context, admin *pgx.Conn, template, name str
 	}
 	defer unlock()
 	start := time.Now()
-	sql := fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s STRATEGY FILE_COPY",
-		pgx.Identifier{name}.Sanitize(), pgx.Identifier{template}.Sanitize())
-	if _, err := admin.Exec(ctx, sql); err != nil {
+	if _, err := admin.Exec(ctx, CreateDatabaseSQL(admin, name, template)); err != nil {
 		return Clone{}, errors.Join(fmt.Errorf("clone: create %s: %w", name, err), releaseLease(ctx, admin))
 	}
 	d := time.Since(start)
@@ -234,4 +232,29 @@ func releaseLease(ctx context.Context, admin *pgx.Conn) error {
 		return errors.New("clone: release lease: lease was not held by this session")
 	}
 	return nil
+}
+
+// CreateDatabaseSQL returns the statement that creates database name as a
+// file-level copy of template on the server c is connected to. PostgreSQL 15
+// added STRATEGY with WAL_LOG as the default; clones ask for FILE_COPY. On
+// PostgreSQL 14 the option does not exist (42601) and the copy is always a
+// file copy, so the clause is left out there. The major version comes from
+// the server_version the server reported at connection start.
+func CreateDatabaseSQL(c *pgx.Conn, name, template string) string {
+	return createDatabaseSQL(c.PgConn().ParameterStatus("server_version"), name, template)
+}
+
+func createDatabaseSQL(serverVersion, name, template string) string {
+	sql := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize() + " TEMPLATE " + pgx.Identifier{template}.Sanitize()
+	major, digits := 0, 0
+	for _, r := range serverVersion {
+		if r < '0' || r > '9' {
+			break
+		}
+		major, digits = major*10+int(r-'0'), digits+1
+	}
+	if digits > 0 && major < 15 {
+		return sql // no STRATEGY before 15; the copy is a file copy
+	}
+	return sql + " STRATEGY FILE_COPY"
 }

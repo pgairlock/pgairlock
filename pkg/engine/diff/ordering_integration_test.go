@@ -46,8 +46,8 @@ func TestInlineForeignKeysApply(t *testing.T) {
 			if err := admin.QueryRow(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
 				t.Fatal(err)
 			}
-			if version/10000 != 17 {
-				t.Fatalf("need PostgreSQL 17, got %d", version)
+			if major := version / 10000; major < 14 || major > 18 {
+				t.Fatalf("need a supported PostgreSQL (14 to 18), got %d", version)
 			}
 			db := func(suffix string) *pgx.Conn {
 				name := fmt.Sprintf("diff_order_%d_%s", time.Now().UnixNano(), suffix)

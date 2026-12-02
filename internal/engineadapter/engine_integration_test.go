@@ -50,7 +50,7 @@ func TestManifestThenRehearseIsBoundAndGreen(t *testing.T) {
 			t.Fatalf("manifest budgets %v, want 200 for %s", m.Budgets, id)
 		}
 	}
-	if len(m.Attacks) != 1 || m.Attacks[0].ID != "ATK-005a" || m.GoldenSchemaSHA == "" || m.ServerVersionNum < 170000 {
+	if len(m.Attacks) != 1 || m.Attacks[0].ID != "ATK-005a" || m.GoldenSchemaSHA == "" || m.ServerVersionNum < 140000 || m.ServerVersionNum >= 190000 {
 		t.Fatalf("manifest = %+v", m)
 	}
 	p, err := e.Rehearse(ctx, c, m)
