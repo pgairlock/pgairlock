@@ -2,16 +2,62 @@
 // (prisma/migrations/<dir>/migration.sql and migration_lock.toml) and builds
 // the execution script `prisma migrate deploy` runs on PostgreSQL (migration
 // sources spec, "Tool-specific rules → Prisma"; research section 2A).
+// Anything the adapter cannot establish exactly is a `*source.SemanticsError`
+// naming the file and the reason; no proof is written.
+//
+// # Supported versions
+//
+// Prisma 7.0 to 7.10 releases. The version comes from the nearest lockfile at
+// or above `--dir` that locks `prisma` (`package-lock.json`, `pnpm-lock.yaml`
+// or `yarn.lock`, searched up to the repository root), or from
+// `--tool-version` when no lockfile locks it. A `--tool-version` that differs
+// from the locked version is refused. The behaviour was checked with Prisma
+// 7.3.0, 7.4.0 and 7.10.1.
+//
+// # Layout
+//
+// `--dir` is the migrations directory (usually `prisma/migrations`). It holds
+// `migration_lock.toml` with `provider = "postgresql"` and one directory per
+// migration with its `migration.sql`. Migrations run in directory-name order.
+// `--pending after:<dir>` selects the migrations after that directory; the
+// default is all of them.
+//
+// # Transactions
 //
 // Prisma sends no BEGIN. From 7.4.0 the schema engine splits a file with the
 // sqlparser crate and sends each statement as its own simple query, so each
 // one autocommits (prisma-engines PR #5767); before 7.4.0, and whenever
 // sqlparser fails, the whole file is one simple query, one implicit
-// transaction. pgairlock cannot run sqlparser, so from 7.4.0 a file is accepted
-// only inside a support boundary where both parsers agree, or with a declared
-// outcome (--prisma-parse). Prisma 8 (a different migration system) is
-// rejected.
+// transaction, so `CREATE INDEX CONCURRENTLY` fails there unless it is alone in
+// the file.
+//
+// pgairlock cannot run sqlparser, so from 7.4.0 a file is accepted only inside
+// a support boundary where both parsers agree: no dollar-quoted string, psql
+// meta-command, `DO` or `COPY` statement, `CREATE FUNCTION`, `PROCEDURE` or
+// `TRIGGER` body, and no statement pgairlock's parser rejects. For a file
+// outside it, `--prisma-parse=split` or `--prisma-parse=whole` declares how
+// Prisma's parser treats it; the declaration is recorded as a declared fact,
+// so the proof is at best amber.
+//
+// # Refused
+//
+//   - Prisma 8 (a different migration system), pre-releases, and any version
+//     outside 7.0 to 7.10, or one without a minor version.
+//   - no lockfile that locks `prisma` and no `--tool-version`.
+//   - a missing `migration_lock.toml`, or a provider other than `postgresql`.
+//   - a migration directory without `migration.sql` (the Prisma 8 layout).
+//   - directory names with characters other than lowercase ASCII letters,
+//     digits and `_`, and adjacent names that do not first differ in a digit:
+//     Prisma orders directories with JavaScript's localeCompare, which
+//     pgairlock does not reproduce.
+//   - a `migration.sql` that is not valid UTF-8.
+//   - from 7.4.0, a file outside the support boundary without
+//     `--prisma-parse`, and a declared split of a statement pgairlock cannot
+//     parse.
 package prisma
+
+// The package comment above is the generated docs page for --from prisma
+// (cmd/docsgen, sources/prisma.md): keep its sections true to the code.
 
 import (
 	"crypto/sha256"

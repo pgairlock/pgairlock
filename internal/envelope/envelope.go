@@ -2,6 +2,7 @@ package envelope
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -100,6 +101,34 @@ func (e Envelope) MarshalJSON() ([]byte, error) {
 		q.Data = nil
 	}
 	return json.Marshal(q)
+}
+
+// ExitCodeDoc describes one CLI exit code for the generated CLI reference.
+type ExitCodeDoc struct {
+	Code    int
+	Meaning string
+}
+
+// ExitCodeDocs lists every CLI exit code, in order. TestExitCodeDocsCoverMapping
+// fails when an exit code is mapped without an entry here.
+var ExitCodeDocs = []ExitCodeDoc{
+	{ExitOK, "green proof, no lint error findings, or the command succeeded"},
+	{ExitFindings, "red proof, or lint findings at error severity"},
+	{ExitUsage, "usage error: unknown command or flag, invalid arguments or input, or a name that does not exist"},
+	{ExitAmber, "amber proof: the evidence is incomplete"},
+	{ExitPolicy, "refused by policy, for example a DSN that is not the local lab, or a missing permission"},
+	{ExitEnvironment, "environment error: the lab, the state database or a file could not be used"},
+}
+
+// ErrorCodes returns every error code that has an exit code mapping, sorted.
+// Unmapped codes exit with ExitEnvironment.
+func ErrorCodes() []string {
+	out := make([]string, 0, len(exitByCode))
+	for c := range exitByCode {
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ExitCodeForVerdict maps a proof color to the CLI exit code. An unknown

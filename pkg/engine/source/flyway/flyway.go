@@ -1,13 +1,95 @@
 // Package flyway reads Flyway 13.x (open source) SQL migrations and builds the
 // execution script Flyway would run on PostgreSQL (migration sources spec,
 // "Tool-specific rules → Flyway"; research section 1, flyway-13.13.0).
+// Anything the adapter cannot establish exactly is a `*source.SemanticsError`
+// naming the file and the reason; no proof is written.
+//
+// # Supported versions
+//
+// Flyway 13.x, open source. The version cannot be read from the migrations
+// directory, so it must be declared with `--tool-version` (`13` or `13.<minor>…`);
+// a missing or other version is refused. The behaviour was checked with Flyway
+// 13.13.0.
+//
+// # Layout
+//
+// `--dir` is the Flyway project directory. The adapter reads:
+//
+//   - `flyway.conf` in `--dir`, when present. Keys read: `flyway.locations`,
+//     `flyway.placeholders.*`, `flyway.placeholderPrefix`,
+//     `flyway.placeholderSuffix`, `flyway.group`, `flyway.mixed`,
+//     `flyway.executeInTransaction`, `flyway.postgresql.transactional.lock`,
+//     `flyway.defaultSchema`, `flyway.schemas` and `flyway.table`.
+//   - every location in `flyway.locations` (default: `--dir` itself),
+//     recursively, for `*.sql` files named the default Flyway way:
+//     `V<version>__<desc>.sql` (versioned), `U<version>__<desc>.sql` (undo)
+//     and `R__<desc>.sql` (repeatable).
+//   - `<script>.sql.conf` next to a script, with `executeInTransaction` only.
+//
+// Pending migrations are the versioned ones in version order (only those after
+// `<version>` with `--pending after:<version>`), then every repeatable
+// migration ordered by description. Undo scripts never run forward.
+// Placeholders (`${name}`, case-insensitive) are replaced from
+// `flyway.placeholders.*`; the built-in `${flyway:filename}` and
+// `${flyway:table}` are supported, and `${flyway:defaultSchema}` when
+// `flyway.defaultSchema` or `flyway.schemas` sets it.
+//
+// # Transactions
 //
 // Every statement is its own batch (Flyway executes each one separately over
 // JDBC). A transactional migration is one transaction segment; a
-// non-transactional one is a segment without a transaction; group=true makes
-// the pending set one segment. Anything the adapter cannot establish exactly
-// is a *source.SemanticsError.
+// non-transactional one is a segment without a transaction; `group=true` makes
+// the pending set one segment, without a transaction if any member is
+// non-transactional.
+//
+// A migration is non-transactional when one of its statements matches
+// Flyway's PostgreSQL list: `CREATE`/`DROP DATABASE`, `TABLESPACE` or
+// `SUBSCRIPTION`, `ALTER SYSTEM`, `CREATE`/`DROP [UNIQUE] INDEX CONCURRENTLY`,
+// `REINDEX SCHEMA`, `DATABASE` or `SYSTEM`, `VACUUM` and `DISCARD ALL`.
+// `REINDEX … CONCURRENTLY` on an index or table and
+// `DETACH PARTITION … CONCURRENTLY` are not on the list, so Flyway runs them in
+// a transaction, where PostgreSQL rejects them. `executeInTransaction=false`
+// (in `flyway.conf` or the script's `.sql.conf`) runs a migration without a
+// transaction; a script's `.sql.conf` overrides the detection.
+//
+// With `postgresql.transactional.lock=true` (Flyway's default), Flyway holds
+// an advisory lock in an open transaction on a second connection while a
+// non-transactional migration runs. pgairlock does not reproduce that
+// connection: it records the unreproduced fact
+// `flyway.postgresql.transactional.lock`, so the proof is at best amber.
+//
+// # Refused
+//
+//   - `flyway.toml`, and any `.toml` config file.
+//   - config keys that change how Flyway finds, names, parses or runs
+//     migrations: `sqlMigrationPrefix`, `undoSqlMigrationPrefix`,
+//     `repeatableSqlMigrationPrefix`, `sqlMigrationSeparator`,
+//     `sqlMigrationSuffixes`, `placeholderSeparator`, `placeholderReplacement`,
+//     `scriptPlaceholderPrefix`, `scriptPlaceholderSuffix`, `encoding`,
+//     `outOfOrder`, `target`, `cherryPick`, `callbacks`, `skipDefaultCallbacks`,
+//     `resolvers`, `skipDefaultResolvers`, `skipExecutingMigrations`, `initSql`
+//     and `environment`; escapes, line continuations and `${…}` expansion in
+//     the config file.
+//   - locations that are not `filesystem:`, or not a plain directory inside
+//     `--dir`.
+//   - a default schema other than `public`.
+//   - SQL files that are not versioned, undo or repeatable migrations
+//     (callbacks and other SQL files), two migrations with the same version or
+//     description, and script configuration keys other than
+//     `executeInTransaction`.
+//   - a file that is not valid UTF-8, a statement pgairlock cannot parse,
+//     `COPY … FROM STDIN` with inline data, an unknown or unterminated
+//     placeholder, a placeholder value that spans lines, and built-in
+//     placeholders that depend on the live connection.
+//   - a migration that mixes transactional and non-transactional statements
+//     while `mixed=false` and neither its `.sql.conf` nor
+//     `executeInTransaction=false` decides, and a group that mixes
+//     transactional and non-transactional migrations while `mixed=false`
+//     (Flyway rejects both).
 package flyway
+
+// The package comment above is the generated docs page for --from flyway
+// (cmd/docsgen, sources/flyway.md): keep its sections true to the code.
 
 import (
 	"crypto/sha256"

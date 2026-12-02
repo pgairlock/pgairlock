@@ -1,6 +1,8 @@
 name: weekly-maintenance
 # Weekly queue and health review: posts scripts/weekly-report.sh as a comment on the open issue labelled
 # `maintenance` (created on first run). Read-only towards code: the token can only write issues.
+# The external-links job requests every external link in README.md, docs/ and the docs site
+# (cmd/doclinks -external); pull requests check internal links only (docs.yml).
 on:
   schedule:
     - cron: "0 6 * * 1"
@@ -49,3 +51,19 @@ jobs:
           else
             gh issue comment "$n" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
           fi
+
+  external-links:
+    name: external doc links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check internal and external links
+        run: go run ./cmd/doclinks -external

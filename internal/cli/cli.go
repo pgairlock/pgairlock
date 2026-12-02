@@ -68,14 +68,25 @@ type usageError struct{ error }
 
 func usagef(format string, a ...any) error { return usageError{fmt.Errorf(format, a...)} }
 
-// Run executes args (without the program name) and returns the exit code.
-func Run(ctx context.Context, args []string, d Deps) int {
+// Root returns the full command tree, including cobra's help and completion
+// commands, without running anything. The docs generator and the docs tests
+// read commands and flags from it.
+func Root(d Deps) *cobra.Command {
 	d.defaults()
+	root := newRoot(&d)
+	root.InitDefaultHelpFlag()
+	root.InitDefaultVersionFlag()
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
+	return root
+}
+
+// newRoot builds the command tree for d.
+func newRoot(d *Deps) *cobra.Command {
 	root := &cobra.Command{Use: "pgairlock", SilenceUsage: true, SilenceErrors: true}
 	root.SetIn(d.Stdin)
 	root.SetOut(d.Stdout)
 	root.SetErr(d.Stderr)
-	root.SetArgs(args)
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.Version = d.Version // --version prints the same line as `pgairlock version`
 	root.SetVersionTemplate("pgairlock {{.Version}}\n")
@@ -84,8 +95,16 @@ func Run(ctx context.Context, args []string, d Deps) int {
 			_, err := fmt.Fprintln(c.OutOrStdout(), "pgairlock", d.Version)
 			return err
 		}})
-	root.AddCommand(adminCommand(&d), serveCommand(&d), labCommand(&d))
-	root.AddCommand(productCommands(&d)...)
+	root.AddCommand(adminCommand(d), serveCommand(d), labCommand(d))
+	root.AddCommand(productCommands(d)...)
+	return root
+}
+
+// Run executes args (without the program name) and returns the exit code.
+func Run(ctx context.Context, args []string, d Deps) int {
+	d.defaults()
+	root := newRoot(&d)
+	root.SetArgs(args)
 
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
