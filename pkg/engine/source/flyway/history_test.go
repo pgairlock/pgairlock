@@ -120,6 +120,12 @@ func TestFlywayHistory_FailedRowBlocks(t *testing.T) {
 	failed.Success = false
 	_, err := loadHistory(t, dir, applied(rowV1, failed))
 	wantSemanticsError(t, err, "", "Detected failed migration to version 2")
+	// Review of #305: Flyway 13.13.0 DbMigrate.migrateGroup only warns about a
+	// single failed FUTURE migration (default ignoreMigrationPatterns *:future).
+	future := source.FlywayApplied{Version: "3", Description: "three", Script: "V3__three.sql", Checksum: sum(3), Success: false}
+	wantPending(t, dir, applied(rowV1, rowV2, future), "R:view")
+	_, err = loadHistory(t, dir, applied(rowV1, failed, future))
+	wantSemanticsError(t, err, "", "Detected failed migration to version 2")
 	failedR := rowView
 	failedR.Success = false
 	_, err = loadHistory(t, dir, applied(rowV1, rowV2, failedR))

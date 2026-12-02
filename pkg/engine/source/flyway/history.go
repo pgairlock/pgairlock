@@ -78,6 +78,23 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 	}
 	rows := slices.Clone(h.Flyway)
 	slices.SortStableFunc(rows, func(a, b source.FlywayApplied) int { return a.InstalledRank - b.InstalledRank })
+	// Flyway 13.13.0 DbMigrate.migrateGroup: exactly one failed migration that is
+	// a FUTURE_FAILED versioned migration (newer than every resolved version) only
+	// warns under the default ignoreMigrationPatterns "*:future"; any other failed
+	// history is refused (review of #305).
+	failedRows := 0
+	for _, row := range rows {
+		if !row.Success && row.Type != "SCHEMA" {
+			failedRows++
+		}
+	}
+	futureFailed := func(row source.FlywayApplied) bool {
+		if failedRows != 1 || row.Version == "" {
+			return false
+		}
+		v, err := parseVersion(row.Version)
+		return err == nil && (lastResolved == nil || v.compare(*lastResolved) > 0)
+	}
 	var last, baseline *version
 	appliedV := map[string]bool{}
 	latestR := map[string]source.FlywayApplied{}
@@ -88,6 +105,9 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 			continue // Flyway's marker for schemas it created
 		default:
 			return nil, source.Errorf("", 0, "history row %d has type %s, which pgairlock does not model (supported: SQL, BASELINE, SCHEMA)", row.InstalledRank, row.Type)
+		}
+		if !row.Success && futureFailed(row) {
+			continue // Flyway warns and migrates the rest
 		}
 		if !row.Success {
 			if row.Version == "" {
