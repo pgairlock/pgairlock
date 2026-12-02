@@ -182,9 +182,13 @@ analyze() {
       # The undo file is the sibling U… file in the forward file's own directory (review of #309).
       local u want
       want="$(dirname "$label")/U$(basename "$label" | cut -c2-)"
+      local found=""
       for u in "${files[@]}"; do
-        if [[ "$u" == "$want" || "./$u" == "$want" ]]; then args+=(--undo "$u"); break; fi
+        if [[ "$u" == "$want" || "./$u" == "$want" ]]; then found="$u"; break; fi
       done
+      # An undo file the merge request did not change still exists in the checkout (review of #309).
+      if [[ -z "$found" && -f "$want" ]]; then found="${want#./}"; fi
+      if [[ -n "$found" ]]; then args+=(--undo "$found"); fi
     fi
     say "rehearse $label"
     "$bin" rehearse --json "${args[@]}" ${common[@]+"${common[@]}"} --out "$proof" > "$out/rehearse-$i.json"; rc=$?

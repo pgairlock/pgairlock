@@ -231,6 +231,11 @@ expect "job files: both proofs in one note" 2 "$(grep -c '^#### ' "$jout/note.md
 runjob dirs PGAIRLOCK_FILES=$'a/V2__change.sql\nb/V2__change.sql\na/U2__change.sql\nb/U2__change.sql'
 expect "job undo in another directory: a pairs with a" 1 "$(grep -c -F -- '--file a/V2__change.sql --undo a/U2__change.sql' "$jlog")"
 expect "job undo in another directory: b pairs with b" 1 "$(grep -c -F -- '--file b/V2__change.sql --undo b/U2__change.sql' "$jlog")"
+# Review of #309: an unchanged sibling undo file in the checkout is used too.
+printf 'CREATE TABLE u5 (id int);\n' > "$repo/migrations/V5__u.sql"; printf 'DROP TABLE u5;\n' > "$repo/migrations/U5__u.sql"
+runjob unchangedundo PGAIRLOCK_FILES="migrations/V5__u.sql"
+expect "job unchanged sibling undo is used" 1 "$(grep -c -F -- '--file migrations/V5__u.sql --undo migrations/U5__u.sql' "$jlog")"
+rm -f "$repo/migrations/V5__u.sql" "$repo/migrations/U5__u.sql"
 runjob option PGAIRLOCK_FILES="--help"
 expect "job option-like file name: usage exit-code" 2 "$(cat "$jout/exit-code")"
 runjob undoonly PGAIRLOCK_FILES="migrations/U4__idx.sql"
