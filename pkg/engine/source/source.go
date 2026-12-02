@@ -1,0 +1,125 @@
+// Package source turns a migration tool's on-disk layout into the execution
+// script the engine plans and rehearses (migration sources spec): the
+// segments and batches the tool would run, with every statement mapped back to
+// its file and line, plus the facts that decide those semantics.
+//
+// An adapter fails closed: whatever it cannot establish exactly is a
+// *SemanticsError naming the file and the reason, never a guess.
+package source
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/script"
+)
+
+// Adapter reads one tool's migrations.
+type Adapter interface {
+	// Tool is the adapter name used by --from (for example "flyway").
+	Tool() string
+	// Load reads the migrations under opts.Dir and returns the script of the
+	// pending ones and the source metadata, or a *SemanticsError.
+	Load(opts Options) (Result, error)
+}
+
+// Options are the inputs every adapter takes.
+type Options struct {
+	Dir         string  // migrations project directory
+	ConfigFile  string  // tool config file; empty: the adapter's default inside Dir
+	ToolVersion string  // version of the tool, as declared by the user (--tool-version)
+	Pending     Pending // which migrations to include
+}
+
+// Pending selects the migrations to include. The zero value is "all".
+type Pending struct {
+	After string // include only migrations after this id (empty: all)
+}
+
+// ParsePending parses "all" or "after:<id>".
+func ParsePending(s string) (Pending, error) {
+	switch {
+	case s == "" || s == "all":
+		return Pending{}, nil
+	case strings.HasPrefix(s, "after:") && len(s) > len("after:"):
+		return Pending{After: strings.TrimPrefix(s, "after:")}, nil
+	}
+	return Pending{}, fmt.Errorf("pending %q: want all or after:<id>", s)
+}
+
+// Result is what an adapter produces.
+type Result struct {
+	Script script.Script
+	Source Source
+}
+
+// Source is the metadata that decides the script's semantics (spec,
+// "Execution script": source).
+type Source struct {
+	Tool          string
+	ToolVersion   string
+	VersionSource string            // where ToolVersion came from: "flag", a lockfile path, …
+	Driver        string            // empty when the tool has no driver choice
+	Config        map[string]string // resolved options that affect semantics
+	Files         []File            // every file read, sorted by path
+	Pending       []string          // migration ids in execution order
+	Facts         []Fact            // semantics pgairlock does not reproduce or that were declared
+}
+
+// File is one file read by the adapter.
+type File struct {
+	Path   string // slash-separated, relative to Options.Dir
+	SHA256 string // hex
+}
+
+// FactKind says why a fact is not established by the rehearsal.
+type FactKind string
+
+const (
+	// FactUnreproduced: pgairlock knows the tool does this and does not
+	// reproduce it (for example Flyway's lock transaction on a second
+	// connection). It caps the verdict at amber.
+	FactUnreproduced FactKind = "unreproduced"
+	// FactDeclared: the user declared a fact pgairlock cannot read. It caps
+	// the verdict at amber.
+	FactDeclared FactKind = "declared"
+)
+
+// Fact is a semantic fact recorded in the source metadata.
+type Fact struct {
+	Kind      FactKind
+	Name      string // stable identifier, for example "flyway.postgresql.transactional.lock"
+	Migration string // migration id it applies to; empty for the whole run
+	Path      string
+	Detail    string
+}
+
+// SemanticsError: the adapter cannot establish how the tool would run a file.
+type SemanticsError struct {
+	Path   string // slash-separated, relative to Options.Dir; empty for the whole project
+	Line   int    // 0 when not tied to a line
+	Reason string
+}
+
+func (e *SemanticsError) Error() string {
+	switch {
+	case e.Path == "":
+		return "cannot establish migration semantics: " + e.Reason
+	case e.Line > 0:
+		return fmt.Sprintf("%s:%d: cannot establish migration semantics: %s", e.Path, e.Line, e.Reason)
+	}
+	return fmt.Sprintf("%s: cannot establish migration semantics: %s", e.Path, e.Reason)
+}
+
+// Errorf returns a *SemanticsError.
+func Errorf(path string, line int, format string, args ...any) error {
+	return &SemanticsError{Path: path, Line: line, Reason: fmt.Sprintf(format, args...)}
+}
+
+// AsSemantics reports whether err is (or wraps) a *SemanticsError.
+func AsSemantics(err error) (*SemanticsError, bool) {
+	var se *SemanticsError
+	ok := errors.As(err, &se)
+	return se, ok
+}
