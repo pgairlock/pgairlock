@@ -58,17 +58,64 @@ func ParsePrismaParse(s string) (PrismaParse, error) {
 // Pending selects the migrations to include. The zero value is "all".
 type Pending struct {
 	After string // include only migrations after this id (empty: all)
+
+	// History selects the migrations the tool's history table does not
+	// record as applied (--pending history), by the tool's own rules. The
+	// adapter stays pure: the caller reads the table named by the adapter's
+	// HistoryTable and passes it as Applied; Load fails without it.
+	History bool
+	Applied *History
 }
 
-// ParsePending parses "all" or "after:<id>".
+// ParsePending parses "all", "after:<id>" or "history".
 func ParsePending(s string) (Pending, error) {
 	switch {
 	case s == "" || s == "all":
 		return Pending{}, nil
+	case s == "history":
+		return Pending{History: true}, nil
 	case strings.HasPrefix(s, "after:") && len(s) > len("after:"):
 		return Pending{After: strings.TrimPrefix(s, "after:")}, nil
 	}
-	return Pending{}, fmt.Errorf("pending %q: want all or after:<id>", s)
+	return Pending{}, fmt.Errorf("pending %q: want all, after:<id> or history", s)
+}
+
+// HistorySource is implemented by the adapters that support --pending history.
+type HistorySource interface {
+	// HistoryTable names the history table the tool keeps for the project
+	// under opts.Dir, or returns a *SemanticsError.
+	HistoryTable(opts Options) (HistoryTable, error)
+}
+
+// HistoryTable locates a tool's history table.
+type HistoryTable struct {
+	Tool   string // the adapter name; decides the columns read
+	Schema string
+	Table  string
+}
+
+// String is the qualified name as recorded in the source config.
+func (h HistoryTable) String() string { return h.Schema + "." + h.Table }
+
+// History is a tool's history table as read, in the tool's own terms.
+type History struct {
+	Table   HistoryTable
+	Missing bool // the table does not exist: nothing is applied
+	// NonEmptySchema: with Missing, the history table's schema already holds
+	// objects (Flyway refuses such a database unless it is baselined).
+	NonEmptySchema bool
+	Flyway         []FlywayApplied
+}
+
+// FlywayApplied is one row of flyway_schema_history.
+type FlywayApplied struct {
+	InstalledRank int
+	Version       string // empty for a repeatable migration
+	Description   string
+	Type          string // SQL, BASELINE, …
+	Script        string
+	Checksum      *int32
+	Success       bool
 }
 
 // Result is what an adapter produces.

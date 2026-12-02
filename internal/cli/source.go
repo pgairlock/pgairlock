@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -38,12 +39,15 @@ func sourceTools() []string {
 type sourceFlags struct {
 	from, dir, pending, toolVersion, prismaParse string
 	parse                                        source.PrismaParse
+
+	lab         *labOptions // the lab --pending history reads from
+	historyOnly bool        // the lab flags exist only for --pending history (lint, plan)
 }
 
 func (s *sourceFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&s.from, "from", "", "read the migrations in this tool's layout from --dir instead of single files (supported: "+strings.Join(sourceTools(), ", ")+")")
 	c.Flags().StringVar(&s.dir, "dir", "", "with --from: the tool's migrations directory")
-	c.Flags().StringVar(&s.pending, "pending", "all", "with --from: the pending migrations: all, or after:<id>")
+	c.Flags().StringVar(&s.pending, "pending", "all", "with --from: the pending migrations: all, after:<id>, or history (those the tool's history table does not record as applied, read from a disposable clone of the lab template: needs the lab)")
 	c.Flags().StringVar(&s.toolVersion, "tool-version", "", "with --from: the version of the tool that runs the migrations (for example 13.13.0; for drizzle, the drizzle-orm version)")
 	c.Flags().StringVar(&s.prismaParse, "prisma-parse", "", "with --from prisma: declare how Prisma's parser treats a file outside pgairlock's support boundary: split or whole (a declared fact: the proof is at best amber)")
 }
@@ -59,7 +63,7 @@ func (s *sourceFlags) selected(c *cobra.Command, singles string) (source.Adapter
 				return nil, source.Pending{}, fmt.Errorf("--%s needs --from and --dir", f)
 			}
 		}
-		return nil, source.Pending{}, nil
+		return nil, source.Pending{}, s.checkHistoryLab(c, source.Pending{})
 	}
 	switch {
 	case singles != "":
@@ -83,17 +87,36 @@ func (s *sourceFlags) selected(c *cobra.Command, singles string) (source.Adapter
 	if s.parse, err = source.ParsePrismaParse(s.prismaParse); err != nil {
 		return nil, source.Pending{}, fmt.Errorf("--prisma-parse: %v", err)
 	}
+	if err := s.checkHistoryLab(c, p); err != nil {
+		return nil, source.Pending{}, err
+	}
 	return a, p, nil
 }
 
-// load reads the pending migrations. A failure is an invalid-input envelope
-// naming the file (as a path under --dir) and line.
-// It reads through migsource, the loader REST and MCP use too (M-AC10).
-func (s *sourceFlags) load(a source.Adapter, _ source.Pending) (source.Result, *envelope.Envelope) {
-	res, err := migsource.LoadDir(a, migsource.Spec{Tool: s.from, ToolVersion: s.toolVersion, Pending: s.pending, PrismaParse: s.prismaParse}, s.dir)
-	if err == nil {
-		return res, nil
+// load reads the pending migrations; with --pending history it first reads
+// the tool's history table from the lab. It loads through migsource, the
+// loader REST and MCP use too (M-AC10). A failure is an invalid-input
+// envelope naming the file (as a path under --dir) and line.
+func (s *sourceFlags) load(ctx context.Context, a source.Adapter, p source.Pending) (source.Result, *envelope.Envelope) {
+	if p.History {
+		var fail *envelope.Envelope
+		if p, fail = s.history(ctx, a, p); fail != nil {
+			return source.Result{}, fail
+		}
 	}
+	res, err := migsource.LoadDirApplied(a, migsource.Spec{Tool: s.from, ToolVersion: s.toolVersion, Pending: s.pending, PrismaParse: s.prismaParse}, s.dir, p.Applied)
+	if err != nil {
+		return source.Result{}, s.fail(err)
+	}
+	return res, nil
+}
+
+func (s *sourceFlags) options(p source.Pending) source.Options {
+	return source.Options{Dir: s.dir, ToolVersion: s.toolVersion, Pending: p, PrismaParse: s.parse}
+}
+
+// fail is the invalid-input envelope of an adapter error.
+func (s *sourceFlags) fail(err error) *envelope.Envelope {
 	msg := err.Error()
 	if se, ok := source.AsSemantics(err); ok {
 		at := *se
@@ -102,7 +125,7 @@ func (s *sourceFlags) load(a source.Adapter, _ source.Pending) (source.Result, *
 	}
 	env := failEnv(envelope.CodeInvalidInput, msg, "Fix the migration or the tool configuration named in the error, then run the command again.",
 		"pgairlock rehearses only what it can reproduce exactly as "+s.from+" runs it; nothing was executed and no proof was written.")
-	return source.Result{}, &env
+	return &env
 }
 
 // path is an origin path (relative to --dir) as the user names it: under --dir.

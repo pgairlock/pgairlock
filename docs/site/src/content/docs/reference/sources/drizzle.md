@@ -41,7 +41,7 @@ Commands that read a migrations directory: [`pgairlock lint`](/pgairlock/referen
 |---|---|---|---|
 | `--dir` | `string` |  | with --from: the tool's migrations directory |
 | `--from` | `string` |  | read the migrations in this tool's layout from --dir instead of single files (supported: drizzle, flyway, prisma) |
-| `--pending` | `string` | `all` | with --from: the pending migrations: all, or after:&lt;id&gt; |
+| `--pending` | `string` | `all` | with --from: the pending migrations: all, after:&lt;id&gt;, or history (those the tool's history table does not record as applied, read from a disposable clone of the lab template: needs the lab) |
 | `--tool-version` | `string` |  | with --from: the version of the tool that runs the migrations (for example 13.13.0; for drizzle, the drizzle-orm version) |
 
 ## How the behaviour was checked

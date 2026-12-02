@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -39,8 +40,9 @@ type planData struct {
 func planCommand(d *Deps) *cobra.Command {
 	var asJSON bool
 	var src sourceFlags
+	var lo labOptions
 	c := &cobra.Command{
-		Use:   "plan (FILE | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V])",
+		Use:   "plan (FILE | --from TOOL --dir DIR [--pending all|after:<id>|history] [--tool-version V])",
 		Short: "Show each statement's operation, lock and required invariants and attacks",
 		Long: `Show each statement's operation, lock and required invariants and attacks.
 With --from, show the execution script the tool would run: its segments (one
@@ -54,6 +56,7 @@ transaction, or none), batches and each statement's file, line and migration.
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			start := d.Now()
+			lo.resolve(d)
 			singles := ""
 			if len(args) > 0 {
 				singles = "a FILE argument"
@@ -63,7 +66,7 @@ transaction, or none), batches and each statement's file, line and migration.
 				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "See pgairlock plan --help."), 0, nil)
 			}
 			if adapter != nil {
-				return planSource(d, start, &src, adapter, pending, asJSON)
+				return planSource(cmd.Context(), d, start, &src, adapter, pending, asJSON)
 			}
 			p, _, err := loadFile(args[0])
 			if err != nil {
@@ -106,14 +109,15 @@ transaction, or none), batches and each statement's file, line and migration.
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope")
 	src.register(c)
+	src.registerHistoryLab(c, &lo)
 	return c
 }
 
 // planSource plans a migration source. The plan.v1 JSON shape describes one
 // file and has no place for segments, batches or origins, so --json is
 // refused instead of returning a lossy single-file shape.
-func planSource(d *Deps, start time.Time, src *sourceFlags, adapter source.Adapter, pending source.Pending, asJSON bool) error {
-	res, fail := src.load(adapter, pending)
+func planSource(ctx context.Context, d *Deps, start time.Time, src *sourceFlags, adapter source.Adapter, pending source.Pending, asJSON bool) error {
+	res, fail := src.load(ctx, adapter, pending)
 	if fail != nil {
 		return emit(d, asJSON, start, *fail, 0, nil)
 	}
