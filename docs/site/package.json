@@ -4,9 +4,10 @@
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "scripts": {
-    "gen": "cd ../.. && go run ./cmd/docsgen -out docs/site/src/content/docs/reference",
+    "gen": "cd ../.. && go run ./cmd/docsgen",
+    "check": "cd ../.. && go run ./cmd/docsgen -check",
     "dev": "pnpm gen && astro dev",
-    "build": "pnpm gen && astro build && node scripts/llms.mjs",
+    "build": "astro build && node scripts/llms.mjs",
     "preview": "astro preview"
   },
   "dependencies": {

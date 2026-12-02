@@ -56,7 +56,7 @@ pgairlock rehearse --file migrations/V7__customer_idx.sql --out proof.json
 pgairlock prove --proof proof.json --format md
 ```
 
-Migrations kept in a tool's layout are read where they live and rehearsed the way that tool runs them (Flyway 13 today): `pgairlock rehearse --from flyway --dir db/migration --tool-version 13.13.0 --out proof.json`. `lint` and `plan` take the same `--from`, `--dir`, `--pending` and `--tool-version` flags.
+Migrations kept in a tool's layout are read where they live and rehearsed the way that tool runs them (Flyway, Prisma Migrate and Drizzle Kit; see [Migration sources](/pgairlock/reference/sources/flyway/)): `pgairlock rehearse --from flyway --dir db/migration --tool-version 13.13.0 --out proof.json`. `lint` and `plan` take the same `--from`, `--dir`, `--pending` and `--tool-version` flags.
 
 Exit codes: `0` green, `1` red or lint findings, `2` usage, `3` amber, `4` refused by policy, `5` environment. Add `--json` to any command for the envelope `{ok, data, error, next_action, recovery, hints, diagnostics}`.
 

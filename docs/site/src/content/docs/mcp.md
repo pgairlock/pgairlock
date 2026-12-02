@@ -57,4 +57,4 @@ The HTTP mode listens on loopback only and requires `Authorization: Bearer $PGAI
 5. `get_proof`: on red or amber, follow `recovery`, change the migration, propose and rehearse again.
 6. Stop at green: a DBA decides in the console.
 
-See the generated [MCP tool reference](/pgairlock/reference/mcp-tools/).
+See the generated [MCP tool reference](/pgairlock/reference/mcp/).

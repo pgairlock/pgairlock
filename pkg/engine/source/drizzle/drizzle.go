@@ -1,21 +1,60 @@
 // Package drizzle reads Drizzle Kit 0.31 migrations (PostgreSQL dialect) and
 // builds the execution script drizzle-orm 0.45's migrator runs (migration
 // sources spec, "Tool-specific rules → Drizzle"; research section 3).
+// Anything the adapter cannot establish exactly is a `*source.SemanticsError`
+// naming the file and the reason; no proof is written.
 //
-// The migrator follows meta/_journal.json in array order, reads <tag>.sql,
-// splits it on "--> statement-breakpoint" with no other parsing, and runs
-// every chunk of every pending migration as one call inside one transaction
-// for the whole run (drizzle-orm/src/pg-core/dialect.ts). There is no opt-out,
-// so CREATE INDEX CONCURRENTLY always fails. Supported drivers: node-postgres
-// (pg) and postgres-js (postgres), both of which send a query without
-// parameters through the simple protocol.
+// # Supported versions
 //
-// Pending selection here is "all" or "after:<tag>". With history (#242) a
-// migration is pending only when its journal "when" is greater than the
-// largest applied created_at; an unapplied migration with an older "when" is
-// silently skipped by Drizzle (M-AC7). That rule needs the history table and
-// is not applied by this adapter.
+// drizzle-orm 0.45 releases (the migrator) with drizzle-kit 0.31, PostgreSQL
+// dialect, drivers node-postgres (package `pg`) and postgres-js (package
+// `postgres`). The drizzle-orm version comes from the nearest lockfile at or
+// above `--dir` (`package-lock.json`, `pnpm-lock.yaml` or `yarn.lock`, searched
+// up to the repository root), or from `--tool-version` when no lockfile locks
+// it; a `--tool-version` that differs from the locked version is refused. The
+// drizzle-kit version is checked when a lockfile locks it. The behaviour was
+// checked with drizzle-kit 0.31.11, drizzle-orm 0.45.4, pg 8.23.1 and postgres
+// 3.4.10.
+//
+// # Layout
+//
+// `--dir` is the migrations folder (the drizzle config's `out`). It holds
+// `meta/_journal.json` (journal version 7, dialect `postgresql`) and one
+// `<tag>.sql` per journal entry. The driver is read from the dependencies in
+// the nearest `package.json` at or above `--dir`.
+//
+// The migrator follows the journal in array order, reads `<tag>.sql`, and
+// splits it on `--> statement-breakpoint` with no other parsing.
+// `--pending after:<tag>` selects the entries after that tag; the default is
+// all of them. With history (#242) a migration is pending only when its journal
+// "when" is greater than the largest applied created_at; an unapplied
+// migration with an older "when" is silently skipped by Drizzle (M-AC7). That
+// rule needs the history table and is not applied by this adapter.
+//
+// # Transactions
+//
+// Every chunk of every pending migration runs as one call inside one
+// transaction for the whole run (drizzle-orm/src/pg-core/dialect.ts). There is
+// no opt-out, so `CREATE INDEX CONCURRENTLY` always fails. Both supported
+// drivers send a query without parameters through the simple protocol, so a
+// chunk with several statements is one call.
+//
+// # Refused
+//
+//   - drizzle-orm 1.x (Drizzle v1), pre-releases and any version other than
+//     0.45; drizzle-kit other than 0.31.
+//   - no lockfile that locks drizzle-orm and no `--tool-version`.
+//   - the Drizzle v1 layout (`<timestamp>_<name>/migration.sql`, no journal),
+//     and a missing `meta/_journal.json`.
+//   - a journal with another dialect or version, a tag that is not a file name
+//     in the folder, or a tag that appears twice.
+//   - no `package.json`, no PostgreSQL driver in its dependencies, more than
+//     one database driver, or a driver other than `pg` and `postgres` (for
+//     example neon, vercel-postgres, pglite, aws-data-api).
 package drizzle
+
+// The package comment above is the generated docs page for --from drizzle
+// (cmd/docsgen, sources/drizzle.md): keep its sections true to the code.
 
 import (
 	"crypto/sha256"

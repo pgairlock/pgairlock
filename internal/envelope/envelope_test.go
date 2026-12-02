@@ -133,3 +133,25 @@ func TestExitCode(t *testing.T) {
 		}
 	}
 }
+
+// The generated CLI reference documents every exit code an error code or a
+// verdict can produce.
+func TestExitCodeDocsCoverMapping(t *testing.T) {
+	documented := map[int]bool{}
+	for i, d := range ExitCodeDocs {
+		if d.Code != i || d.Meaning == "" {
+			t.Errorf("ExitCodeDocs[%d] = %+v: want code %d with a meaning", i, d, i)
+		}
+		documented[d.Code] = true
+	}
+	for _, c := range ErrorCodes() {
+		if !documented[ExitCodeForError(c)] {
+			t.Errorf("error code %s exits %d, which ExitCodeDocs does not describe", c, ExitCodeForError(c))
+		}
+	}
+	for _, v := range []proof.Verdict{proof.VerdictGreen, proof.VerdictRed, proof.VerdictAmber, "unknown"} {
+		if !documented[ExitCodeForVerdict(v)] {
+			t.Errorf("verdict %s exits %d, which ExitCodeDocs does not describe", v, ExitCodeForVerdict(v))
+		}
+	}
+}
