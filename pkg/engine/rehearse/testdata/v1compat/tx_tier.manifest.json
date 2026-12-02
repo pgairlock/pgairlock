@@ -46,7 +46,7 @@
       "write_stall_budget.public.customers": 200
     },
     "concurrency": 0,
-    "engine_version": "0.1.0-dev",
+    "engine_version": "0.2.0-dev",
     "files": [
       {
         "name": "db/tx_tier.sql",
@@ -92,5 +92,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:37a754c28024ae8bb8e9879cce647f54fa320d2ee2f81fd41454aea0c0ee0978"
+  "manifest_sha": "sha256:d1d430cb8c9fd0d3b213cded71036b4abcfd73d95b71cb074c2c60c75cbbadf5"
 }

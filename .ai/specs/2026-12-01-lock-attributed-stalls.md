@@ -20,7 +20,7 @@ The metric is **observed heavyweight-lock waiting by the probe backends**, whate
 
 ### Sampler
 - Each probe connection reports its backend PID at connect and on every reconnect; the sampler keeps a (probe, connection generation, PID) table.
-- The sampler connection polls every 5 ms in autocommit, so each poll reads a fresh snapshot (no transaction-scoped activity snapshot), with `SELECT pid, wait_event_type, wait_event, state, query_start, clock_timestamp() FROM pg_stat_activity WHERE pid = ANY($1)`, plus, for PIDs in a lock wait, their ungranted rows in `pg_locks` with `waitstart` (the time the backend began waiting for that lock, available from PostgreSQL 14) and `pg_blocking_pids`.
+- The sampler connection polls every 5 ms. One poll is one simple-protocol call of four statements, `SELECT clock_timestamp()` (t_before), `SELECT pid, wait_event_type, wait_event, state, query_start FROM pg_stat_activity WHERE pid = ANY(<pids>)`, the ungranted `pg_locks` rows below and `SELECT clock_timestamp()` (t_after): one round trip and one implicit transaction per poll, so each poll reads a fresh snapshot (no activity snapshot shared across polls). It reads, for PIDs in a lock wait, their ungranted rows in `pg_locks` with `waitstart` (the time the backend began waiting for that lock, available from PostgreSQL 14) and `pg_blocking_pids`.
 - It starts before the first probe execution that the trial will judge and stops only after every in-flight probe sample has finished (the same widened window `RecordProbeIn` uses), so no judged sample has an unsampled head or tail.
 - A poll that does not return a row for a live probe PID, returns a different `query_start` than the probe's current execution, or is later than 3× the interval marks the probe sample's coverage as **incomplete**. Missing data is unknown, never zero.
 
@@ -29,7 +29,7 @@ The metric is **observed heavyweight-lock waiting by the probe backends**, whate
 
 For each probe sample, from the polls covering its execution interval:
 - an **episode** is identified by (PID, lock target, `waitstart`): two polls belong to the same episode only when they report the same ungranted lock with the same `waitstart`, so leaving a wait and entering another between polls is always two episodes;
-- every poll is bracketed: `t_before = clock_timestamp()` is read before the activity and lock reads and `t_after = clock_timestamp()` after them, in separate statements of the same autocommit poll; PostgreSQL collects lock data separately from the returned rows, so no single timestamp is taken as the moment of observation;
+- every poll is bracketed: `t_before = clock_timestamp()` is read before the activity and lock reads and `t_after = clock_timestamp()` after them; one poll is one simple-protocol call of four statements (`t_before`, activity, ungranted locks, `t_after`), so it costs one round trip and runs as one implicit transaction (a fresh activity snapshot per poll), and `clock_timestamp()` is wall-clock per call, so the first and last statements bracket the reads; PostgreSQL collects lock data separately from the returned rows, so no single timestamp is taken as the moment of observation;
 - per observed episode, **lower bound** = `t_before` of the latest poll that still saw it − its `waitstart` (the wait was certainly still in progress at some instant after `t_before`; time the server reports, never an interpolation); **upper bound** = `t_after` of the first poll that no longer saw it − its `waitstart` (the wait had certainly ended by `t_after`), clipped to the sample's execution interval;
 - an episode that no poll saw lies entirely between the moments two consecutive polls read the catalog, which are somewhere inside their brackets: **unseen-episode bound** = the largest (`t_after` of the next poll − `t_before` of the previous poll) inside the sample, where the sample's own start and end count as polls at its boundaries;
 - the sample's **longest-episode bounds** are `[max lower, max(max upper, unseen-episode bound)]`; with incomplete coverage the upper bound is the sample's total latency;
@@ -44,8 +44,8 @@ Per probe series (table × read/write) in each trial:
 ### Verdict (new evaluation mode only)
 For `read_stall_budget` / `write_stall_budget`:
 - **broken** when any sample's lock-wait **lower** bound exceeds the budget. A proven break is never undone by later gaps, a sampler failure or the final poll.
-- **held** only when every judged sample has complete coverage and every **upper** bound is within the budget, and the existing R-AC9/R-AC10 conditions (no probe errors, no gaps, no uncovered slots) hold.
-- **unobserved (amber)** otherwise: upper bound over budget but lower bound within it, incomplete coverage, or a sampler failure without a proven break.
+- **held** when every judged sample's **upper** bound is within the budget (with incomplete coverage the upper bound is the sample's total latency, which a lock wait never exceeds, so held is still proven), there was no sampler failure, and the existing R-AC9/R-AC10 conditions (no probe errors, no gaps, no uncovered slots) hold.
+- **unobserved (amber)** otherwise: the upper bound is over the budget and the lower bound is not (with incomplete coverage: the total latency is over the budget), or a sampler failure without a proven break.
 - **Timeout (R-AC8, revised):** a sample that hit the statement timeout is broken only if its lock-wait lower bound exceeds the budget; otherwise unobserved. Elapsed statement time is never taken as lock time.
 - A total stall over budget without lock waits adds a warning ("probe latency X ms without heavyweight-lock waits; lab noise p99 Y ms") and never changes the verdict.
 
@@ -71,7 +71,7 @@ For `read_stall_budget` / `write_stall_budget`:
 - **L-AC4e** Given consecutive polls bracketed [0, 4] ms and [5, 9] ms reading the catalog at 0 ms and 8 ms, and an unseen 6 ms episode (1–7 ms) with a 5 ms budget, Then the unseen-episode bound is 9 ms and the invariant is unobserved; the fault-injection table varies the read position inside each bracket.
 - **L-AC4d** Given an injected poll during which an episode ends between `t_before` and `t_after` (seen absent, budget 200 ms, `t_before` 199 ms, end 201 ms, `t_after` 203 ms after `waitstart`), Then the upper bound is 203 ms and the invariant is unobserved, never held.
 - **L-AC4b** Given an injected poll sequence where a probe leaves a lock wait and enters another between two polls (same `query_start`, different `waitstart`), Then they are two episodes and the lower bound counts only server-reported waiting time.
-- **L-AC5** Given a probe reconnect mid-window, a PID row missing from a poll, or a stale `query_start`, Then the affected sample's coverage is incomplete and never contributes to held.
+- **L-AC5** Given a probe reconnect mid-window, a PID row missing from a poll, or a stale `query_start`, Then the affected sample's coverage is incomplete and its upper bound is its total latency: held only when that total latency is within the budget, otherwise unobserved.
 - **L-AC6** Given historical red, amber and green v1 proofs (frozen fixtures), Then `prove render` gives the same verdicts and output as today.
 - **L-AC7** Given an advisory-lock and a relation-extension wait on a probe, Then both are counted as lock waits with their `wait_event`.
 - **L-AC8** The sampler tests run on PostgreSQL 14–18 once the CI matrix (#234) exists; until then on 17, stated in the test plan.
@@ -95,6 +95,8 @@ For `read_stall_budget` / `write_stall_budget`:
 - Lock waits shorter than the sampler resolution.
 
 ## Changelog
+- 2026-12-02: Verdict refinement: held follows from the conservative upper bound, which incomplete coverage already sets to the sample's total latency; incomplete coverage is unobserved only when that total is over the budget. Motivation: `TestSecrets_NeverLeak` went amber on 21–23 ms client scheduling gaps of the sampler inside 40 ms probe samples, whose lock wait cannot exceed 40 ms. The 3x gap rule is unchanged.
+- 2026-12-02: PR 3: one sampler poll is one simple-protocol call of four statements (one round trip, one implicit transaction) instead of four round trips; the server bracket shrank from a median of about 1.5 ms (max about 6 ms) to about 0.6 ms (max about 3 ms) on the local lab. The 3x gap rule is unchanged.
 - 2026-12-01: implementation notes from PR 1 (clock offset, execution matching, ambiguous polls, polls that count).
 - 2026-12-01: draft.
 - 2026-12-01: PR review: the unseen-episode bound spans from the previous poll's `t_before` to the next poll's `t_after` (L-AC4e).

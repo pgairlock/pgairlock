@@ -54,7 +54,11 @@ func TestEvaluate_LockWaitV1(t *testing.T) {
 		{"held within budget", func(*Proof) {}, VerdictGreen, ""},
 		{"broken by lower bound", setLock(250, 260, true), VerdictRed, "lock wait ≥ 250 ms"},
 		{"straddling is unobserved", setLock(150, 230, true), VerdictAmber, "between 150 and 230 ms"},
-		{"incomplete coverage is unobserved", setLock(10, 10, false), VerdictAmber, "coverage is incomplete: probe reconnected"},
+		{"incomplete coverage over budget by total latency is unobserved", setLock(10, 350, false), VerdictAmber, "coverage is incomplete: probe reconnected"},
+		// 2026-12-02: with incomplete coverage the writer sets upper to the
+		// sample's total latency; a lock wait never exceeds it, so within the
+		// budget the budget is proven held.
+		{"incomplete coverage within budget by total latency is held", setLock(10, 40, false), VerdictGreen, ""},
 		{"proven break survives incomplete coverage", setLock(250, 60000, false), VerdictRed, "lock wait ≥ 250 ms"},
 		{"sampler error is unobserved", func(p *Proof) {
 			o := obsByID(p, "O-3")
@@ -90,7 +94,7 @@ func TestEvaluate_LockWaitV1(t *testing.T) {
 			p.Trials[0].ObservationIDs = append(p.Trials[0].ObservationIDs, "O-4")
 		}, VerdictRed, "O-4 (not cited)"},
 		{"uncited incomplete lock wait is unobserved", func(p *Proof) {
-			p.Observations = append(p.Observations, lockObs("O-4", 1, 1, false))
+			p.Observations = append(p.Observations, lockObs("O-4", 1, 350, false))
 			p.Trials[0].ObservationIDs = append(p.Trials[0].ObservationIDs, "O-4")
 		}, VerdictAmber, "O-4 (not cited)"},
 		// Review of #287: lock-wait evidence of one trial does not cover another

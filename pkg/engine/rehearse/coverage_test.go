@@ -6,6 +6,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
+	"github.com/pgairlock/pgairlock/pkg/engine/probe"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
@@ -19,9 +20,9 @@ func TestStallInvariantNeedsWindowCoverage(t *testing.T) {
 		ids  attack.ProbeIDs
 		want proof.InvariantStatus
 	}{
-		"covered within budget": {attack.ProbeIDs{Stall: "O-1", Max: 12}, proof.StatusHeld},
-		"window hole":           {attack.ProbeIDs{Stall: "O-1", Extra: []string{"O-2"}, Max: 12, Gaps: 1}, proof.StatusUnobserved},
-		"over budget":           {attack.ProbeIDs{Stall: "O-1", Max: 900}, proof.StatusBroken},
+		"covered within budget": {attack.ProbeIDs{Stall: "O-1", Max: 12, Lock: probe.LockHeld}, proof.StatusHeld},
+		"window hole":           {attack.ProbeIDs{Stall: "O-1", Extra: []string{"O-2"}, Max: 12, Gaps: 1, Lock: probe.LockHeld}, proof.StatusUnobserved},
+		"lock wait over budget": {attack.ProbeIDs{Stall: "O-1", Max: 900, Lock: probe.LockBroken}, proof.StatusBroken},
 	} {
 		r := &run{o: Options{BudgetMS: 200}, plan: pl, b: &book{}, perfProbes: map[string]attack.ProbeIDs{"write:public.customer_interactions": c.ids}}
 		var got proof.InvariantStatus

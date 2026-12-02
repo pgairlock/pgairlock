@@ -5,6 +5,7 @@ package probe_test
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,4 +162,67 @@ func TestLockWait_Advisory(t *testing.T) {
 	}
 	lw := probe.EstimateLockWait([]probe.Sample{s}, polls, probe.DefaultLockPollInterval, serr)
 	checkBounds(t, lw, ws, endLo, endHi, "advisory", int32(holder.PgConn().PID()), 100*time.Millisecond)
+}
+
+// One poll is one simple-protocol call of four statements (spec "Sampler"):
+// its server bracket lies inside the client's round trip, every watched
+// backend is returned with its query_start parsed on server time, and an empty
+// watch list polls cleanly (the sampler starts before the probes report PIDs).
+func TestLockSampler_OnePollOneCall(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := pgx.ParseConfig(labtest.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close(ctx)
+	be := probe.Backend{PID: int32(busy.PgConn().PID()), Gen: 1}
+	watch := []probe.Backend{}
+	var mu sync.Mutex
+	smp, err := probe.StartLockSampler(ctx, cfg, func() []probe.Backend { mu.Lock(); defer mu.Unlock(); return watch }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	watch = []probe.Backend{be}
+	mu.Unlock()
+	before := serverNow(t, busy)
+	done := make(chan error, 1)
+	go func() { _, err := busy.Exec(ctx, "SELECT pg_sleep(0.1)"); done <- err }()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	polls, serr := smp.Stop()
+	if serr != nil {
+		t.Fatalf("sampler dropped: %v", serr)
+	}
+	var active bool
+	for _, p := range polls {
+		if p.TAfter.Before(p.TBefore) || p.ClientAfter.Before(p.ClientBefore) {
+			t.Fatalf("poll bracket out of order: %+v", p)
+		}
+		for _, a := range p.Activity {
+			if a.PID == be.PID && a.State == "active" {
+				active = true
+				if d := a.QueryStart.Sub(before); d < -time.Second || d > time.Second {
+					t.Fatalf("query_start %v not within a second of %v", a.QueryStart, before)
+				}
+			}
+		}
+	}
+	if len(polls) < 10 || !active {
+		t.Fatalf("%d polls, saw the busy backend active: %v", len(polls), active)
+	}
+	lw := probe.EstimateLockWait(nil, polls, probe.DefaultLockPollInterval, nil)
+	var bracket []time.Duration
+	for _, p := range polls {
+		bracket = append(bracket, p.TAfter.Sub(p.TBefore))
+	}
+	slices.Sort(bracket)
+	t.Logf("%d polls, poll spacing median=%v max=%v, server bracket t_after-t_before median=%v max=%v",
+		len(polls), lw.PollMedian, lw.PollMax, bracket[len(bracket)/2], bracket[len(bracket)-1])
 }

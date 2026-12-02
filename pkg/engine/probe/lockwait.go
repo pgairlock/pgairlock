@@ -190,13 +190,15 @@ func EstimateLockWait(samples []Sample, polls []Poll, interval time.Duration, sa
 }
 
 // Judge applies the spec's verdict rules to a series' lock-wait estimate: a
-// proven break (lower bound over budget) is never undone; held needs complete
-// coverage, no sampler failure and an upper bound within the budget.
+// proven break (lower bound over budget) is never undone; held needs samples,
+// no sampler failure and an upper bound within the budget. With incomplete
+// coverage the upper bound is the sample's total latency, which a lock wait
+// never exceeds, so held is still proven (2026-12-02).
 func Judge(lw LockWait, budget time.Duration) LockVerdict {
 	switch {
 	case lw.Lower > budget:
 		return LockBroken
-	case lw.Complete && lw.SamplerErr == nil && lw.Upper <= budget:
+	case len(lw.Samples) > 0 && lw.SamplerErr == nil && lw.Upper <= budget:
 		return LockHeld
 	default:
 		return LockUnobserved
@@ -326,7 +328,10 @@ func estimateSample(s Sample, polls []Poll, interval, lo, hi time.Duration, mapp
 				eps[key] = e
 				order = append(order, key)
 			}
-			e.last, e.blockers = i, l.Blockers
+			e.last = i
+			if len(l.Blockers) > 0 { // the holder may already be gone at the last poll of the wait
+				e.blockers = l.Blockers
+			}
 			if act != nil && act.WaitEventType == "Lock" {
 				e.event = act.WaitEvent
 			} else if e.event == "" {

@@ -59,7 +59,7 @@ func totals(inv proof.Invariant, kind, subject string, obs map[string]proof.Obse
 
 // lockConcerns lists a lock-judged stall budget's lock waits that break it
 // (lower bound over budget) or leave it at risk (upper bound over budget,
-// incomplete coverage, a failed sampler), or every one when it is not held.
+// whatever the coverage, or a failed sampler), or every one when it is not held.
 func lockConcerns(inv proof.Invariant, kind, subject string, obs map[string]proof.Observation) []Concern {
 	budget := big.NewRat(*inv.BudgetMS, 1)
 	label := budgetLabel(kind)
@@ -74,7 +74,9 @@ func lockConcerns(inv proof.Invariant, kind, subject string, obs map[string]proo
 			lines = append(lines, Concern{inv.ID, false, fmt.Sprintf("%s lock sampler error: %s (%s)", label, o.Error, o.ID), []string{o.ID}})
 			continue
 		}
-		risk := !okU || up.Cmp(budget) > 0 || o.Coverage != proof.CoverageComplete
+		// Incomplete coverage puts the budget at risk only when its upper
+		// bound (then the total latency) is over the budget.
+		risk := !okU || up.Cmp(budget) > 0
 		if !over && !risk && inv.Status == proof.StatusHeld {
 			continue
 		}

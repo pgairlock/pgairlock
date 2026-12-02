@@ -27,6 +27,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/store/storetest"
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/lab/labtest"
+	"github.com/pgairlock/pgairlock/pkg/proof"
 )
 
 // syncBuffer is a bytes.Buffer safe for the server goroutines.
@@ -257,10 +258,17 @@ func TestSecrets_NeverLeak(t *testing.T) {
 		t.Helper()
 		var v struct {
 			Verdict      string            `json:"verdict"`
+			Evaluation   string            `json:"evaluation"`
 			Observations []json.RawMessage `json:"observations"`
 		}
-		if err := json.Unmarshal([]byte(s), &v); err != nil || v.Verdict != "green" || len(v.Observations) == 0 {
-			t.Fatalf("%s: not a green proof with observations (%v):\n%.2000s", name, err, s)
+		// Stall budgets are judged on lock waits (lock_wait/v1), so host noise
+		// alone (CPU or I/O starvation of a shared runner) cannot turn this
+		// proof red; on failure the reasons say which budget and why.
+		if err := json.Unmarshal([]byte(s), &v); err != nil || v.Verdict != "green" || len(v.Observations) == 0 || v.Evaluation != proof.EvalLockWaitV1 {
+			var p proof.Proof
+			_ = json.Unmarshal([]byte(s), &p)
+			_, reasons := proof.Evaluate(p)
+			t.Fatalf("%s: not a green lock_wait/v1 proof with observations (%v): reasons %q\n%.2000s", name, err, reasons, s)
 		}
 	}
 	isMarkdownProof := func(name, s string) {

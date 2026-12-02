@@ -154,8 +154,33 @@ func TestLockSampler_FaultInjection(t *testing.T) {
 				}
 			}})
 	}
-	// L-AC5
+	// L-AC5: incomplete coverage raises the upper bound to the sample's total
+	// latency. A lock wait never exceeds it, so a total within the budget
+	// still proves held (2026-12-02); over the budget it stays unobserved.
+	shortReconnected := lsample(0, 120)
+	shortReconnected.Reconnected = true
+	short := []Sample{lsample(0, 120)}
 	cases = append(cases,
+		tc{name: "L-AC5 incomplete coverage within budget by total latency is held", samples: []Sample{shortReconnected},
+			polls: world(short, every(0, 120, 5, 1)), want: LockHeld,
+			check: func(t *testing.T, lw LockWait) { incomplete(t, lw); eq(t, "upper", lw.Upper, dms(120)) }},
+		tc{name: "L-AC5 incomplete coverage with a gap but total within budget is held", samples: short, want: LockHeld,
+			polls: world(short, append(every(0, 40, 5, 1), every(80, 120, 5, 1)...)),
+			check: func(t *testing.T, lw LockWait) { incomplete(t, lw); eq(t, "upper", lw.Upper, dms(120)) }},
+		tc{name: "no samples are unobserved", samples: nil, polls: world(one, reg), want: LockUnobserved},
+		// The holder can commit between the last poll's pg_locks read and its
+		// pg_blocking_pids: the blockers seen earlier in the episode are kept.
+		tc{name: "blockers survive an empty last read", samples: one, want: LockBroken,
+			check: func(t *testing.T, lw LockWait) {
+				if len(lw.Blockers) != 1 || lw.Blockers[0] != 202 {
+					t.Errorf("blockers %v, want [202]", lw.Blockers)
+				}
+			},
+			polls: mutate(world(one, reg, ep{50, 352}), func(i int, p *Poll) {
+				if i == 70 {
+					p.Locks[0].Blockers = nil
+				}
+			})},
 		tc{name: "L-AC5 reconnect", samples: []Sample{reconnected}, polls: world(one, reg), want: LockUnobserved,
 			check: func(t *testing.T, lw LockWait) { incomplete(t, lw); eq(t, "upper", lw.Upper, dms(400)) }},
 		tc{name: "L-AC5 missing PID row", samples: one, want: LockUnobserved, check: func(t *testing.T, lw LockWait) { incomplete(t, lw) },

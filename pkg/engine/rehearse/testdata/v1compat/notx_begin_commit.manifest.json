@@ -47,7 +47,7 @@
       "write_stall_budget.public.customers": 200
     },
     "concurrency": 0,
-    "engine_version": "0.1.0-dev",
+    "engine_version": "0.2.0-dev",
     "files": [
       {
         "name": "db/notx_begin_commit.sql",
@@ -93,5 +93,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:d57634bcd7c2bf4a1938447a12ac1211e444abec4513b1dd86443b08c95aa318"
+  "manifest_sha": "sha256:8fad398bf0d2bbfee62d9c426a0926d771e9d23ea964d00ec41644e914d6b63a"
 }

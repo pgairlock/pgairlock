@@ -84,6 +84,12 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	if err != nil {
 		return fail("probes: " + err.Error())
 	}
+	// The lock sampler covers every sample: stopped after r.Stop.
+	var obsCfg *pgx.ConnConfig
+	if env.Observer != nil {
+		obsCfg = env.Observer.Config()
+	}
+	ls := attack.StartLockSampler(ctx, obsCfg, r)
 	pid := mig.PgConn().PID()
 	done := make(chan attack.Migration, 1)
 	go func() { done <- env.Migrate(ctx, mig) }()
@@ -118,6 +124,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		wEnd = migEnd
 	}
 	series := r.Stop()
+	lp := ls.Stop()
 	win := Window{Start: wStart, End: wEnd, Observed: !wStart.IsZero()}
 	budgetMS := env.Budget(res.Invariant)
 	var samples []probe.Sample
@@ -126,8 +133,10 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		samples, target = append(samples, sr.Samples...), sr.Target
 	}
 	dec, why := Decide(samples, win, budgetMS, env.Probe.Interval)
-	// In-window samples are the attack's evidence; out-of-window ones are reported only.
-	ids := attack.RecordProbe(env.Add, probe.Series{Target: target, Samples: dec.InWindow}, env.Probe.Interval)
+	// In-window samples are the attack's evidence, with their lock waits;
+	// out-of-window ones are reported only. The status stays Decide's.
+	ids := attack.RecordProbeAndLocks(env.Add, probe.Series{Target: target, Samples: dec.InWindow}, env.Probe.Interval,
+		time.Duration(budgetMS)*time.Millisecond, lp)
 	windowMS := 0.0
 	start := migEnd
 	if win.Observed {

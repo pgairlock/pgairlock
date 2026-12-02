@@ -79,8 +79,11 @@ func lockWaitShapeGaps(o Observation) []string {
 
 // judgeLockWait judges one probe_lock_wait_ms observation against a budget.
 // A lower bound over the budget is a proven break (red), whatever the
-// coverage, error or upper bound. Otherwise the budget holds only with
-// complete coverage and an upper bound within it; anything else is amber.
+// coverage, error or upper bound. Otherwise the budget holds when the upper
+// bound is within it: with incomplete coverage the writer sets the upper
+// bound to the sample's total latency, which a lock wait never exceeds, so
+// held is still proven (2026-12-02). An upper bound over the budget is amber,
+// with the coverage reason when coverage was incomplete.
 // name is how the observation is cited in reasons, e.g. "O-3 (not cited)".
 func judgeLockWait(label, name string, o Observation, budgetMS int64) (red, amber []string) {
 	budget := decimalOf(budgetMS)
@@ -95,9 +98,11 @@ func judgeLockWait(label, name string, o Observation, budgetMS int64) (red, ambe
 	}
 	up, _ := parseNum(o.UpperBoundMS)
 	switch {
+	case up.Cmp(budget) <= 0:
 	case o.Coverage != CoverageComplete:
-		amber = append(amber, fmt.Sprintf("%s unobserved: %s lock-sampler coverage is incomplete: %s", label, name, o.CoverageReason))
-	case up.Cmp(budget) > 0:
+		amber = append(amber, fmt.Sprintf("%s unobserved: %s lock-sampler coverage is incomplete: %s; upper bound %s ms (total latency) is over budget %d ms",
+			label, name, o.CoverageReason, o.UpperBoundMS, budgetMS))
+	default:
 		amber = append(amber, fmt.Sprintf("%s unobserved: %s lock wait between %s and %s ms straddles budget %d ms",
 			label, name, o.LowerBoundMS, o.UpperBoundMS, budgetMS))
 	}
