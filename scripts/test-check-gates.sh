@@ -82,6 +82,20 @@ else echo "FAIL base moved on, PR does not touch gates"; cat "$tmp/out"; fail=1;
 # Maintainer exception: label gate-change whose latest labeled/unlabeled event is by a resolver.
 events "$tmp/ok.json" labeled:gate-change:maint-b
 FAKE_EVENTS="$tmp/ok.json" case_ pass "gate-change by a resolver" "$h" 7 o/r
+# Review of #290: a case merged under a case-variant root (Lab/Gallery/) is sealed too. Built with
+# plumbing so a case-insensitive file system cannot merge the two roots in the work tree.
+git checkout -q main
+blob="$(printf 'x\n' | git hash-object -w --stdin)"
+git read-tree "$base"
+git update-index --add --cacheinfo "100644,$blob,Lab/Gallery/sealed/case.yaml"
+variant_base="$(git commit-tree "$(git write-tree)" -p "$base" -m 'test: case-variant gallery root')"
+git update-index --add --cacheinfo "100644,$blob,Lab/Gallery/sealed/extra.sql"
+variant_head="$(git commit-tree "$(git write-tree)" -p "$variant_base" -m 'test: add to the case-variant case')"
+git read-tree "$base"
+bash "$root/scripts/check-gates.sh" "$variant_base" "$variant_head" > "$tmp/out" 2>&1
+if [[ $? == 1 ]]; then echo "ok   add a file to a case sealed under a case-variant root"
+else echo "FAIL add a file to a case sealed under a case-variant root"; cat "$tmp/out"; fail=1; fi
+
 FAKE_EVENTS="$tmp/ok.json" case_ pass "gallery case change with gate-change by a resolver" "$gal_mod" 7 o/r
 FAKE_EVENTS="$tmp/ok.json" case_ pass "gallery case addition with gate-change by a resolver" "$gal_add" 7 o/r
 FAKE_EVENTS="$tmp/none.json" case_ fail "gallery case change without the label" "$gal_mod" 7 o/r

@@ -24,9 +24,10 @@ git rev-parse --verify -q "$head^{commit}" >/dev/null || die "head $head is not 
 diff="$(git -c core.quotepath=false diff --no-renames --no-ext-diff --no-textconv --name-status -z "$base...$head" | tr '\0' '\n')" \
   || die "git diff $base...$head failed"
 mb="$(git merge-base "$base" "$head")" || die "no merge base for $base and $head"
-# Gallery case directories at the merge base, lower-cased (#246).
-cases="$(git -c core.quotepath=false ls-tree -z --name-only "$mb" lab/gallery/ | tr '\0' '\n' | LC_ALL=C tr '[:upper:]' '[:lower:]')" \
-  || die "git ls-tree $mb lab/gallery/ failed"
+# Gallery case directories at the merge base, lower-cased (#246). The whole tree is listed before the
+# case-insensitive root match, so a case merged under Lab/Gallery/ is sealed too (review of #290).
+tree="$(git -c core.quotepath=false ls-tree -r -z --name-only "$mb" | tr '\0' '\n')" || die "git ls-tree $mb failed"
+cases="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$tree" | { grep -Eo '^lab/gallery/[^/]+/' || true; } | sed 's#/$##' | sort -u)"
 # With -z, name-status prints the status and the path as separate NUL-terminated fields.
 changed=()
 while IFS= read -r status && IFS= read -r path; do
