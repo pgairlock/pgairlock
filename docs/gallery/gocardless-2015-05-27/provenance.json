@@ -1,0 +1,220 @@
+{
+  "schema": "pgairlock.gallery-provenance/v1",
+  "case": "gocardless-2015-05-27",
+  "commit": "a96ae026285a19b8ff1615064500648ca39acd26",
+  "generated": "2026-12-02",
+  "recipe_sha256": "911431d2a04196a5df8cfde141571e16802255f1fbee4995757307d9f82a481a",
+  "template": {
+    "name": "gallery_gocardless",
+    "rows": 100000
+  },
+  "budget_ms": 200,
+  "files": {
+    "V1__incident.sql": "sha256:a2116f86db845dc3f4aefa4995bcd78bdf2067f54a3de1147508731181d0a62a",
+    "V2__fixed.sql": "sha256:c166e9ab18faa6223da6ebfa149782f9eb4fd24b11bc4b4c744a53e5e82ce713",
+    "case.yaml": "sha256:e95371a0ef64093ce2417302200c6bdb87a769f28140637cb9f7781837f06f28",
+    "template.sql": "sha256:e15c61e4d01387d549a9f7a4769ddd8cc7b4ff881c565acc62bbb86575db6d74"
+  },
+  "tool": {
+    "engine_version": "0.2.0-dev",
+    "go_version": "go1.27.4"
+  },
+  "lab": {
+    "machine": "Apple M4 (darwin/arm64)",
+    "server_version": "17.12"
+  },
+  "variants": {
+    "fixed": {
+      "proof": "proofs/fixed.json",
+      "proof_digest": "sha256:d23189ef6f98c90f6e6e2c1ebe6e468eecbb080d8f539644cb9efdc76ef62532",
+      "manifest": {
+        "attack_params": {
+          "ATK-005a.public.customers": {
+            "hold_ms": 5000,
+            "table": "public.customers"
+          },
+          "ATK-005a.public.invoice_drafts": {
+            "hold_ms": 5000,
+            "table": "public.invoice_drafts"
+          }
+        },
+        "attack_registry": [
+          {
+            "id": "ATK-001",
+            "version": "1"
+          },
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-004",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          }
+        ],
+        "attacks": [
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          }
+        ],
+        "budgets": {
+          "read_stall_budget.public.customers": 200,
+          "read_stall_budget.public.invoice_drafts": 200,
+          "write_stall_budget.public.customers": 200,
+          "write_stall_budget.public.invoice_drafts": 200
+        },
+        "concurrency": 0,
+        "engine_version": "0.2.0-dev",
+        "files": [
+          {
+            "name": "V2__fixed.sql",
+            "role": "forward",
+            "sha": "sha256:c166e9ab18faa6223da6ebfa149782f9eb4fd24b11bc4b4c744a53e5e82ce713",
+            "transactional": true
+          }
+        ],
+        "fixture_seed": 0,
+        "golden_schema_sha": "sha256:364a7f700c584d581dc35bde572ac8cd4118e3fe6fff041b6b64d0c7ac9059ad",
+        "qps": 0,
+        "rules": [
+          {
+            "id": "PGA001",
+            "version": "2"
+          },
+          {
+            "id": "PGA006",
+            "version": "2"
+          },
+          {
+            "id": "PGA007",
+            "version": "1"
+          },
+          {
+            "id": "PGA008",
+            "version": "1"
+          },
+          {
+            "id": "PGA009",
+            "version": "1"
+          },
+          {
+            "id": "PGA010",
+            "version": "1"
+          },
+          {
+            "id": "PGA011",
+            "version": "1"
+          }
+        ],
+        "schema": "pgairlock.manifest/v1",
+        "server_version_num": 170012,
+        "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+      }
+    },
+    "incident": {
+      "proof": "proofs/incident.json",
+      "proof_digest": "sha256:3644f17c5f10d0c53dbb22b40f8dc80695b625ca4de8048731e98f2d4733ce9a",
+      "manifest": {
+        "attack_params": {
+          "ATK-005a.public.customers": {
+            "hold_ms": 5000,
+            "table": "public.customers"
+          },
+          "ATK-005a.public.invoice_drafts": {
+            "hold_ms": 5000,
+            "table": "public.invoice_drafts"
+          }
+        },
+        "attack_registry": [
+          {
+            "id": "ATK-001",
+            "version": "1"
+          },
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-004",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          }
+        ],
+        "attacks": [
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          }
+        ],
+        "budgets": {
+          "read_stall_budget.public.customers": 200,
+          "read_stall_budget.public.invoice_drafts": 200,
+          "write_stall_budget.public.customers": 200,
+          "write_stall_budget.public.invoice_drafts": 200
+        },
+        "concurrency": 0,
+        "engine_version": "0.2.0-dev",
+        "files": [
+          {
+            "name": "V1__incident.sql",
+            "role": "forward",
+            "sha": "sha256:a2116f86db845dc3f4aefa4995bcd78bdf2067f54a3de1147508731181d0a62a",
+            "transactional": true
+          }
+        ],
+        "fixture_seed": 0,
+        "golden_schema_sha": "sha256:364a7f700c584d581dc35bde572ac8cd4118e3fe6fff041b6b64d0c7ac9059ad",
+        "qps": 0,
+        "rules": [
+          {
+            "id": "PGA001",
+            "version": "2"
+          },
+          {
+            "id": "PGA006",
+            "version": "2"
+          },
+          {
+            "id": "PGA007",
+            "version": "1"
+          },
+          {
+            "id": "PGA008",
+            "version": "1"
+          },
+          {
+            "id": "PGA009",
+            "version": "1"
+          },
+          {
+            "id": "PGA010",
+            "version": "1"
+          },
+          {
+            "id": "PGA011",
+            "version": "1"
+          }
+        ],
+        "schema": "pgairlock.manifest/v1",
+        "server_version_num": 170012,
+        "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+      }
+    }
+  }
+}

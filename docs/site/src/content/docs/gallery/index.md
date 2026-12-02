@@ -11,6 +11,7 @@ Each case is a public Postgres migration incident that pgairlock reproduces on i
 
 | Case | Incident | Reproduced | Incident migration | Fixed migration |
 |---|---|---|---|---|
+| [Foreign key recreation queued behind a long read](gocardless-2015-05-27/) | 2015-05-27 | the ALTER TABLE that drops and recreates the foreign key queued behind a long-running read on the referenced table; reads of the referenced table piling up behind the queued ALTER TABLE | red | green |
 | [Plain index build on a large table](railway-2025-10-28/) | 2025-10-28 | write stall while a non-concurrent index builds | red | green |
 
 Cases live in [`lab/gallery/`](https://github.com/pgairlock/pgairlock/blob/main/lab/gallery/) and are sealed: a change to an existing case needs maintainer review. The format and the rules for writing about an incident are in the [failure gallery spec](https://github.com/pgairlock/pgairlock/blob/main/.ai/specs/2026-12-01-failure-gallery.md).

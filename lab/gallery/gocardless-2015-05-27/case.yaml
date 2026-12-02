@@ -1,0 +1,42 @@
+id: gocardless-2015-05-27
+title: Foreign key recreation queued behind a long read
+source:
+  url: https://gocardless.com/blog/zero-downtime-postgres-migrations-the-hard-parts/
+  published: 2015-05-27
+  checked: 2026-12-02
+summary: >-
+  According to the GoCardless post, a planned migration that dropped and recreated foreign key
+  constraints on recently renamed, empty tables caused about 15 seconds of unexpected API
+  downtime, although the same migration ran in a few hundred milliseconds against a backup of the
+  database. The post explains that adding a foreign key took AccessExclusive locks on both the
+  referencing table and the heavily used table it references; the lock request queued behind a
+  long-running read on the referenced table, and API read and write queries piled up behind it
+  until clients timed out. The post recommends setting lock_timeout in migrations, eliminating
+  long-running queries and splitting schema changes.
+reproduced:
+  - the ALTER TABLE that drops and recreates the foreign key queued behind a long-running read on the referenced table
+  - reads of the referenced table piling up behind the queued ALTER TABLE
+not_reproduced:
+  - the table renames deployed with the change (the template starts after the rename)
+  - API client timeouts and about 15 seconds of downtime (our reader holds its lock for a few seconds)
+  - their production traffic and table sizes
+  - the AccessExclusive lock the post describes for adding a foreign key (on current Postgres only the DROP takes it)
+template: {name: gallery_gocardless, rows: 100000}
+budget_ms: 200
+files: [case.yaml, template.sql, V1__incident.sql, V2__fixed.sql]
+incident:
+  file: V1__incident.sql
+  undo: null
+  queries: null
+  expect:
+    verdict: red
+    broke:
+      - attack: ATK-005a
+        evidence: {kind: read_stall, table: public.customers, min_margin: 2.0}
+    lint: [PGA006]
+fixed:
+  file: V2__fixed.sql
+  undo: null
+  queries: null
+  expect: {verdict: green}
+reproducible: true
