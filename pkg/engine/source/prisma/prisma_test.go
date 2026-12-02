@@ -258,6 +258,11 @@ func TestAdapterPrisma_BoundaryIgnoresQuotedDollars(t *testing.T) {
 	write(t, dir, "migration_lock.toml", "provider = \"postgresql\"\n")
 	write(t, dir, "20260101000000_a/migration.sql", "-- costs $$\nCOMMENT ON TABLE t IS 'a $$ b';\nALTER TABLE \"t$x$\" ADD COLUMN c int; /* $q$ */\n")
 	mustLoad(t, source.Options{Dir: dir, ToolVersion: "7.10.1"})
+	// Review of #301: a backslash-escaped quote inside an escape string does not end it.
+	dir = t.TempDir()
+	write(t, dir, "migration_lock.toml", "provider = \"postgresql\"\n")
+	write(t, dir, "20260101000000_a/migration.sql", "COMMENT ON TABLE t IS E'it\\'s $$';\nCOMMENT ON TABLE u IS e'a\\\\';\nALTER TABLE t ADD COLUMN c int;\n")
+	mustLoad(t, source.Options{Dir: dir, ToolVersion: "7.10.1"})
 }
 
 // A declared parser outcome accepts the file and is a declared fact (amber).
