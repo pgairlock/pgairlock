@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/source"
 )
@@ -120,6 +121,10 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 			return nil, source.Errorf(m.path, 0, "Flyway refuses to migrate: Migration checksum mismatch for migration version %s (applied %s, resolved locally %d)",
 				row.Version, fmtChecksum(row.Checksum), checksum(string(raw)))
 		}
+		if (baseline == nil || v.compare(*baseline) > 0) && descriptionMismatch(m.desc, row.Description) {
+			return nil, source.Errorf(m.path, 0, "Flyway refuses to migrate: Migration description mismatch for migration version %s (applied %q, resolved locally %q)",
+				row.Version, row.Description, m.desc)
+		}
 	}
 	for desc := range latestR {
 		if _, ok := resolvedR[desc]; !ok {
@@ -152,6 +157,21 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 		}
 	}
 	return out, nil
+}
+
+// descriptionMismatch is Flyway 13.13.0 MigrationInfoImpl.descriptionMismatch:
+// the applied description is the resolved one abbreviated to 200 characters
+// (AbbreviationUtils: 197 + "..."), or the marker for an empty description
+// (review of #305).
+func descriptionMismatch(resolved, applied string) bool {
+	if applied == "<< no description >>" {
+		return resolved != ""
+	}
+	// Java counts UTF-16 code units.
+	if u := utf16.Encode([]rune(resolved)); len(u) > 200 {
+		resolved = string(utf16.Decode(u[:197])) + "..."
+	}
+	return resolved != applied
 }
 
 // sameChecksum: ResolvedMigration.checksumMatches, the checksum after

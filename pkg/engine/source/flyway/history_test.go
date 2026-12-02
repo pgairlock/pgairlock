@@ -147,6 +147,25 @@ func TestFlywayHistory_ValidationRejects(t *testing.T) {
 
 	_, err = loadHistory(t, historyDir(t, "id"), nil)
 	wantSemanticsError(t, err, "", "history was not read")
+
+	// Review of #305: Flyway 13.13.0 MigrationInfoImpl.descriptionMismatch — a
+	// renamed applied migration with unchanged SQL is refused (DESCRIPTION_MISMATCH);
+	// the applied side may be abbreviated to 200 characters or the empty marker.
+	renamed := rowV1
+	renamed.Description = "renamed"
+	_, err = loadHistory(t, historyDir(t, "id"), applied(renamed))
+	wantSemanticsError(t, err, "sql/V1__one.sql", "Migration description mismatch for migration version 1")
+	if !descriptionMismatch("", "x") || descriptionMismatch("", "<< no description >>") || !descriptionMismatch("one", "<< no description >>") {
+		t.Error("empty-description marker handled wrongly")
+	}
+	ł := strings.Repeat("ł", 210) // two bytes, one UTF-16 unit
+	if descriptionMismatch(ł, string([]rune(ł)[:197])+"...") {
+		t.Error("abbreviation must count UTF-16 units, not bytes")
+	}
+	long := strings.Repeat("d", 210)
+	if descriptionMismatch(long, long[:197]+"...") || !descriptionMismatch(long, long) {
+		t.Error("200-character abbreviation handled wrongly")
+	}
 }
 
 // A baseline marks versions at or below it as applied (Flyway info:
