@@ -200,3 +200,24 @@ reproducible: false
 		t.Fatalf("page-only case rehearsed: %d runs, %v", len(*runs), errs)
 	}
 }
+
+// Review of #293: a migration that indexes several tables yields one ATK-005b
+// per table; the expectation is met by whichever instance broke with the
+// required evidence, not only by the first.
+func TestGalleryEvidence_SeveralInstancesOfAnAttack(t *testing.T) {
+	p := redProof("public.events", proof.ProbeWrite, "450")
+	other := redProof("public.accounts", proof.ProbeWrite, "450")
+	o := other.Observations[0]
+	o.ID = "O-9"
+	p.Observations = append(p.Observations, o)
+	a := other.Attacks[0]
+	a.Evidence = []string{"O-9"}
+	inv := other.Invariants[0]
+	inv.Evidence = []string{"O-9"}
+	p.Attacks = append([]proof.Attack{a}, p.Attacks...) // the other table's instance comes first
+	p.Invariants = append(p.Invariants, inv)
+	reh, _ := fake(p)
+	if errs := Check(context.Background(), loadDemo(t, validCaseYAML), reh, nil); len(errs) > 0 {
+		t.Fatalf("the later instance on public.events was not accepted:\n%s", joined(errs))
+	}
+}

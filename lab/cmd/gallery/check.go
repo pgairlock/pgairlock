@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -147,18 +148,34 @@ func checkProof(c *Case, want Expect, p proof.Proof) []error {
 	return errs
 }
 
+// checkBroke accepts the expectation when any instance of the attack (one per
+// subject, e.g. per indexed table) broke with the required evidence (review
+// of #293); otherwise it reports why each instance did not.
 func checkBroke(c *Case, b Broke, p proof.Proof) error {
-	i := slices.IndexFunc(p.Attacks, func(a proof.Attack) bool { return a.ID == b.Attack })
-	if i < 0 {
-		return fmt.Errorf("attack did not run")
-	}
-	a := p.Attacks[i]
-	if a.Status != proof.AttackBroke {
-		return fmt.Errorf("attack is %s, want broke (%s)", a.Status, a.Report)
-	}
 	obs := map[string]proof.Observation{}
 	for _, o := range p.Observations {
 		obs[o.ID] = o
+	}
+	var why []string
+	for _, a := range p.Attacks {
+		if a.ID != b.Attack {
+			continue
+		}
+		err := instanceBroke(c, b, a, p, obs)
+		if err == nil {
+			return nil
+		}
+		why = append(why, err.Error())
+	}
+	if len(why) == 0 {
+		return fmt.Errorf("attack did not run")
+	}
+	return errors.New(strings.Join(why, "; "))
+}
+
+func instanceBroke(c *Case, b Broke, a proof.Attack, p proof.Proof, obs map[string]proof.Observation) error {
+	if a.Status != proof.AttackBroke {
+		return fmt.Errorf("attack is %s, want broke (%s)", a.Status, a.Report)
 	}
 	switch b.Evidence.Kind {
 	case EvWriteStall, EvReadStall:
