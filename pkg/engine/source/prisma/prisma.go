@@ -218,8 +218,15 @@ func lexical(text string) (string, int) {
 			line += strings.Count(text[i:j], "\n")
 			i = j - 1
 		case c == '\'' || c == '"':
+			// An escape string E'…' (the E is the previous one-letter word) treats a
+			// backslash as escaping the next byte, so \' does not end it (review of #301).
+			escape := c == '\'' && i > 0 && (text[i-1] == 'E' || text[i-1] == 'e') && (i == 1 || !isIdent(text[i-2]))
 			j := i + 1
 			for j < len(text) {
+				if escape && text[j] == '\\' {
+					j += 2
+					continue
+				}
 				if text[j] == c && j+1 < len(text) && text[j+1] == c {
 					j += 2
 					continue
