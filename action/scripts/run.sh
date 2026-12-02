@@ -55,11 +55,26 @@ if [[ -n "$from" || -n "$srcdir" ]]; then
   # modified, deleted or renamed). Nothing changed: nothing to prove, the job skips. A base
   # that cannot be compared fails closed; it is never read as "nothing changed".
   if [[ -n "${BASE_SHA:-}" ]]; then
-    if ! changed="$(git diff --name-only "$BASE_SHA...HEAD" -- ":(literal)$srcdir" 2>&1)"; then
+    # Prisma and Drizzle also read package.json and the lockfiles from dir up to the
+    # repository root (version and driver): a change there is a change to prove (review of #312).
+    specs=(":(literal)$srcdir")
+    case "$from" in
+      prisma | drizzle)
+        up="$srcdir"
+        while :; do
+          for meta in package.json package-lock.json pnpm-lock.yaml yarn.lock; do
+            if [[ "$up" == . ]]; then specs+=(":(literal)$meta"); else specs+=(":(literal)$up/$meta"); fi
+          done
+          [[ "$up" == . ]] && break
+          if [[ "$up" == */* ]]; then up="${up%/*}"; else up=.; fi
+        done
+        ;;
+    esac
+    if ! changed="$(git diff --name-only "$BASE_SHA...HEAD" -- "${specs[@]}" 2>&1)"; then
       fail 5 "cannot list the files changed under $srcdir since the base commit (check out with fetch-depth: 0): $changed"
     fi
     if [[ -z "$changed" ]]; then
-      echo "pgairlock: no file under $srcdir changed in this pull request; nothing to prove, skipped"
+      echo "pgairlock: no migration input under $srcdir (or, for $from, its package metadata) changed in this pull request; nothing to prove, skipped"
       emit 0 "" "" "" "" true
       exit 0
     fi

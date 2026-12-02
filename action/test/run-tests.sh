@@ -210,6 +210,17 @@ expect "source unchanged: pgairlock not called" 0 "$(wc -l < "$l" | tr -d ' ')"
 expect "source unchanged: job passes" 0 $?
 gitc checkout -q -
 
+# Review of #312: Prisma and Drizzle read the lockfiles and package.json from dir up to the
+# repository root; a change there (for example a runner upgrade) is a change to prove.
+gitc checkout -q "$base_sha" && echo '{}' > "$repo/package-lock.json" && gitc add package-lock.json && gitc commit -qm lock
+o="$tmp/out-src-lock"; l="$tmp/log-src-lock"
+src_run "$o" "$l" FAKE_VERDICT=green INPUT_FROM=prisma
+expect "source lockfile change (prisma): not skipped" false "$(out_value "$o" skipped)"
+o="$tmp/out-src-lockfw"; l="$tmp/log-src-lockfw"
+src_run "$o" "$l" FAKE_VERDICT=green
+expect "source lockfile change (flyway): skipped" true "$(out_value "$o" skipped)"
+gitc checkout -q -
+
 # A deleted or renamed file under dir is a change too.
 gitc checkout -q "$base_sha" && gitc rm -q migrations/flyway/V1__t.sql && gitc commit -qm del
 o="$tmp/out-src-del"; l="$tmp/log-src-del"
