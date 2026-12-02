@@ -1,0 +1,60 @@
+name: first-proof
+# A newcomer's path to the first Change Proof (#237): installs the latest release (checksum-verified), then
+# replays the README "60-second demo" block exactly as written, on a fresh GitHub runner with an empty HOME
+# and no Go toolchain on PATH (scripts/first-proof.sh says why the runner and not a container). Fails when a
+# documented command fails or the run takes longer than 5 minutes. Per-step timings go to the job summary and
+# the `first-proof` artifact, which scripts/weekly-report.sh reads.
+on:
+  schedule:
+    - cron: "30 5 * * 1" # before weekly-maintenance (06:00) so the report shows this week's run
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release to install (vX.Y.Z); empty for the latest
+        required: false
+        default: ""
+        type: string
+  release:
+    types: [published]
+  # A release published by the release workflow's GITHUB_TOKEN does not trigger `release` events;
+  # workflow_run does.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: first-proof
+  cancel-in-progress: false
+jobs:
+  first-proof:
+    name: clean machine to first proof
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A release run replays the docs of that release; otherwise the docs on main.
+          ref: ${{ github.event.release.tag_name || github.event.workflow_run.head_branch || '' }}
+      - name: Replay the demo and time it
+        env:
+          FIRST_PROOF_VERSION: ${{ inputs.version || github.event.release.tag_name || github.event.workflow_run.head_branch || '' }}
+          FIRST_PROOF_OUT: ${{ runner.temp }}/first-proof
+        run: |
+          [[ -z "$FIRST_PROOF_VERSION" || "$FIRST_PROOF_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
+            || { echo "version must look like v0.1.0"; exit 1; }
+          scripts/first-proof.sh
+      - name: Keep the timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-proof
+          path: |
+            ${{ runner.temp }}/first-proof/first-proof.json
+            ${{ runner.temp }}/first-proof/summary.md
+          if-no-files-found: ignore
+          retention-days: 30
