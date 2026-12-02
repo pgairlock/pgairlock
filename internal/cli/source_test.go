@@ -47,10 +47,12 @@ func TestSourceFlags_Validation(t *testing.T) {
 		{"lint --from without --dir", []string{"lint", "--json", "--from", "flyway"}, "--from needs --dir"},
 		{"plan --from without --dir", []string{"plan", "--json", "--from", "flyway"}, "--from needs --dir"},
 		{"rehearse --from without --dir", []string{"rehearse", "--json", "--from", "flyway"}, "--from needs --dir"},
-		{"unknown tool", []string{"lint", "--json", "--from", "liquibase", "--dir", dir}, `unknown migration tool "liquibase" (supported: flyway)`},
-		{"rehearse unknown tool", []string{"rehearse", "--json", "--from", "liquibase", "--dir", dir}, "supported: flyway"},
+		{"unknown tool", []string{"lint", "--json", "--from", "liquibase", "--dir", dir}, `unknown migration tool "liquibase" (supported: drizzle, flyway, prisma)`},
+		{"rehearse unknown tool", []string{"rehearse", "--json", "--from", "liquibase", "--dir", dir}, "supported: drizzle, flyway, prisma"},
 		{"--pending without --from", []string{"plan", "--json", "--pending", "after:1", greenFixture}, "--pending needs --from"},
 		{"--tool-version without --from", []string{"rehearse", "--json", "--tool-version", "13.13.0", "--file", greenFixture}, "--tool-version needs --from"},
+		{"--prisma-parse without --from prisma", []string{"lint", "--json", "--from", "flyway", "--dir", dir, "--prisma-parse", "split"}, "--prisma-parse needs --from prisma"},
+		{"bad --prisma-parse", []string{"lint", "--json", "--from", "prisma", "--dir", dir, "--prisma-parse", "maybe"}, "--prisma-parse"},
 		{"bad --pending", []string{"lint", "--json", "--from", "flyway", "--dir", dir, "--pending", "latest"}, "want all or after:<id>"},
 	}
 	for _, c := range cases {
@@ -241,5 +243,24 @@ func TestPlanFromFlyway_JSONRefused(t *testing.T) {
 	env := parseEnvelope(t, out)
 	if code != envelope.ExitUsage || env.OK || env.Error.Code != envelope.CodeUsage || !strings.Contains(env.Error.Message, "plan.v1") {
 		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
+// Prisma and Drizzle are registered: lint reads their layouts (the adapters'
+// own testdata) and reports findings at the origin.
+func TestLintFromPrismaAndDrizzle(t *testing.T) {
+	for _, c := range []struct{ tool, dir, version string }{
+		{"prisma", filepath.Join("..", "..", "pkg", "engine", "source", "prisma", "testdata", "cic_mixed"), "7.10.1"},
+		{"drizzle", filepath.Join("..", "..", "pkg", "engine", "source", "drizzle", "testdata", "cic", "drizzle"), "0.45.4"},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			out, stderr, code := runCLI(t, nil, "lint", "--json", "--from", c.tool, "--dir", c.dir, "--tool-version", c.version)
+			if code != envelope.ExitOK && code != envelope.ExitFindings {
+				t.Fatalf("exit %d\n%s%s", code, out, stderr)
+			}
+			if env := parseEnvelope(t, out); !env.OK {
+				t.Fatalf("not ok: %s", out)
+			}
+		})
 	}
 }

@@ -15,13 +15,17 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/script"
 	"github.com/pgairlock/pgairlock/pkg/engine/source"
+	"github.com/pgairlock/pgairlock/pkg/engine/source/drizzle"
 	"github.com/pgairlock/pgairlock/pkg/engine/source/flyway"
+	"github.com/pgairlock/pgairlock/pkg/engine/source/prisma"
 )
 
 // sourceAdapters is the --from registry (migration sources spec): one entry
 // per supported migration tool, keyed by its --from name.
 var sourceAdapters = map[string]source.Adapter{
-	"flyway": flyway.Adapter{},
+	"drizzle": drizzle.Adapter{},
+	"flyway":  flyway.Adapter{},
+	"prisma":  prisma.Adapter{},
 }
 
 // sourceTools lists the supported --from names, sorted.
@@ -37,14 +41,16 @@ func sourceTools() []string {
 // sourceFlags are the flags that read migrations in a tool's layout
 // (lint, plan, rehearse).
 type sourceFlags struct {
-	from, dir, pending, toolVersion string
+	from, dir, pending, toolVersion, prismaParse string
+	parse                                        source.PrismaParse
 }
 
 func (s *sourceFlags) register(c *cobra.Command) {
 	c.Flags().StringVar(&s.from, "from", "", "read the migrations in this tool's layout from --dir instead of single files (supported: "+strings.Join(sourceTools(), ", ")+")")
 	c.Flags().StringVar(&s.dir, "dir", "", "with --from: the tool's migrations directory")
 	c.Flags().StringVar(&s.pending, "pending", "all", "with --from: the pending migrations: all, or after:<id>")
-	c.Flags().StringVar(&s.toolVersion, "tool-version", "", "with --from: the version of the tool that runs the migrations (for example 13.13.0)")
+	c.Flags().StringVar(&s.toolVersion, "tool-version", "", "with --from: the version of the tool that runs the migrations (for example 13.13.0; for drizzle, the drizzle-orm version)")
+	c.Flags().StringVar(&s.prismaParse, "prisma-parse", "", "with --from prisma: declare how Prisma's parser treats a file outside pgairlock's support boundary: split or whole (a declared fact: the proof is at best amber)")
 }
 
 // selected validates the flags and returns the adapter, or nil when no
@@ -53,7 +59,7 @@ func (s *sourceFlags) register(c *cobra.Command) {
 // Every error is a usage error.
 func (s *sourceFlags) selected(c *cobra.Command, singles string) (source.Adapter, source.Pending, error) {
 	if s.from == "" && s.dir == "" {
-		for _, f := range []string{"pending", "tool-version"} {
+		for _, f := range []string{"pending", "tool-version", "prisma-parse"} {
 			if c.Flags().Changed(f) {
 				return nil, source.Pending{}, fmt.Errorf("--%s needs --from and --dir", f)
 			}
@@ -76,13 +82,19 @@ func (s *sourceFlags) selected(c *cobra.Command, singles string) (source.Adapter
 	if err != nil {
 		return nil, source.Pending{}, fmt.Errorf("--pending: %v", err)
 	}
+	if s.prismaParse != "" && s.from != "prisma" {
+		return nil, source.Pending{}, fmt.Errorf("--prisma-parse needs --from prisma")
+	}
+	if s.parse, err = source.ParsePrismaParse(s.prismaParse); err != nil {
+		return nil, source.Pending{}, fmt.Errorf("--prisma-parse: %v", err)
+	}
 	return a, p, nil
 }
 
 // load reads the pending migrations. A failure is an invalid-input envelope
 // naming the file (as a path under --dir) and line.
 func (s *sourceFlags) load(a source.Adapter, p source.Pending) (source.Result, *envelope.Envelope) {
-	res, err := a.Load(source.Options{Dir: s.dir, ToolVersion: s.toolVersion, Pending: p})
+	res, err := a.Load(source.Options{Dir: s.dir, ToolVersion: s.toolVersion, Pending: p, PrismaParse: s.parse})
 	if err == nil {
 		return res, nil
 	}
