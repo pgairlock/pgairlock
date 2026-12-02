@@ -193,6 +193,23 @@ func TestRecordProbeLocks_SamplerFailureIsUnobserved(t *testing.T) {
 // With incomplete coverage the written upper bound is the series' longest
 // judged sample latency, never less: the reader may then hold the budget on
 // it (2026-12-02), since a lock wait never exceeds its sample's latency.
+// Review of #288: a completely covered long sample keeps its proven bound; only
+// incomplete samples fall back to their total latency.
+func TestRecordLockWait_MixedSeriesKeepsCompleteBounds(t *testing.T) {
+	samples := []probe.Sample{execSample(0, 40), execSample(40, 390)}
+	s := probe.Series{Target: probe.Target{Kind: probe.Write, Table: "public.t"}, Samples: samples}
+	add, _ := recorder()
+	// Polls start at 30 ms: the 40 ms sample has a gap (incomplete), the 350 ms one is fully covered without lock waits.
+	lp := LockPolls{Polls: pollsOver(samples, 30, 390, -1, -1), Interval: probe.DefaultLockPollInterval}
+	_, lw, verdict := RecordLockWait(add, s, lp, lms(200))
+	if lw.Samples[1].Complete != true || lw.Samples[0].Complete {
+		t.Fatalf("fixture: coverage %v/%v, want incomplete then complete", lw.Samples[0].Complete, lw.Samples[1].Complete)
+	}
+	if lw.Upper > lms(200) || verdict != probe.LockHeld {
+		t.Errorf("upper %v verdict %s, want held within 200 ms (the 350 ms sample is fully covered without lock waits)", lw.Upper, verdict)
+	}
+}
+
 func TestRecordProbeLocks_IncompleteUpperIsTotalLatency(t *testing.T) {
 	samples := []probe.Sample{execSample(0, 10), execSample(10, 130), execSample(130, 140)}
 	s := probe.Series{Target: probe.Target{Kind: probe.Write, Table: "public.t"}, Samples: samples}

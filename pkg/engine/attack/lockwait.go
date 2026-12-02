@@ -101,14 +101,16 @@ func LockWaitObservation(s probe.Series, lw probe.LockWait) proof.Observation {
 // RecordLockWait records the probe_lock_wait_ms of one series over exactly
 // its samples (the judged ones) and judges it against budget.
 //
-// With incomplete coverage the upper bound written (and judged) is at least
-// the longest judged sample latency: a reader may hold the budget on it,
-// because a lock wait never exceeds its sample's latency.
+// The upper bound written (and judged) is at least the latency of every
+// incompletely covered sample: a reader may hold the budget on it, because a
+// lock wait never exceeds its sample's latency.
 func RecordLockWait(add func(proof.Observation) string, s probe.Series, lp LockPolls, budget time.Duration) (string, probe.LockWait, probe.LockVerdict) {
 	lw := probe.EstimateLockWait(s.Samples, lp.Polls, lp.Interval, lp.Err)
-	if !lw.Complete {
-		for _, smp := range s.Samples {
-			lw.Upper = max(lw.Upper, smp.Duration)
+	// Only an incomplete sample falls back to its latency; a completely covered
+	// one keeps its proven bound (review of #288).
+	for i, r := range lw.Samples {
+		if !r.Complete && i < len(s.Samples) {
+			lw.Upper = max(lw.Upper, s.Samples[i].Duration)
 		}
 	}
 	return add(LockWaitObservation(s, lw)), lw, probe.Judge(lw, budget)
