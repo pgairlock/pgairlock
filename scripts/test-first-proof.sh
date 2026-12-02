@@ -171,8 +171,9 @@ run_fp() { FAKE_LOG="$tmp/log" FAKE_STATE="$tmp/state" PATH="$tmp/fake:$PATH" FI
 run_fp env FIRST_PROOF_LAB_NAME=fp-test FIRST_PROOF_LAB_PORT=55499; rc=$?
 [[ $rc == 0 ]] && ok "full run passes" || { bad "full run passes (rc $rc)"; cat "$tmp/stdout"; }
 grep -q -- "docker run -d --name fp-test -p 127.0.0.1:55499:5432 postgres:17" "$tmp/log" && ok "the lab runs under the override" || bad "the lab runs under the override"
-grep -q "pgairlock lab init HOME=$tmp/out/work/home DSN=postgres://postgres:lab@127.0.0.1:55499/postgres?sslmode=disable GO=none" "$tmp/log" \
+grep -q "pgairlock lab init HOME=$tmp/out/work/home DSN=postgres://postgres:lab@127.0.0.1:55499/postgres?sslmode=disable GO=$tmp/out/work/bin/go" "$tmp/log" \
   && ok "steps run with a fresh HOME, the documented port override and no Go toolchain" || { bad "fresh HOME, DSN, no go"; cat "$tmp/log"; }
+! "$tmp/out/work/bin/go" version >/dev/null 2>&1 && ok "go on the clean PATH is a failing stub" || bad "go on the clean PATH is a failing stub"
 [[ "$(cat "$tmp/out/work/repo/mark.txt" 2>/dev/null)" == carried ]] && ok "exports carry from one step to the next" || bad "exports carry from one step to the next"
 grep -q "docker rm -f -v fp-test" "$tmp/log" && ok "the test lab is removed afterwards" || bad "the test lab is removed afterwards"
 jq -e '.ok and (.steps | map(.name) == ["install (path)","1. The lab","2. Template","doctor","3. Proof","read the proof"]) and .proofs == [{"file":"proof.json","verdict":"red"}] and .first_proof_ms > 0 and (.rewrites | test("fp-test"))' \

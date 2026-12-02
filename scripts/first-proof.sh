@@ -196,10 +196,11 @@ fp_main() {
     # The override the README documents for a taken port.
     base_env+=(PGAIRLOCK_LAB_PORT="$FP_LAB_PORT" PGAIRLOCK_LAB_DSN="postgres://postgres:lab@127.0.0.1:$FP_LAB_PORT/postgres?sslmode=disable")
   fi
-  if env -i "${base_env[@]}" sh -c 'command -v go' >/dev/null 2>&1; then
-    echo "first-proof: a Go toolchain is on the clean PATH ($path); the run would not measure a newcomer" >&2
-    return 2
-  fi
+  # A newcomer has no Go toolchain. Runner images may ship one in /usr/bin, so a stub
+  # first on the clean PATH makes any documented use of go fail instead of the run
+  # depending on the image.
+  printf '#!/bin/sh\necho "first-proof: go is not available to a newcomer; a documented command needs it" >&2\nexit 127\n' > "$work/bin/go"
+  chmod +x "$work/bin/go"
   fp_started=0 fp_lab="$lab"
   # shellcheck disable=SC2329,SC2317 # invoked by the trap
   fp_cleanup() { ((fp_started)) && docker rm -f -v "$fp_lab" >/dev/null 2>&1; true; }
