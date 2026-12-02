@@ -1,0 +1,58 @@
+{
+  "id": "demo-2025-01-02",
+  "title": "Plain index build on a large table",
+  "source": {
+    "url": "https://example.com/postmortem",
+    "published": "2025-01-02",
+    "checked": "2026-12-01"
+  },
+  "summary": "According to the incident report, an index on a large table was created without CONCURRENTLY and writes queued behind it.",
+  "reproduced": [
+    "write stall while a non-concurrent index builds"
+  ],
+  "not_reproduced": [
+    "connection pool exhaustion",
+    "table size of about 1 billion rows"
+  ],
+  "template": {
+    "name": "gallery_demo",
+    "rows": 300000
+  },
+  "budget_ms": 200,
+  "files": [
+    "case.yaml",
+    "template.sql",
+    "V1__incident.sql",
+    "V2__fixed.sql"
+  ],
+  "incident": {
+    "file": "V1__incident.sql",
+    "undo": null,
+    "queries": null,
+    "expect": {
+      "verdict": "red",
+      "broke": [
+        {
+          "attack": "ATK-005b",
+          "evidence": {
+            "kind": "write_stall",
+            "table": "public.big_table",
+            "min_margin": 2.0
+          }
+        }
+      ],
+      "lint": [
+        "PGA001"
+      ]
+    }
+  },
+  "fixed": {
+    "file": "V2__fixed.sql",
+    "undo": null,
+    "queries": null,
+    "expect": {
+      "verdict": "amber"
+    }
+  },
+  "reproducible": true
+}

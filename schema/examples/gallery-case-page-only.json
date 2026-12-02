@@ -1,0 +1,9 @@
+{
+  "id": "demo-2025-01-02",
+  "title": "Replica lag during a backfill",
+  "source": {"url": "https://example.com/postmortem", "published": "2025-01-02", "checked": "2026-12-01"},
+  "summary": "According to the incident report, a backfill made a replica fall behind.",
+  "why_not": "needs a streaming replica",
+  "files": ["case.yaml"],
+  "reproducible": false
+}

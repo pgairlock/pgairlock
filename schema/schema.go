@@ -34,6 +34,7 @@ var Names = []string{
 	"attack-params.v1.json",
 	"change-request.v1.json",
 	"envelope.v1.json",
+	"gallery-case.v1.json",
 	"manifest.v1.json",
 	"manifest.v2.json",
 	"observation.v1.json",

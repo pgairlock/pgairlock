@@ -1,0 +1,40 @@
+id: railway-2025-10-28
+title: Plain index build on a large table
+source:
+  url: https://blog.railway.com/p/incident-report-oct-28th-2025
+  published: 2025-10-28
+  checked: 2026-12-02
+summary: >-
+  According to the incident report, a routine change to Railway's Postgres database added a new
+  column with an index to a table of about one billion records, and the index was created without
+  the CONCURRENTLY option. The report states that queries against the database queued behind the
+  index operation, which completed after about 30 minutes, while API servers kept opening
+  connections until the PgBouncer configuration exceeded the Postgres connection limit, including
+  the slots reserved for administrative access. The dashboard, CLI operations that rely on the API,
+  GitHub-based deployments and the Public API were disrupted; running deployments stayed online.
+reproduced:
+  - write stall while a non-concurrent index builds
+not_reproduced:
+  - connection pool exhaustion (PgBouncer exceeding the Postgres connection limit)
+  - no administrative connection left to cancel the index build
+  - table size of about 1 billion records and a build of about 30 minutes
+  - impact on the dashboard, CLI, deployments and Public API
+template: {name: gallery_railway, rows: 1000000}
+budget_ms: 200
+files: [case.yaml, template.sql, V1__incident.sql, V2__fixed.sql]
+incident:
+  file: V1__incident.sql
+  undo: null
+  queries: null
+  expect:
+    verdict: red
+    broke:
+      - attack: ATK-005b
+        evidence: {kind: write_stall, table: public.events, min_margin: 2.0}
+    lint: [PGA001]
+fixed:
+  file: V2__fixed.sql
+  undo: null
+  queries: null
+  expect: {verdict: green}
+reproducible: true
