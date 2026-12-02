@@ -96,6 +96,21 @@ bash "$root/scripts/check-gates.sh" "$variant_base" "$variant_head" > "$tmp/out"
 if [[ $? == 1 ]]; then echo "ok   add a file to a case sealed under a case-variant root"
 else echo "FAIL add a file to a case sealed under a case-variant root"; cat "$tmp/out"; fail=1; fi
 
+# Review of #290: the bare root as a file or symlink (on a base without a gallery), and a symlink inside a
+# new case, are never a new case.
+git checkout -q main; git read-tree "$base"; git rm -q -r --cached lab/gallery >/dev/null
+nogal="$(git commit-tree "$(git write-tree)" -p "$base" -m 'test: base without a gallery')"
+for spec in "$nogal:lab/gallery:120000:root symlink" "$nogal:lab/gallery:100644:root file" "$base:lab/gallery/newcase/case.yaml:120000:symlink in a new case"; do
+  IFS=: read -r gbase gpath gmode gname <<<"$spec"
+  git read-tree "$gbase"
+  git update-index --add --cacheinfo "$gmode,$blob,$gpath"
+  ghead="$(git commit-tree "$(git write-tree)" -p "$gbase" -m "test: $gname")"
+  bash "$root/scripts/check-gates.sh" "$gbase" "$ghead" > "$tmp/out" 2>&1
+  if [[ $? == 1 ]]; then echo "ok   gallery $gname needs the label"
+  else echo "FAIL gallery $gname needs the label"; cat "$tmp/out"; fail=1; fi
+done
+git read-tree "$base"
+
 FAKE_EVENTS="$tmp/ok.json" case_ pass "gallery case change with gate-change by a resolver" "$gal_mod" 7 o/r
 FAKE_EVENTS="$tmp/ok.json" case_ pass "gallery case addition with gate-change by a resolver" "$gal_add" 7 o/r
 FAKE_EVENTS="$tmp/none.json" case_ fail "gallery case change without the label" "$gal_mod" 7 o/r

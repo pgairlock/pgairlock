@@ -33,9 +33,12 @@ changed=()
 while IFS= read -r status && IFS= read -r path; do
   if [[ "$status" == A ]]; then
     # An added gallery file passes only inside a new case directory with an ASCII name.
-    if grep -Eiq '^lab/gallery/' <<<"$path"; then
-      case_dir="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$path" | grep -Eo '^lab/gallery/[^/]+/')"
-      if [[ -z "$case_dir" ]] || LC_ALL=C grep -q '[^ -~]' <<<"$path" || grep -Fxq "${case_dir%/}" <<<"$cases"; then
+    # The bare root (a file or symlink named lab/gallery) and any symlink under it are never a new case:
+    # a symlink can expose files outside the gate (review of #290).
+    if grep -Eiq '^lab/gallery(/|$)' <<<"$path"; then
+      case_dir="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$path" | grep -Eo '^lab/gallery/[^/]+/' || true)"
+      mode="$(git ls-tree "$head" -- "$path" | cut -d' ' -f1)" || die "git ls-tree $head $path failed"
+      if [[ -z "$case_dir" || "$mode" == 120000 ]] || LC_ALL=C grep -q '[^ -~]' <<<"$path" || grep -Fxq "${case_dir%/}" <<<"$cases"; then
         changed+=("$status $path")
       fi
     fi
