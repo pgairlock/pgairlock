@@ -126,6 +126,9 @@ func (s *sourceFlags) args() string {
 	if s.pending != "" && s.pending != "all" {
 		a += " --pending " + s.pending
 	}
+	if s.prismaParse != "" { // the declaration is part of the input (review of #302)
+		a += " --prisma-parse " + s.prismaParse
+	}
 	return a
 }
 

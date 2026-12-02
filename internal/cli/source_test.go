@@ -264,3 +264,11 @@ func TestLintFromPrismaAndDrizzle(t *testing.T) {
 		})
 	}
 }
+
+// Review of #302: suggested follow-up commands keep the parser declaration.
+func TestSourceArgsKeepPrismaParse(t *testing.T) {
+	s := sourceFlags{from: "prisma", dir: "prisma/migrations", toolVersion: "7.10.1", pending: "all", prismaParse: "split"}
+	if got := s.args(); !strings.Contains(got, "--prisma-parse split") {
+		t.Fatalf("args() = %q, want --prisma-parse split", got)
+	}
+}
