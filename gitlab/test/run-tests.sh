@@ -227,6 +227,10 @@ expect "job files: two forward files rehearsed" 2 "$(grep -c '^rehearse' "$jlog"
 expect "job files: undo file paired" 1 "$(grep -c -F -- '--file migrations/V4__idx.sql --undo migrations/U4__idx.sql' "$jlog")"
 expect "job files: worst verdict wins" 1 "$(cat "$jout/exit-code")"
 expect "job files: both proofs in one note" 2 "$(grep -c '^#### ' "$jout/note.md")"
+# Review of #309: an undo file pairs with the forward file in the same directory, not by name alone.
+runjob dirs PGAIRLOCK_FILES=$'a/V2__change.sql\nb/V2__change.sql\na/U2__change.sql\nb/U2__change.sql'
+expect "job undo in another directory: a pairs with a" 1 "$(grep -c -F -- '--file a/V2__change.sql --undo a/U2__change.sql' "$jlog")"
+expect "job undo in another directory: b pairs with b" 1 "$(grep -c -F -- '--file b/V2__change.sql --undo b/U2__change.sql' "$jlog")"
 runjob option PGAIRLOCK_FILES="--help"
 expect "job option-like file name: usage exit-code" 2 "$(cat "$jout/exit-code")"
 runjob undoonly PGAIRLOCK_FILES="migrations/U4__idx.sql"

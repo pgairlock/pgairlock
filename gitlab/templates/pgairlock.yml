@@ -286,10 +286,11 @@ pgairlock:
             args=("${src[@]}")
           else
             args=(--file "$label")
-            local u b
-            b="$(basename "$label")"
+            # The undo file is the sibling U… file in the forward file's own directory (review of #309).
+            local u want
+            want="$(dirname "$label")/U$(basename "$label" | cut -c2-)"
             for u in "${files[@]}"; do
-              if [[ "$(basename "$u")" == "U${b:1}" ]]; then args+=(--undo "$u"); break; fi
+              if [[ "$u" == "$want" || "./$u" == "$want" ]]; then args+=(--undo "$u"); break; fi
             done
           fi
           say "rehearse $label"
