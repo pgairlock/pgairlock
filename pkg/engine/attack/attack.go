@@ -166,10 +166,21 @@ type ProbeIDs struct {
 	Lower  bool
 	Errors int
 	Gaps   int
+	// LockWait is the series' probe_lock_wait_ms (lock_wait/v1), Lock its
+	// judgement against the budget and LockLowerMS its proven lower bound.
+	LockWait    string
+	Lock        probe.LockVerdict
+	LockLowerMS float64
 }
 
-// Evidence returns the stall id plus error and gap ids.
-func (p ProbeIDs) Evidence() []string { return append([]string{p.Stall}, p.Extra...) }
+// Evidence returns the stall id, the lock-wait id if any, and error and gap ids.
+func (p ProbeIDs) Evidence() []string {
+	ev := []string{p.Stall}
+	if p.LockWait != "" {
+		ev = append(ev, p.LockWait)
+	}
+	return append(ev, p.Extra...)
+}
 
 // RecordProbe turns one probe series into observations: probe_stall_ms (the
 // max stall of the series, stall = finished_at − scheduled_at), probe_error
@@ -252,13 +263,7 @@ func Targets(tables []string, kinds ...probe.Kind) []probe.Target {
 // flipped identical rehearsals between held, unobserved and broken under
 // load. A probe error or a timed-out sample anywhere in the series still counts.
 func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval, tolerance time.Duration, start, end time.Time) ProbeIDs {
-	judged := probe.Series{Target: s.Target}
-	for _, smp := range s.Samples {
-		inWindow := !smp.ScheduledAt.After(end.Add(tolerance)) && !smp.StartedAt.Add(smp.Duration).Before(start.Add(-tolerance))
-		if inWindow || smp.Err != nil || smp.LowerBound {
-			judged.Samples = append(judged.Samples, smp)
-		}
-	}
+	judged := judgedIn(s, tolerance, start, end)
 	out := RecordProbe(add, judged, interval)
 	if len(judged.Samples) == 0 {
 		return out // already a gap
@@ -270,4 +275,18 @@ func RecordProbeIn(add func(proof.Observation) string, s probe.Series, interval,
 			Error: "the probe did not cover the migration window: " + hole}))
 	}
 	return out
+}
+
+// judgedIn returns the samples RecordProbeIn judges: those whose
+// [scheduled_at, finished_at] intersects [start, end] widened by tolerance,
+// and every errored or timed-out sample.
+func judgedIn(s probe.Series, tolerance time.Duration, start, end time.Time) probe.Series {
+	judged := probe.Series{Target: s.Target}
+	for _, smp := range s.Samples {
+		inWindow := !smp.ScheduledAt.After(end.Add(tolerance)) && !smp.StartedAt.Add(smp.Duration).Before(start.Add(-tolerance))
+		if inWindow || smp.Err != nil || smp.LowerBound {
+			judged.Samples = append(judged.Samples, smp)
+		}
+	}
+	return judged
 }

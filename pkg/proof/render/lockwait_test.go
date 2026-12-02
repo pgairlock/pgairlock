@@ -52,8 +52,8 @@ func TestConcerns_LockWaitV1(t *testing.T) {
 			"write lock wait 250–260 ms vs budget 200 ms (O-3); total 350 ms (O-1)"},
 		{"straddling", setLock("150", "230", proof.CoverageComplete), proof.StatusUnobserved, false,
 			"write lock wait 150–230 ms vs budget 200 ms (O-3); total 350 ms (O-1)"},
-		{"incomplete", setLock("1", "1", proof.CoverageIncomplete), proof.StatusUnobserved, false,
-			"write lock wait 1–1 ms vs budget 200 ms, coverage incomplete: probe reconnected (O-3); total 350 ms (O-1)"},
+		{"incomplete", setLock("1", "350", proof.CoverageIncomplete), proof.StatusUnobserved, false,
+			"write lock wait 1–350 ms vs budget 200 ms, coverage incomplete: probe reconnected (O-3); total 350 ms (O-1)"},
 	}
 	// Review of #287: a sampler error after a proven break keeps the break.
 	errAfterBreak := setLock("250", "260", proof.CoverageComplete)
@@ -70,6 +70,13 @@ func TestConcerns_LockWaitV1(t *testing.T) {
 		text   string
 	}{"sampler error after a proven break", errAfterBreak, proof.StatusHeld, true,
 		"write lock wait 250–260 ms vs budget 200 ms, lock sampler error: sampler connection lost (O-3); total 350 ms (O-1)"})
+	// 2026-12-02: incomplete coverage within the budget by total latency is
+	// held and not at risk.
+	held := setLock("1", "40", proof.CoverageIncomplete)
+	held.Invariants[0].Status = proof.StatusHeld
+	if cs := Concerns(held); len(cs) != 0 {
+		t.Errorf("incomplete coverage within budget: Concerns = %+v, want none", cs)
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			c.p.Invariants[0].Status = c.status

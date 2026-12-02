@@ -3,24 +3,45 @@ package probe
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/pkg/engine/pgcancel"
 )
 
-// The lock-target identity keeps every pg_locks column at a fixed position,
-// so NULL columns never make two different targets compare equal.
+// One poll is one simple-protocol call of four statements, so it costs one
+// round trip and runs as one implicit transaction: a fresh activity snapshot
+// per poll. clock_timestamp() is wall-clock per call, so the first and the
+// last statement bracket the activity and lock reads. Times are returned as
+// integer microseconds since the epoch (timestamptz resolution), so parsing
+// the text results never depends on DateStyle or TimeZone. The lock-target
+// identity keeps every pg_locks column at a fixed position, so NULL columns
+// never make two different targets compare equal.
 const (
-	activitySQL = `SELECT pid, coalesce(wait_event_type, ''), coalesce(wait_event, ''), coalesce(state, ''), query_start
-FROM pg_stat_activity WHERE pid = ANY($1)`
-	locksSQL = `SELECT pid, format('%s/%s/%s/%s/%s/%s/%s/%s/%s/%s', locktype, database, relation, page, tuple,
-	virtualxid, transactionid, classid, objid, objsubid), waitstart, pg_blocking_pids(pid)
-FROM pg_locks WHERE NOT granted AND pid = ANY($1)`
+	clockSQL    = `SELECT ` + `(extract(epoch FROM clock_timestamp()) * 1000000)::bigint`
+	activitySQL = `SELECT pid, coalesce(wait_event_type, ''), coalesce(wait_event, ''), coalesce(state, ''),
+	(extract(epoch FROM query_start) * 1000000)::bigint
+FROM pg_stat_activity WHERE pid = ANY(%s)`
+	locksSQL = `SELECT pid, format('%%s/%%s/%%s/%%s/%%s/%%s/%%s/%%s/%%s/%%s', locktype, database, relation, page, tuple,
+	virtualxid, transactionid, classid, objid, objsubid), (extract(epoch FROM waitstart) * 1000000)::bigint,
+	array_to_string(pg_blocking_pids(pid), ',')
+FROM pg_locks WHERE NOT granted AND pid = ANY(%s)`
 )
 
-// pgSource polls one dedicated connection in autocommit: every statement is
-// its own transaction, so each poll reads a fresh activity snapshot.
+// pollSQL is the four-statement poll of pids. PIDs are integers formatted by
+// the engine, never text from a session.
+func pollSQL(pids []int32) string {
+	parts := make([]string, len(pids))
+	for i, p := range pids {
+		parts[i] = strconv.FormatInt(int64(p), 10)
+	}
+	arr := "ARRAY[" + strings.Join(parts, ",") + "]::int[]"
+	return clockSQL + ";\n" + fmt.Sprintf(activitySQL, arr) + ";\n" + fmt.Sprintf(locksSQL, arr) + ";\n" + clockSQL
+}
+
+// pgSource polls one dedicated connection, one call per poll.
 type pgSource struct{ conn *pgx.Conn }
 
 // StartLockSampler connects to cfg (any database of the server that runs the
@@ -50,34 +71,69 @@ func (s *pgSource) Poll(ctx context.Context, watch []Backend) (Poll, error) {
 		pids[i] = b.PID
 	}
 	p.ClientBefore = time.Now()
-	if err := s.conn.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&p.TBefore); err != nil {
+	res, err := s.conn.PgConn().Exec(ctx, pollSQL(pids)).ReadAll()
+	p.ClientAfter = time.Now()
+	if err != nil {
+		return p, fmt.Errorf("lock sampler: poll: %w", err)
+	}
+	if len(res) != 4 || len(res[0].Rows) != 1 || len(res[3].Rows) != 1 {
+		return p, fmt.Errorf("lock sampler: poll returned %d result sets, want 4", len(res))
+	}
+	if p.TBefore, err = usTime(res[0].Rows[0][0]); err != nil {
 		return p, fmt.Errorf("lock sampler: t_before: %w", err)
 	}
-	p.ClientAfter = time.Now()
-	rows, _ := s.conn.Query(ctx, activitySQL, pids)
-	var err error
-	p.Activity, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Activity, error) {
-		var a Activity
-		var qs *time.Time
-		err := r.Scan(&a.PID, &a.WaitEventType, &a.WaitEvent, &a.State, &qs)
-		if qs != nil {
-			a.QueryStart = *qs
-		}
-		return a, err
-	})
-	if err != nil {
-		return p, fmt.Errorf("lock sampler: pg_stat_activity: %w", err)
-	}
-	rows, _ = s.conn.Query(ctx, locksSQL, pids)
-	p.Locks, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (LockRow, error) {
-		var l LockRow
-		return l, r.Scan(&l.PID, &l.Target, &l.WaitStart, &l.Blockers)
-	})
-	if err != nil {
-		return p, fmt.Errorf("lock sampler: pg_locks: %w", err)
-	}
-	if err := s.conn.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&p.TAfter); err != nil {
+	if p.TAfter, err = usTime(res[3].Rows[0][0]); err != nil {
 		return p, fmt.Errorf("lock sampler: t_after: %w", err)
 	}
+	for _, r := range res[1].Rows {
+		a := Activity{WaitEventType: string(r[1]), WaitEvent: string(r[2]), State: string(r[3])}
+		if a.PID, err = pid(r[0]); err != nil {
+			return p, fmt.Errorf("lock sampler: pg_stat_activity: %w", err)
+		}
+		if r[4] != nil {
+			if a.QueryStart, err = usTime(r[4]); err != nil {
+				return p, fmt.Errorf("lock sampler: pg_stat_activity: %w", err)
+			}
+		}
+		p.Activity = append(p.Activity, a)
+	}
+	for _, r := range res[2].Rows {
+		l := LockRow{Target: string(r[1])}
+		if l.PID, err = pid(r[0]); err != nil {
+			return p, fmt.Errorf("lock sampler: pg_locks: %w", err)
+		}
+		if r[2] != nil {
+			ws, err := usTime(r[2])
+			if err != nil {
+				return p, fmt.Errorf("lock sampler: pg_locks: %w", err)
+			}
+			l.WaitStart = &ws
+		}
+		for _, b := range strings.Split(string(r[3]), ",") {
+			if b == "" {
+				continue
+			}
+			v, err := pid([]byte(b))
+			if err != nil {
+				return p, fmt.Errorf("lock sampler: pg_blocking_pids: %w", err)
+			}
+			l.Blockers = append(l.Blockers, v)
+		}
+		p.Locks = append(p.Locks, l)
+	}
 	return p, nil
+}
+
+// usTime parses integer microseconds since the Unix epoch.
+func usTime(b []byte) (time.Time, error) {
+	v, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.UnixMicro(v).UTC(), nil
+}
+
+func pid(b []byte) (int32, error) {
+	v, err := strconv.ParseInt(string(b), 10, 32)
+	return int32(v), err
 }

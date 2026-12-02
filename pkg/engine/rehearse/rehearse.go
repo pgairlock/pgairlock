@@ -27,7 +27,10 @@ import (
 )
 
 // EngineVersion is recorded in the manifest.
-const EngineVersion = "0.1.0-dev"
+//
+// 0.2.0-dev: stall budgets are judged on lock waits (evaluation lock_wait/v1,
+// spec 2026-12-01-lock-attributed-stalls); approvals of older proofs go stale.
+const EngineVersion = "0.2.0-dev"
 
 // DefaultBudgetMS is the default read and write stall budget per table (spike: 200 ms).
 const DefaultBudgetMS = 200
@@ -199,7 +202,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 			undo = &u
 		}
 
-		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label,
+		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label, Evaluation: proof.EvalLockWaitV1,
 			Change: proof.Change{Class: pl.ChangeClass(undo), ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
 		for _, s := range pl.Statements {
 			if len(s.Subjects) > 0 {
@@ -261,9 +264,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	p.NotChecked = append(p.NotChecked,
 		proof.NotChecked{What: "declared column_dropped transformations", Why: "column_dropped declarations are not supported yet; every dropped column breaks data_preserved"},
-		proof.NotChecked{What: "lock attribution", Why: "the pg_stat_activity sampler is not part of this engine version"},
+		proof.NotChecked{What: "stall causes other than heavyweight-lock waits", Why: "stall budgets judge the probe backends' observed heavyweight-lock waits (evaluation lock_wait/v1); LWLock waits, buffer pins, I/O, CPU, client and network delay show only in probe_stall_ms, and lock waits shorter than the sampler resolution are not seen"},
 	)
-	p.Warnings, p.AINotes = append([]proof.Warning{}, r.warnings...), []proof.AINote{}
+	p.AINotes = []proof.AINote{}
 	if p.Runs == nil {
 		p.Runs = []proof.Run{}
 	}
@@ -282,6 +285,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		return Result{}, err
 	}
 	p.ManifestSHA = sha
+	p.Warnings = append(append([]proof.Warning{}, r.warnings...), proof.StallWarnings(p)...)
 	p.Verdict = proof.ComputeVerdict(p)
 	if p.ProofDigest, err = proof.Digest(p); err != nil {
 		return Result{}, err
@@ -933,11 +937,22 @@ func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 			return t, fmt.Errorf("rehearse: probes: %w", err)
 		}
 	}
+	// The lock sampler starts before the first judged sample (the warm-up
+	// comes first) and stops after pr.Stop, when every sample has finished.
+	var ls *attack.LockSampler
+	warmStart := time.Now()
+	if pr != nil {
+		ls = attack.StartLockSampler(ctx, r.o.Admin.Config(), pr)
+	}
+	stopProbes := func() ([]probe.Series, attack.LockPolls) {
+		series := pr.Stop()
+		return series, ls.Stop()
+	}
 	var rp *load.Replayer
 	if r.o.Workload != nil {
 		if rp, err = r.startReplay(ctx, c, cfg); err != nil {
 			if pr != nil {
-				pr.Stop()
+				stopProbes()
 			}
 			return t, err
 		}
@@ -960,15 +975,18 @@ func (r *run) performanceOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	var series []probe.Series
 	if pr != nil {
 		time.Sleep(r.o.Settle) // settle window of the probes
-		series = pr.Stop()
+		var lp attack.LockPolls
+		series, lp = stopProbes()
 		for _, s := range series { // each series must cover the whole migration
 			req := plan.ReadStall
 			if s.Target.Kind == probe.Write {
 				req = plan.WriteStall
 			}
-			tol := probe.CoverageTolerance(r.o.Probe.Interval, time.Duration(r.budget(req+"."+s.Target.Table))*time.Millisecond)
-			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbeIn(r.b.add, s, r.o.Probe.Interval, tol, migStart, migEnd)
+			budget := time.Duration(r.budget(req+"."+s.Target.Table)) * time.Millisecond
+			tol := probe.CoverageTolerance(r.o.Probe.Interval, budget)
+			r.perfProbes[string(s.Target.Kind)+":"+s.Target.Table] = attack.RecordProbeLocks(r.b.add, s, r.o.Probe.Interval, tol, budget, migStart, migEnd, lp)
 		}
+		recordLabNoise(r.b.add, series, warmStart, migStart)
 	}
 	// The v0.1 workload is the probe series: record its kind and measured rates.
 	ws = probeWorkload(series, r.o.Probe.Interval)
@@ -1189,14 +1207,8 @@ func (r *run) invariants(attacks []proof.Attack) []proof.Invariant {
 					ids, ok := r.perfProbes[kind+":"+tbl]
 					budget := r.budget(id)
 					inv := proof.Invariant{ID: id, Required: true, BudgetMS: &budget, Status: proof.StatusUnobserved}
-					if ok {
-						inv.Evidence = ids.Evidence()
-						switch {
-						case ids.Max > float64(budget):
-							inv.Status = proof.StatusBroken
-						case ids.Errors == 0 && ids.Gaps == 0 && !ids.Lower:
-							inv.Status = proof.StatusHeld
-						}
+					if ok { // judged on the lock wait (lock_wait/v1), never on total latency
+						inv.Evidence, inv.Status = ids.Evidence(), ids.LockStatus()
 					}
 					add(inv)
 				case plan.RowsPreserved:

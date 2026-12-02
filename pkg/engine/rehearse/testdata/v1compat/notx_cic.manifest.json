@@ -38,7 +38,7 @@
       "write_stall_budget.public.customer_interactions": 200
     },
     "concurrency": 0,
-    "engine_version": "0.1.0-dev",
+    "engine_version": "0.2.0-dev",
     "files": [
       {
         "name": "db/notx_cic.sql",
@@ -84,5 +84,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:35a805742c803b66cb6430ada81e2887b75b1e28255c896ec085dff650226cb5"
+  "manifest_sha": "sha256:b74f7b98eddcfb60e7d03137479f8b21f1847e3532459c6cada059d56ccb11d5"
 }

@@ -197,13 +197,20 @@ func TestConvoyEarlyReturnWaitsForDDL(t *testing.T) {
 	}
 	_ = broken.Close(ctx) // every observer query fails at once
 
+	// The claim is "returns early instead of waiting for the hold": with a
+	// hold far longer than any setup or cancellation, a return within half of
+	// it proves the early return without timing the host (a slow shared runner
+	// took over the former 2 s bound against a 3 s hold).
+	const hold = 20 * time.Second
 	start := time.Now()
-	_, _, err = convoy(ctx, env{cfg: cfg, observer: broken, hold: 3 * time.Second}, "")
+	_, _, err = convoy(ctx, env{cfg: cfg, observer: broken, hold: hold}, "")
 	if err == nil || !strings.Contains(err.Error(), "observe") {
 		t.Fatalf("err = %v, want the observer error", err)
 	}
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("early return took %v: it waited for the hold instead of cancelling the DDL", took)
+	took := time.Since(start)
+	t.Logf("early return took %v (hold %v)", took, hold)
+	if took >= hold/2 {
+		t.Fatalf("early return took %v: it waited for the %v hold instead of cancelling the DDL", took, hold)
 	}
 	// Only client backends count: a fresh clone can get an autovacuum worker
 	// (backend_type 'autovacuum worker'), which is not convoy's. A client

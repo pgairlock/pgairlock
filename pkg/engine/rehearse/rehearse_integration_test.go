@@ -174,6 +174,16 @@ func TestRehearse_PlainIndexIsRed(t *testing.T) {
 	if attackStatus(p, "ATK-005b") != proof.AttackBroke {
 		t.Fatalf("ATK-005b = %s, want broke", attackStatus(p, "ATK-005b"))
 	}
+	// L-AC1 (rehearsal part): the break is a proven lock wait. The write
+	// invariant and ATK-005b each cite a probe_lock_wait_ms of their own
+	// series whose lower bound exceeds the budget, waiting on the relation.
+	inv := invariant(p, "write_stall_budget.public.customer_interactions")
+	brokenByLockWait(t, p, "write invariant", inv.Evidence, *inv.BudgetMS)
+	for _, a := range p.Attacks {
+		if a.ID == "ATK-005b" {
+			brokenByLockWait(t, p, "ATK-005b", a.Evidence, *inv.BudgetMS)
+		}
+	}
 }
 
 // R-AC7 + ATK-003: CONCURRENTLY in a no-transaction file holds the write
@@ -185,8 +195,16 @@ func TestRehearse_ConcurrentIndexIsGreenWhenItRecovers(t *testing.T) {
 		t.Run(fmt.Sprintf("run_%d", run), func(t *testing.T) {
 			// Each call creates and drops fresh trial clones; never reuse a proof.
 			p := rehearseFile(t, golden.ScenarioOptions, "V2__idx.sql", "-- pgairlock:no-transaction\nCREATE INDEX CONCURRENTLY ON customer_interactions (kind);\n")
+			// The stall budget is judged on lock waits (lock_wait/v1): host
+			// noise alone cannot break it. The only amber allowed is a lock
+			// sampler that could not keep coverage, stated as such; the
+			// held-under-load claim itself is L-AC2 (TestRehearse_ConcurrentIndexHoldsUnderLoad).
+			lockWaitEvidence(t, p)
 			if p.Verdict != proof.VerdictGreen {
-				t.Fatalf("verdict %s, want green:\n%s", p.Verdict, reasonsOf(p))
+				if _, reasons := proof.Evaluate(p); p.Verdict != proof.VerdictAmber || !onlyLockCoverage(reasons) {
+					t.Fatalf("verdict %s, want green (or amber for lock-sampler coverage only):\n%s", p.Verdict, reasonsOf(p))
+				}
+				t.Logf("amber for lock-sampler coverage only:\n%s", reasonsOf(p))
 			}
 			if attackStatus(p, "ATK-003") != proof.AttackHeld {
 				t.Fatalf("ATK-003 = %s, want held", attackStatus(p, "ATK-003"))
@@ -194,8 +212,9 @@ func TestRehearse_ConcurrentIndexIsGreenWhenItRecovers(t *testing.T) {
 			if inv := invariant(p, "no_invalid_index.public.customer_interactions"); inv.Status != proof.StatusHeld || len(inv.Evidence) < 2 {
 				t.Fatalf("no_invalid_index %+v, want held with cancel and repair evidence", inv)
 			}
-			if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status != proof.StatusHeld {
-				t.Fatalf("write budget %+v, want held", inv)
+			if inv := invariant(p, "write_stall_budget.public.customer_interactions"); inv.Status == proof.StatusBroken ||
+				(inv.Status == proof.StatusUnobserved && p.Verdict == proof.VerdictGreen) {
+				t.Fatalf("write budget %+v, want held (or unobserved with its lock-coverage reason)", inv)
 			}
 		})
 	}
