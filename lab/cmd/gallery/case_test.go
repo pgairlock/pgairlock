@@ -97,6 +97,9 @@ reproducible: false
 			"  undo: null\n  queries: null\n  expect: {verdict: green}", "  undo: U2__fixed.sql\n  queries: null\n  expect: {verdict: green}").Replace(validCaseYAML),
 			append(baseFiles, "U1__incident.sql", "U2__fixed.sql"), ""},
 		{"valid page only", pageOnly, nil, ""},
+		// Review of #293: the query loader takes the id before the first "_"
+		// (q001_customer.sql → q001); q001.sql would become "q001.sql".
+		{"query file without a description", r("files: [case.yaml, template.sql, V1__incident.sql, V2__fixed.sql]", "files: [case.yaml, template.sql, V1__incident.sql, V2__fixed.sql, queries/q001.sql]").Replace(validCaseYAML), append(baseFiles, "queries/q001.sql"), "files"},
 		{"unknown key", validCaseYAML + "severity: high\n", baseFiles, "additional properties"},
 		{"unknown key in expect", r("    lint: [PGA001]", "    lint: [PGA001]\n    note: x").Replace(validCaseYAML), baseFiles, "additional properties"},
 		{"missing source.url", r("  url: https://example.com/postmortem\n", "").Replace(validCaseYAML), baseFiles, "url"},

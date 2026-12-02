@@ -45,12 +45,12 @@
     },
     "budget_ms": {"description": "Read and write stall budget of every table.", "type": "integer", "minimum": 1, "maximum": 600000},
     "files": {
-      "description": "Every file of the case directory, relative to it; the runner rejects an unlisted or missing file.",
+      "description": "Every file of the case directory, relative to it; the runner rejects an unlisted or missing file. Query files are q<NNN>_<description>.sql, the id the query loader reports (ATK-001) being q<NNN>.",
       "type": "array",
       "uniqueItems": true,
       "minItems": 1,
       "contains": {"const": "case.yaml"},
-      "items": {"type": "string", "pattern": "^(case\\.yaml|template\\.sql|[VU][0-9]+__[A-Za-z0-9_]+\\.sql|queries/[A-Za-z0-9][A-Za-z0-9_]*\\.sql)$"}
+      "items": {"type": "string", "pattern": "^(case\\.yaml|template\\.sql|[VU][0-9]+__[A-Za-z0-9_]+\\.sql|queries/q[0-9]{3}_[A-Za-z0-9_]+\\.sql)$"}
     },
     "incident": {
       "allOf": [{"$ref": "#/$defs/variant"}],
