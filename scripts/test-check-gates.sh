@@ -21,7 +21,7 @@ git init -q -b main
 git config user.name 'Gate Test'; git config user.email 'gate-test@example.invalid'; git config commit.gpgsign false
 for f in pkg/engine/attack/atk003/{decide.go,decide_test.go,attack.go,bad.sql,good.sql,doc.md,invariant.go} \
   pkg/engine/attack/atk003/testdata/in.sql pkg/engine/lint/rules/pga001/{bad.sql,good.sql,rule.go} \
-  lab/regression/a.sql README.md; do
+  lab/regression/a.sql lab/gallery/railway/{case.yaml,V1__incident.sql} lab/gallery/railway/queries/q1.sql README.md; do
   mkdir -p "$(dirname "$f")"; printf 'x\n' > "$f"
 done
 git add -A; git -c core.hooksPath=/dev/null commit -q -m 'test: base'
@@ -60,6 +60,18 @@ case_ fail "replace a gate with a symlink" "$(branch symlink-gate 'rm pkg/engine
 case_ fail "add a file under lab/regression only after deleting one" "$(branch swap-regression 'git rm -q lab/regression/a.sql && mkdir -p lab/regression && printf "x\n" > lab/regression/c.sql')"
 case_ pass "edit implementation next to the gates" "$(branch edit-impl 'printf "y\n" >> pkg/engine/attack/atk003/attack.go && printf "y\n" >> pkg/engine/attack/atk003/decide_test.go && printf "y\n" >> pkg/engine/lint/rules/pga001/rule.go')"
 case_ pass "add a regression file" "$(branch add-regression 'printf "x\n" > lab/regression/new.sql')"
+# Issue #246: lab/gallery/<case>/ is sealed once it exists at the merge base; a new case directory passes.
+case_ pass "add a new gallery case directory" "$(branch gallery-new 'mkdir -p lab/gallery/newcase/queries && printf "x\n" > lab/gallery/newcase/case.yaml && printf "x\n" > lab/gallery/newcase/queries/q1.sql')"
+gal_add="$(branch gallery-add 'printf "x\n" > lab/gallery/railway/U1__incident.sql')"
+case_ fail "add a file to an existing gallery case" "$gal_add"
+case_ fail "add a nested file to an existing gallery case" "$(branch gallery-add-nested 'printf "x\n" > lab/gallery/railway/queries/q2.sql')"
+case_ fail "add a file to an existing gallery case spelled in another case" "$(branch gallery-add-case 'mkdir -p lab/gallery/Railway && printf "x\n" > lab/gallery/Railway/extra.sql')"
+gal_mod="$(branch gallery-modify 'printf "y\n" >> lab/gallery/railway/case.yaml')"
+case_ fail "modify a gallery case file" "$gal_mod"
+case_ fail "delete a gallery case" "$(branch gallery-delete 'git rm -q -r lab/gallery/railway')"
+case_ fail "rename a gallery case" "$(branch gallery-rename 'git mv lab/gallery/railway lab/gallery/railway2')"
+case_ fail "add a file directly under lab/gallery" "$(branch gallery-top 'printf "x\n" > lab/gallery/index.yaml')"
+case_ fail "add a non-ASCII gallery case" "$(branch gallery-unicode 'mkdir -p lab/gallery/ra$(printf "\xc5\xbf")lway && printf "x\n" > lab/gallery/ra$(printf "\xc5\xbf")lway/case.yaml')"
 # The base branch moved on and changed a gate; the PR did not touch it (three-dot diff).
 side="$(branch side 'printf "z\n" >> README.md')"
 git checkout -q main; printf 'y\n' >> pkg/engine/attack/atk003/decide.go; git -c core.hooksPath=/dev/null commit -q -am 'test: main moves'
@@ -70,6 +82,9 @@ else echo "FAIL base moved on, PR does not touch gates"; cat "$tmp/out"; fail=1;
 # Maintainer exception: label gate-change whose latest labeled/unlabeled event is by a resolver.
 events "$tmp/ok.json" labeled:gate-change:maint-b
 FAKE_EVENTS="$tmp/ok.json" case_ pass "gate-change by a resolver" "$h" 7 o/r
+FAKE_EVENTS="$tmp/ok.json" case_ pass "gallery case change with gate-change by a resolver" "$gal_mod" 7 o/r
+FAKE_EVENTS="$tmp/ok.json" case_ pass "gallery case addition with gate-change by a resolver" "$gal_add" 7 o/r
+FAKE_EVENTS="$tmp/none.json" case_ fail "gallery case change without the label" "$gal_mod" 7 o/r
 events "$tmp/other.json" labeled:gate-change:some-agent
 FAKE_EVENTS="$tmp/other.json" case_ fail "gate-change by a non-resolver" "$h" 7 o/r
 events "$tmp/relabel.json" labeled:gate-change:maint-a labeled:gate-change:some-agent

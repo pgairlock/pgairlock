@@ -3,6 +3,7 @@
 /.github/ @pgairlock/maintainers
 /pkg/engine/attack/ @pgairlock/maintainers
 /lab/regression/ @pgairlock/maintainers
+/lab/gallery/ @pgairlock/maintainers
 /schema/ @pgairlock/maintainers
 /internal/policy/ @pgairlock/maintainers
 /internal/auth/ @pgairlock/maintainers

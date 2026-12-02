@@ -4,26 +4,42 @@
 # Fails when the diff base...head (from the merge base) modifies, deletes, changes the type or mode of, or renames
 # away any protected gate path that exists at the merge base: lab/regression/**, and under pkg/engine/attack/**
 # invariant*, bad.sql, good.sql, doc.md, decide.go and testdata/**; under pkg/engine/lint/rules/** bad.sql and
-# good.sql. Additions pass. A maintainer may accept the change with the label gate-change: it counts only when its
-# latest labeled/unlabeled event on <pr> is "labeled" by a login in $RESOLVERS (comma-separated, the
-# AI_REVIEW_RESOLVERS repo variable; empty trusts nobody). Reads the events with `gh api`.
+# good.sql. Additions pass, except in the failure gallery (#246): any change under lab/gallery/ fails unless it only
+# adds files to a case directory lab/gallery/<case>/ (ASCII name) that does not exist at the merge base, compared
+# case-insensitively. A file directly under lab/gallery/ counts as a change. A maintainer may accept the change
+# with the label gate-change: it counts only when its latest labeled/unlabeled event on <pr> is "labeled" by a
+# login in $RESOLVERS (comma-separated, the AI_REVIEW_RESOLVERS repo variable; empty trusts nobody). Reads the events with `gh api`.
 # Exit codes: 0 pass, 1 fail (including any Git or API error), 2 usage.
 set -uo pipefail
 label='gate-change'
 [[ $# -eq 2 || $# -eq 4 ]] || { echo "usage: check-gates.sh <base-sha> <head-sha> [<pr> <repo>]" >&2; exit 2; }
 base="$1" head="$2" pr="${3:-}" repo="${4:-}"
 die() { echo "check-gates: $*"; exit 1; }
-# Keep this pattern in sync with .claude/hooks/guard.sh (matched case-insensitively there and here).
-protected='^(lab/regression/.*|pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata/.*)|pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql))$'
+# Keep this pattern in sync with .claude/hooks/guard.sh (matched case-insensitively there and here). The guard's
+# creation exemption for new gallery cases mirrors the added-file check below.
+protected='^(lab/regression/.*|lab/gallery(/.*)?|pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata/.*)|pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql))$'
 
 git rev-parse --verify -q "$base^{commit}" >/dev/null || die "base $base is not a commit in this checkout"
 git rev-parse --verify -q "$head^{commit}" >/dev/null || die "head $head is not a commit in this checkout"
 diff="$(git -c core.quotepath=false diff --no-renames --no-ext-diff --no-textconv --name-status -z "$base...$head" | tr '\0' '\n')" \
   || die "git diff $base...$head failed"
+mb="$(git merge-base "$base" "$head")" || die "no merge base for $base and $head"
+# Gallery case directories at the merge base, lower-cased (#246).
+cases="$(git -c core.quotepath=false ls-tree -z --name-only "$mb" lab/gallery/ | tr '\0' '\n' | LC_ALL=C tr '[:upper:]' '[:lower:]')" \
+  || die "git ls-tree $mb lab/gallery/ failed"
 # With -z, name-status prints the status and the path as separate NUL-terminated fields.
 changed=()
 while IFS= read -r status && IFS= read -r path; do
-  [[ "$status" == A ]] && continue
+  if [[ "$status" == A ]]; then
+    # An added gallery file passes only inside a new case directory with an ASCII name.
+    if grep -Eiq '^lab/gallery/' <<<"$path"; then
+      case_dir="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$path" | grep -Eo '^lab/gallery/[^/]+/')"
+      if [[ -z "$case_dir" ]] || LC_ALL=C grep -q '[^ -~]' <<<"$path" || grep -Fxq "${case_dir%/}" <<<"$cases"; then
+        changed+=("$status $path")
+      fi
+    fi
+    continue
+  fi
   if grep -Eiq "$protected" <<<"$path"; then changed+=("$status $path"); fi
 done <<<"$diff"
 
