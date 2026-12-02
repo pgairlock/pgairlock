@@ -90,13 +90,25 @@ func TestOverlaidBudgetIsUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Verdict != proof.VerdictRed {
-		t.Fatalf("a 0 ms write budget must be broken, verdict %s", p.Verdict)
+	// Under lock_wait/v1 a 0 ms budget is broken by any proven lock wait and can
+	// never be held (every upper bound is above 0): either way not green (#98).
+	if p.Verdict == proof.VerdictGreen {
+		t.Fatalf("a 0 ms write budget cannot be green, verdict %s", p.Verdict)
 	}
+	found := false
 	for _, inv := range p.Invariants {
-		if inv.ID == "write_stall_budget.public.customer_interactions" && (inv.BudgetMS == nil || *inv.BudgetMS != 0) {
-			t.Fatalf("invariant budget %v, want 0", inv.BudgetMS)
+		if inv.ID == "write_stall_budget.public.customer_interactions" {
+			found = true
+			if inv.BudgetMS == nil || *inv.BudgetMS != 0 {
+				t.Fatalf("invariant budget %v, want 0", inv.BudgetMS)
+			}
+			if inv.Status == proof.StatusHeld {
+				t.Fatalf("a 0 ms write budget was held: %+v", inv)
+			}
 		}
+	}
+	if !found {
+		t.Fatal("no write_stall_budget invariant for public.customer_interactions")
 	}
 }
 

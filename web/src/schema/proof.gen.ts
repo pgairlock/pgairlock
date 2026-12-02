@@ -97,7 +97,7 @@ export type PgairlockObservationV1 = {
     max: number;
   };
   /**
-   * probe_lock_wait_ms only: complete when every judged probe sample was covered by the lock sampler; incomplete makes the invariant unobserved unless a lower bound proves a break.
+   * probe_lock_wait_ms only: complete when every judged probe sample was covered by the lock sampler. When incomplete, upper_bound_ms is the sample's total latency (a lock wait never exceeds it): within the budget the invariant still holds, over it the invariant is unobserved unless a lower bound proves a break.
    */
   coverage?: "complete" | "incomplete";
   /**
