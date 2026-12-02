@@ -125,6 +125,12 @@ func loadConfig(opts source.Options) (config, string, error) {
 	if c.defaultSchema == "" && schemas != "" { // ParsingContext.populate: defaultSchema, else schemas[0]
 		c.defaultSchema = strings.TrimSpace(strings.Split(schemas, ",")[0])
 	}
+	// Flyway makes the default schema the migration connection's schema (search
+	// path). Until that session setup is reproduced as tool-issued SQL, any other
+	// default schema than public is rejected (review of #291).
+	if c.defaultSchema != "" && c.defaultSchema != "public" {
+		return c, "", source.Errorf(rel, 0, "default schema %q: Flyway sets it as the connection's schema, which pgairlock does not reproduce yet; only public is supported", c.defaultSchema)
+	}
 	for name, v := range c.placeholders {
 		if strings.Contains(v, "\n") {
 			return c, "", source.Errorf(rel, 0, "placeholder %s spans lines; statement origins would shift", name)

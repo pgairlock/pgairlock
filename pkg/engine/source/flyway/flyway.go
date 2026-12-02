@@ -12,6 +12,7 @@ package flyway
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -270,7 +271,12 @@ func scan(dir string, locations []string) ([]migration, []source.File, error) {
 				return nil, nil, err
 			}
 			files = append(files, f)
-			if conf, err := os.ReadFile(p + ".conf"); err == nil {
+			conf, err := os.ReadFile(p + ".conf")
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				// Only absence means no per-script configuration (review of #291).
+				return nil, nil, source.Errorf(rel+".conf", 0, "cannot read the script configuration: %v", err)
+			}
+			if err == nil {
 				if m.conf, err = scriptConf(rel+".conf", string(conf)); err != nil {
 					return nil, nil, err
 				}

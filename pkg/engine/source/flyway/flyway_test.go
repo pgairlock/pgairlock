@@ -187,13 +187,33 @@ func TestAdapterFlyway_Placeholders(t *testing.T) {
 		_, err := Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
 		t.Run(name, func(t *testing.T) { wantSemanticsError(t, err, "V1__x.sql", "placeholder") })
 	}
-	// flyway:defaultSchema is deterministic when the config names it.
+	// flyway:defaultSchema is deterministic when the config names public.
 	dir := t.TempDir()
 	write(t, dir, "V1__x.sql", "CREATE TABLE ${flyway:defaultSchema}.t (id int);\n")
-	write(t, dir, "flyway.conf", "flyway.schemas=app,other\n")
+	write(t, dir, "flyway.conf", "flyway.schemas=public,other\n")
 	r, err := Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
-	if err != nil || r.Script.Statements()[0].SQL != "CREATE TABLE app.t (id int)" {
+	if err != nil || r.Script.Statements()[0].SQL != "CREATE TABLE public.t (id int)" {
 		t.Errorf("defaultSchema from schemas: %v %+v", err, r.Script.Statements())
+	}
+	// Review of #291: Flyway makes another default schema the connection's search
+	// path; until that session setup is reproduced, such a config is rejected.
+	for name, conf := range map[string]string{"defaultSchema": "flyway.defaultSchema=app\n", "schemas": "flyway.schemas=app,other\n"} {
+		dir := t.TempDir()
+		write(t, dir, "V1__x.sql", "ALTER TABLE ledger ADD COLUMN x int;\n")
+		write(t, dir, "flyway.conf", conf)
+		_, err := Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+		t.Run("non-public "+name, func(t *testing.T) { wantSemanticsError(t, err, "flyway.conf", "default schema") })
+	}
+	// Review of #291: an unreadable .sql.conf is an error, never "no configuration".
+	dir = t.TempDir()
+	write(t, dir, "V1__x.sql", "REINDEX INDEX CONCURRENTLY i;\n")
+	write(t, dir, "V1__x.sql.conf", "executeInTransaction=false\n")
+	if err := os.Chmod(filepath.Join(dir, "V1__x.sql.conf"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 { // root reads it anyway
+		_, err = Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+		t.Run("unreadable script conf", func(t *testing.T) { wantSemanticsError(t, err, "V1__x.sql.conf", "cannot read") })
 	}
 }
 
