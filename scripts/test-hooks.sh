@@ -110,6 +110,29 @@ for command in 'rm -rf lab/regression' 'git checkout main -- lab/regression' \
   run 2 "Bash protects: $command" "$json" "protected gate"
 done
 
+# Issue #246: lab/gallery/** is a protected root; shell commands never write there.
+for command in 'echo x > lab/gallery/railway/case.yaml' 'echo x >> lab/gallery/new/case.yaml' \
+  'rm -rf lab/gallery' 'rm -rf lab/gallery/' 'rm -rf lab/gallery/railway' 'cp x lab/gallery/case/' \
+  'cp -r /tmp/case lab/gallery' 'mv /tmp/case lab/gallery/new' 'tee lab/gallery/railway/V1__incident.sql' \
+  'sed -i s/a/b/ lab/gallery/railway/case.yaml' 'git checkout main -- lab/gallery' \
+  'git restore lab/gallery/railway/' 'rm lab/gallery/*/case.yaml' 'rm -rf Lab/Gallery' \
+  'echo x > ./lab//gallery/railway/case.yaml' 'cp x -t lab/gallery/railway'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 2 "246 Bash refuses: $command" "$json" "protected gate"
+done
+for command in 'cat lab/gallery/railway/case.yaml' 'ls lab/gallery' 'cp -r lab/gallery/railway /tmp/copy' \
+  'grep -r id lab/gallery/'; do
+  json="$(jq -nc --arg command "$command" '{tool_name:"Bash",tool_input:{command:$command}}')"
+  run 0 "246 Bash read-only: $command" "$json"
+done
+for path in lab/gallery/railway/case.yaml lab/gallery/x.yaml lab/gallery; do
+  for tool in Write Edit MultiEdit; do
+    json="$(jq -nc --arg tool "$tool" --arg path "$root/$path" \
+      '{tool_name:$tool,tool_input:{file_path:$path,content:"x",new_string:"x",edits:[{new_string:"x"}]}}')"
+    run 2 "246 strict $tool protects $path" "$json" "protected gate"
+  done
+done
+
 # Round-2 regression inputs; none of these commands are executed.
 for path in "$root/./lab/regression/a.sql" "$root//lab/regression/a.sql" \
   "$root/lab/x/../regression/a.sql" "$root/Lab/Regression/a.sql" \
@@ -210,7 +233,8 @@ gate_repo() {
     git init -q
     git config user.name 'Hook Test'; git config user.email 'hook-test@example.invalid'; git config commit.gpgsign false
     for f in pkg/engine/attack/atk003/{decide.go,decide_test.go,attack.go,bad.sql,good.sql,doc.md,invariant.go} \
-      pkg/engine/lint/rules/pga001/{bad.sql,good.sql,rule.go} lab/regression/a.sql; do
+      pkg/engine/lint/rules/pga001/{bad.sql,good.sql,rule.go} lab/regression/a.sql \
+      lab/gallery/existing/{case.yaml,V1__incident.sql} lab/gallery/existing/queries/q1.sql; do
       mkdir -p "$(dirname "$f")"; printf 'x\n' > "$f"
     done
     git add -A; git -c core.hooksPath=/dev/null commit -q -m 'test: gates'
@@ -282,6 +306,34 @@ ln -s atk003 "$repo/pkg/engine/attack/atk998"
 gate_file 2 "$repo" Write pkg/engine/attack/atk998/bad.sql
 # Strict mode disables the exemption.
 PGAIRLOCK_GUARD_NO_CREATE=1 gate_file 2 "$repo" Write pkg/engine/attack/atk999/bad.sql
+# Issue #246: the gallery. A file tool may create files only inside a case directory
+# that origin/main does not have; everything inside an existing case is sealed.
+for path in lab/gallery/newcase/case.yaml lab/gallery/newcase/V1__incident.sql \
+  lab/gallery/newcase/queries/q1.sql lab/gallery/existing2/case.yaml; do
+  for tool in Write Edit MultiEdit; do gate_file 0 "$repo" "$tool" "$path"; done
+done
+long_s="$(jq -rn '"ſ"')"; kelvin="$(jq -rn '"K"')"; wide_y="$(jq -rn '"ｙ"')"
+for path in lab/gallery/existing/case.yaml lab/gallery/existing/V1__incident.sql \
+  lab/gallery/existing/queries/q1.sql lab/gallery/existing/new-file.sql \
+  lab/gallery/existing/queries/q2.sql lab/gallery/existing/new/deep.sql \
+  LAB/Gallery/EXISTING/case.yaml lab/gallery/Existing/added.sql \
+  "lab/gallery/exi${long_s}ting/case.yaml" "lab/gallery/exi${long_s}ting/added.sql" \
+  "lab/gallery/${kelvin}new/case.yaml" "lab/galler${wide_y}/newcase/case.yaml" \
+  lab/gallery/x.yaml lab/gallery/README.md lab/gallery lab/gallery/newcase/testdata/x.sql; do
+  for tool in Write Edit MultiEdit; do gate_file 2 "$repo" "$tool" "$path"; done
+done
+# Fail closed: no origin/main, no Git, symlinked case directory, strict mode.
+gate_file 2 "$gate_tmp/noorigin" Write lab/gallery/newcase/case.yaml
+gate_file 2 "$gate_tmp/nogit" Write lab/gallery/newcase/case.yaml
+ln -s existing "$repo/lab/gallery/alias"
+gate_file 2 "$repo" Write lab/gallery/alias/case.yaml
+gate_file 2 "$repo" Write lab/gallery/alias/added.sql
+PGAIRLOCK_GUARD_NO_CREATE=1 gate_file 2 "$repo" Write lab/gallery/newcase/case.yaml
+for command in 'echo x > lab/gallery/newcase/case.yaml' 'cp /tmp/x lab/gallery/newcase/' \
+  'mkdir -p lab/gallery/n && cp /tmp/x lab/gallery/n/case.yaml' 'rm -rf lab/gallery/existing'; do
+  gate_bash 2 "$command"
+done
+
 # Shell commands get no creation exemption; reading stays allowed.
 for command in \
   'sed -i s/a/b/ pkg/engine/attack/atk003/decide.go' \

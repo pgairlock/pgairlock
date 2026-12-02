@@ -2,8 +2,9 @@
 # PreToolUse guard for coding agents (Claude Code hook protocol: JSON on stdin; exit 2 = block, stderr goes back to the agent).
 # 1) Blocks writes containing denylisted internal references (scripts/check-private.sh --stdin).
 # 2) Blocks edits to the gates: the attack oracle (invariants, decisions, fixtures),
-#    lint rule fixtures and the regression tree. A file tool may create a new gate
-#    file that origin/main does not have (#67); shell commands never may.
+#    lint rule fixtures, the regression tree and the failure gallery. A file tool may
+#    create a new gate file that origin/main does not have (#67), or files in a gallery
+#    case directory that origin/main does not have (#246); shell commands never may.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 input="$(cat)"
@@ -51,7 +52,8 @@ fi
 # Anchor file paths after removing the repository root; nested lookalikes are editable.
 attack_oracle='pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go|testdata/.*)'
 lint_fixtures='pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)'
-protected="^(lab/regression/.*|$attack_oracle|$lint_fixtures)$"
+# Keep in sync with scripts/check-gates.sh. lab/gallery/<case>/ is sealed per case directory (#246).
+protected="^(lab/regression/.*|lab/gallery(/.*)?|$attack_oracle|$lint_fixtures)$"
 rel="${path#"$root"/}"
 folded_rel="$(fold_or_block "$rel")" || exit 2
 # Git internals (refs, config, a worktree's .git file) decide what origin/main is, and
@@ -62,8 +64,9 @@ if [[ -n "$path" ]] && grep -Eiq '(^|/)\.git(/|$)' <<<"$rel"$'\n'"$folded_rel"; 
 fi
 if [[ -n "$path" ]] && grep -Ei -q "$protected" <<<"$rel"$'\n'"$folded_rel"; then
   # Creation exemption (#67): allowed only for a gate file that origin/main does not
-  # have. Regression tree and testdata never qualify. Any doubt (no repository, no
-  # origin/main, symlinked path, Git error) blocks.
+  # have, or (#246) for any file inside a gallery case directory that origin/main does
+  # not have. Regression tree, testdata and files directly under lab/gallery/ never
+  # qualify. Any doubt (no repository, no origin/main, symlinked path, Git error) blocks.
   if ! python3 - "$root" "$rel" <<'PYTHON'
 import os
 import re
@@ -80,7 +83,9 @@ folded = rel.casefold()
 parts = folded.split("/")
 creatable = (r"pkg/engine/attack/([^/]+/)*(invariant[^/]*|bad\.sql|good\.sql|doc\.md|decide\.go)"
              r"|pkg/engine/lint/rules/([^/]+/)*(bad\.sql|good\.sql)")
-if "testdata" in parts or not re.fullmatch(creatable, folded):
+# A gallery case is sealed as a whole: the unit that must be new is lab/gallery/<case>/.
+gallery = re.fullmatch(r"lab/gallery/([^/]+)/.+", folded)
+if "testdata" in parts or not (gallery or re.fullmatch(creatable, folded)):
     sys.exit(1)
 # A symlink anywhere in the path could alias an existing gate under a new name.
 real_root = os.path.realpath(root)
@@ -103,10 +108,13 @@ if not commit:
 # Compare case-insensitively: on a case-insensitive file system a differently
 # cased name would overwrite the existing gate.
 names = {name.decode("utf-8", "surrogateescape").casefold() for name in tree.split(b"\0") if name}
+if gallery:
+    case = "lab/gallery/" + gallery.group(1)
+    sys.exit(1 if any(n == case or n.startswith(case + "/") for n in names) else 0)
 sys.exit(1 if folded in names else 0)
 PYTHON
   then
-    echo "Blocked by guard: $rel is a protected gate (attack oracle, lint fixture or regression tree). Do not change gates to make checks pass. A new gate file that origin/main does not have can be created with the Write tool; changing an existing one needs an issue labelled needs-human." >&2
+    echo "Blocked by guard: $rel is a protected gate (attack oracle, lint fixture, regression tree or gallery case). Do not change gates to make checks pass. A new gate file, or a file in a new gallery case directory, that origin/main does not have can be created with the Write tool; changing an existing one, or adding a file to an existing gallery case, needs an issue labelled needs-human." >&2
     exit 2
   fi
 fi
@@ -267,7 +275,7 @@ def _protected(value, f):
     if rel in {"lab", "pkg", "pkg/engine", "pkg/engine/attack",
                "pkg/engine/lint", "pkg/engine/lint/rules"}:
         return True
-    if rel == "lab/regression" or rel.startswith("lab/regression/"):
+    if rel in {"lab/regression", "lab/gallery"} or rel.startswith(("lab/regression/", "lab/gallery/")):
         return True
     if rel.startswith(("lab/", "pkg/engine/")) and any(c in rel for c in "*?["):
         return True
@@ -426,9 +434,9 @@ oracle="(pkg/engine/attack/($segment)*(invariant[^/[:space:]\"'|;&]*|bad\.sql|go
 end="($|$boundary|[|;&])"
 part="[^/[:space:]\"'|;&]+"
 token="[^[:space:]\"'|;&]*"
-directories="(lab(/regression)?/?|pkg/engine(/attack(/$part)?|/lint(/rules(/$part)?)?)?/?)"
+directories="(lab(/regression|/gallery)?/?|pkg/engine(/attack(/$part)?|/lint(/rules(/$part)?)?)?/?)"
 globs="(lab/|pkg/engine/)$token[*?[]$token"
-shell_protected="(lab/regression(/$token)?|$oracle|$directories|$globs)$end"
+shell_protected="(lab/(regression|gallery)(/$token)?|$oracle|$directories|$globs)$end"
 # Anchor command names, so e.g. grep rm <path> is still a read-only command.
 mutation="(^|[|;&])[[:space:]]*(tee|sed[[:space:]]+-i|mv|rm|git[[:space:]]+(checkout|restore))[[:space:]]"
 if [[ "$tool" == "Bash" ]] && grep -Ei -q "($mutation([^|;&]*$boundary)?[\"']*|>>?$boundary*)(\\./)?$shell_protected" <<<"$shell_text"; then
