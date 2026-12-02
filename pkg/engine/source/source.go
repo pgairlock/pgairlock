@@ -30,6 +30,29 @@ type Options struct {
 	ConfigFile  string  // tool config file; empty: the adapter's default inside Dir
 	ToolVersion string  // version of the tool, as declared by the user (--tool-version)
 	Pending     Pending // which migrations to include
+
+	// PrismaParse declares how Prisma's SQL parser treats files outside the
+	// prisma adapter's support boundary (--prisma-parse); empty: undeclared.
+	PrismaParse PrismaParse
+}
+
+// PrismaParse is the declared outcome of Prisma's SQL parser (sqlparser) on a
+// file pgairlock cannot show it parses: "split" (one call per statement) or
+// "whole" (the parser fails and the file is one call).
+type PrismaParse string
+
+const (
+	PrismaParseSplit PrismaParse = "split"
+	PrismaParseWhole PrismaParse = "whole"
+)
+
+// ParsePrismaParse parses "", "split" or "whole".
+func ParsePrismaParse(s string) (PrismaParse, error) {
+	switch p := PrismaParse(s); p {
+	case "", PrismaParseSplit, PrismaParseWhole:
+		return p, nil
+	}
+	return "", fmt.Errorf("prisma-parse %q: want split or whole", s)
 }
 
 // Pending selects the migrations to include. The zero value is "all".
