@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Fake curl for note.sh tests: records each call (one line per call) in $FAKE_CURL_LOG, copies
+# --data-urlencode body@FILE to $FAKE_CURL_LOG.body and the -H @FILE header to $FAKE_CURL_LOG.header.
+#   GET .../user            {"id": $FAKE_USER_ID (7)}
+#   GET .../notes?...page=N  $FAKE_NOTES_PAGE<N> (a file) or []
+#   POST/PUT                {} ($FAKE_CURL_FAIL=write makes them fail)
+set -euo pipefail
+log="${FAKE_CURL_LOG:?}"
+method=GET url=""
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+  a="${args[$i]}"
+  case "$a" in
+    -X) method="${args[$((i + 1))]}"; i=$((i + 1)) ;;
+    -H) h="${args[$((i + 1))]}"; i=$((i + 1)); [[ "$h" == @* ]] && cp "${h#@}" "$log.header" ;;
+    --data-urlencode) d="${args[$((i + 1))]}"; i=$((i + 1)); [[ "$d" == body@* ]] && cp "${d#body@}" "$log.body" ;;
+    http*) url="$a" ;;
+  esac
+done
+printf '%s %s\n' "$method" "$url" >> "$log"
+case "$method" in
+  GET)
+    if [[ "$url" == */user ]]; then echo "{\"id\": ${FAKE_USER_ID:-7}}"; exit 0; fi
+    page="$(sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p' <<< "$url")"
+    var="FAKE_NOTES_PAGE$page"
+    if [[ -n "${!var:-}" ]]; then cat "${!var}"; else echo '[]'; fi ;;
+  *)
+    [[ "${FAKE_CURL_FAIL:-}" == write ]] && exit 22
+    echo '{}' ;;
+esac

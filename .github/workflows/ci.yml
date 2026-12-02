@@ -118,6 +118,25 @@ jobs:
       - run: shellcheck -x action/scripts/*.sh action/test/run-tests.sh action/test/fake-pgairlock action/test/bin/gh
       - run: bash action/test/run-tests.sh
 
+  gitlab:
+    # The GitLab CI template (gitlab/): its scripts with a fake binary, then the template's own
+    # job script in the postgres:17 job image against the action e2e fixtures (GitLab simulated
+    # by its CI_* variables; no GitLab instance).
+    name: gitlab template (shellcheck + fake binary + e2e postgres 17)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: shellcheck -x gitlab/scripts/*.sh gitlab/build-template.sh gitlab/test/run-tests.sh gitlab/test/e2e.sh gitlab/test/fake-pgairlock gitlab/test/bin/curl
+      - run: gitlab/build-template.sh --check
+      - run: bash gitlab/test/run-tests.sh
+      - name: Build pgairlock for the job image
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/bin/pgairlock" ./cmd/pgairlock
+      - name: Template job script, red and green merge requests
+        run: bash gitlab/test/e2e.sh "$RUNNER_TEMP/bin/pgairlock" 17
+
   web:
     name: web (typecheck + test + build)
     runs-on: ubuntu-latest

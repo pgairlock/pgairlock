@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "data": {
+    "files": 3,
+    "findings": [
+      {"rule": "PGA007", "severity": "error", "file": "migrations/V4__idx.sql", "statement": 1, "line": 3, "message": "CREATE INDEX CONCURRENTLY in a transactional file fails with 25001", "fix": "move the statement to its own file whose first line is -- pgairlock:no-transaction"},
+      {"rule": "PGA002", "severity": "warning", "file": "./migrations/V5__col.sql", "statement": 2, "line": 0, "message": "ADD COLUMN with a volatile default rewrites the table"},
+      {"rule": "PGA002", "severity": "warning", "file": "./migrations/V5__col.sql", "statement": 4, "line": 9, "message": "ADD COLUMN with a volatile default rewrites the table"},
+      {"rule": "PGA001", "severity": "error", "file": "migrations/V5__col.sql", "statement": 3, "line": 7, "message": "suppressed", "status": "ignored", "reason": "small table"},
+      {"rule": "PGA010", "severity": "error", "file": "flyway", "statement": 5, "line": 0, "message": "script-level finding", "migration": "5"},
+      {"rule": "PGA011", "severity": "error", "file": "", "line": 0, "message": "finding without a file"}
+    ]
+  },
+  "error": null,
+  "recovery": [],
+  "hints": [],
+  "diagnostics": {"request_id": "cli-test", "duration_ms": 1}
+}

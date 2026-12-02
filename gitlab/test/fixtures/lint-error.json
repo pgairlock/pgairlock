@@ -1,0 +1,1 @@
+{"ok": false, "data": null, "error": {"code": "invalid_input", "message": "cannot read x.sql"}, "recovery": [], "hints": [], "diagnostics": {"request_id": "cli-test", "duration_ms": 0}}
