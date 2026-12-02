@@ -1497,6 +1497,11 @@ func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
 	// models DROP INDEX of an existing index on its real table, and only a name
 	// confirmed absent here may resolve to a table the file creates it on.
 	indexes := map[string]string{}
+	// Every constraint of the clone before the file runs (#248), keyed as
+	// plan.Options.Constraints expects: a foreign key maps to its referenced
+	// table, any other kind to "". The plan then models DROP CONSTRAINT of an
+	// existing constraint, including the referenced table a foreign key locks.
+	constraints := map[string]string{}
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err == nil {
 		err = c.QueryRow(ctx, "SELECT current_schemas(false)::text[]").Scan(&schemas)
@@ -1512,6 +1517,20 @@ func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
 				_, err = pgx.ForEachRow(rows, []any{&name, &table}, func() error { indexes[name] = table; return nil })
 			}
 		}
+		if err == nil {
+			var rows pgx.Rows
+			rows, err = c.Query(ctx, `SELECT tn.nspname || '.' || t.relname || '.' || k.conname,
+					COALESCE(rn.nspname || '.' || r.relname, '')
+				FROM pg_constraint k
+				JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace tn ON tn.oid = t.relnamespace
+				LEFT JOIN pg_class r ON r.oid = k.confrelid AND k.contype = 'f'
+				LEFT JOIN pg_namespace rn ON rn.oid = r.relnamespace
+				WHERE k.conrelid <> 0 AND tn.nspname NOT IN ('pg_catalog', 'information_schema') AND tn.nspname NOT LIKE 'pg\_toast%'`)
+			if err == nil {
+				var key, ref string
+				_, err = pgx.ForEachRow(rows, []any{&key, &ref}, func() error { constraints[key] = ref; return nil })
+			}
+		}
 		_ = c.Close(ctx)
 	}
 	if derr := drop(); err == nil {
@@ -1523,5 +1542,5 @@ func (r *run) searchPath(ctx context.Context) (plan.Options, error) {
 	now := attack.Ts(time.Now())
 	r.b.add(proof.Observation{Type: "search_path_schemas", Subject: "{" + strings.Join(schemas, ",") + "}",
 		Value: attack.Num(float64(len(schemas))), ScheduledAt: now, StartedAt: now, SHA: attack.SHA(schemas)})
-	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public", Indexes: indexes, IndexesComplete: true}, nil
+	return plan.Options{PublicSearchPath: len(schemas) == 1 && schemas[0] == "public", Indexes: indexes, IndexesComplete: true, Constraints: constraints}, nil
 }
