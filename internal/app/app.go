@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pgairlock/pgairlock/internal/auth"
+	"github.com/pgairlock/pgairlock/internal/migsource"
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
@@ -339,14 +340,24 @@ func validIntent(intent string) error {
 }
 
 func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, files []store.File, idempotencyKey string, transformations ...proof.Transformation) (store.Change, error) {
-	if err := a.authorizeProject(ctx, p, auth.RouteChangePropose, projectID); err != nil {
+	return a.createChange(ctx, p, store.ChangeInput{ExpectedTransformations: transformations, ProjectID: projectID, Title: title, Intent: intent, Files: files, IdempotencyKey: idempotencyKey})
+}
+
+// CreateSourceChange creates a change from a migration source (a tool's
+// layout sent as files) instead of single files. The source is loaded with
+// the same code as the CLI's --from/--dir before it is stored.
+func (a *App) CreateSourceChange(ctx context.Context, p auth.Principal, projectID int64, title, intent string, src store.Source, idempotencyKey string, transformations ...proof.Transformation) (store.Change, error) {
+	return a.createChange(ctx, p, store.ChangeInput{ExpectedTransformations: transformations, ProjectID: projectID, Title: title, Intent: intent, Source: &src, IdempotencyKey: idempotencyKey})
+}
+
+func (a *App) createChange(ctx context.Context, p auth.Principal, in store.ChangeInput) (store.Change, error) {
+	if err := a.authorizeProject(ctx, p, auth.RouteChangePropose, in.ProjectID); err != nil {
 		return store.Change{}, err
 	}
-	if err := validTransformations(transformations); err != nil {
+	if err := validTransformations(in.ExpectedTransformations); err != nil {
 		return store.Change{}, err
 	}
-	in := store.ChangeInput{ExpectedTransformations: transformations, ProjectID: projectID, Title: title, Intent: intent, Files: files, IdempotencyKey: idempotencyKey}
-	if idempotencyKey != "" {
+	if in.IdempotencyKey != "" {
 		// Fingerprint before validFiles derives the transactional flags.
 		body, err := proof.CanonicalJSON(in)
 		if err != nil {
@@ -354,10 +365,51 @@ func (a *App) CreateChange(ctx context.Context, p auth.Principal, projectID int6
 		}
 		in.RequestBody = body
 	}
-	if err := errors.Join(validFiles(files), validIntent(intent)); err != nil {
+	var err error
+	if in.Source != nil {
+		if len(in.Files) > 0 {
+			return store.Change{}, invalid("a change has single files or a migration source, not both")
+		}
+		err = validSource(*in.Source)
+	} else {
+		err = validFiles(in.Files)
+	}
+	if err := errors.Join(err, validIntent(in.Intent)); err != nil {
 		return store.Change{}, invalid(err.Error())
 	}
 	return a.st.CreateChange(ctx, a.actor(ctx, p), in)
+}
+
+func errIfSource(cond bool, msg string) error {
+	if cond {
+		return invalid(msg)
+	}
+	return nil
+}
+
+// SourceFrom is a migration source as REST and MCP receive it (files as
+// path → text), for the store; both surfaces use it (M-AC10).
+func SourceFrom(spec migsource.Spec, files map[string]string) store.Source {
+	out := make(map[string][]byte, len(files))
+	for p, body := range files {
+		out[p] = []byte(body)
+	}
+	return store.Source{Spec: spec, Files: out}
+}
+
+// validSource loads the source exactly as the CLI does (migsource) and
+// refuses it with the adapter's reason (file and line under the migrations
+// directory) when the tool's semantics cannot be established, or when nothing
+// is pending.
+func validSource(src store.Source) error {
+	res, err := migsource.LoadFiles(src.Spec, src.Files)
+	if err != nil {
+		return &InputError{Msg: err.Error(), Fields: map[string]string{"source": err.Error()}}
+	}
+	if len(res.Script.Statements()) == 0 {
+		return invalid("the migration source has no pending migration statement; check the files and pending")
+	}
+	return nil
 }
 
 func validTransformations(ts []proof.Transformation) error {
@@ -476,9 +528,34 @@ func (a *App) ChangeFiles(ctx context.Context, p auth.Principal, id int64) ([]st
 	return a.st.ChangeFiles(ctx, id)
 }
 
+// ChangeSource returns the migration source of a change (nil for single files).
+func (a *App) ChangeSource(ctx context.Context, p auth.Principal, id int64) (*store.Source, error) {
+	if _, err := a.authorizeChange(ctx, p, auth.RouteChangeRead, id); err != nil {
+		return nil, err
+	}
+	return a.st.ChangeSource(ctx, id)
+}
+
+// EditChangeSource replaces the migration source of a source change.
+func (a *App) EditChangeSource(ctx context.Context, p auth.Principal, id, expectedVersion int64, src store.Source) (store.Change, error) {
+	if _, err := a.authorizeChange(ctx, p, auth.RouteChangePropose, id); err != nil {
+		return store.Change{}, err
+	}
+	if files, err := a.st.ChangeFiles(ctx, id); err != nil || len(files) > 0 {
+		return store.Change{}, errors.Join(err, errIfSource(len(files) > 0, "this change has single files; edit its files instead of a migration source"))
+	}
+	if err := validSource(src); err != nil {
+		return store.Change{}, err
+	}
+	return a.st.EditChangeSource(ctx, a.actor(ctx, p), id, expectedVersion, src)
+}
+
 func (a *App) EditChange(ctx context.Context, p auth.Principal, id, expectedVersion int64, files []store.File) (store.Change, error) {
 	if _, err := a.authorizeChange(ctx, p, auth.RouteChangePropose, id); err != nil {
 		return store.Change{}, err
+	}
+	if src, err := a.st.ChangeSource(ctx, id); err != nil || src != nil {
+		return store.Change{}, errors.Join(err, errIfSource(src != nil, "this change has a migration source; edit its source instead of its files"))
 	}
 	if err := validFiles(files); err != nil {
 		return store.Change{}, err
@@ -488,7 +565,11 @@ func (a *App) EditChange(ctx context.Context, p auth.Principal, id, expectedVers
 
 func (a *App) engineChange(ctx context.Context, c store.Change) (Change, error) {
 	files, err := a.st.ChangeFiles(ctx, c.ID)
-	return Change{Change: c, Files: files}, err
+	if err != nil {
+		return Change{}, err
+	}
+	src, err := a.st.ChangeSource(ctx, c.ID)
+	return Change{Change: c, Files: files, Source: src}, err
 }
 
 // Lint runs the engine's linter and records the lint step.

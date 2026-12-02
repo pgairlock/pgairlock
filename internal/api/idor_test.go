@@ -60,6 +60,7 @@ func idorRoutes() []idorRoute {
 		{"GET", "/projects/{id}/audit", p("/projects/%d/audit"), none},
 		{"GET", "/changes/{id}", c("/changes/%d"), none},
 		{"GET", "/changes/{id}/files", c("/changes/%d/files"), none},
+		{"GET", "/changes/{id}/source", c("/changes/%d/source"), none},
 		{"PUT", "/changes/{id}/files", c("/changes/%d/files"), func(ids) any { return map[string]any{"expected_version": 1, "files": []any{vFile}} }},
 		{"POST", "/changes/{id}/lint", c("/changes/%d/lint"), ver},
 		{"POST", "/changes/{id}/rehearse", c("/changes/%d/rehearse"), ver},

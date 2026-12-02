@@ -340,11 +340,11 @@
             ]
           },
           "files": {
+            "description": "the V file and optional U file; omit when source is set",
             "items": {
               "$ref": "#/components/schemas/FileBody"
             },
             "maxItems": 2,
-            "minItems": 1,
             "type": [
               "array",
               "null"
@@ -354,13 +354,14 @@
             "maxLength": 2000,
             "type": "string"
           },
+          "source": {
+            "$ref": "#/components/schemas/SourceBody",
+            "description": "a migration tool's layout instead of files (manifest and proof v2)"
+          },
           "title": {
             "type": "string"
           }
         },
-        "required": [
-          "files"
-        ],
         "type": "object"
       },
       "CreateConnInBody": {
@@ -524,20 +525,23 @@
             "type": "integer"
           },
           "files": {
+            "description": "the V file and optional U file of a single-file change",
             "items": {
               "$ref": "#/components/schemas/FileBody"
             },
             "maxItems": 2,
-            "minItems": 1,
             "type": [
               "array",
               "null"
             ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceBody",
+            "description": "the migration source of a source change"
           }
         },
         "required": [
-          "expected_version",
-          "files"
+          "expected_version"
         ],
         "type": "object"
       },
@@ -1191,6 +1195,53 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/ProofView"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/Diagnostics"
+          },
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          },
+          "hints": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_action": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "recovery": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "data",
+          "error",
+          "recovery",
+          "hints",
+          "diagnostics"
+        ],
+        "type": "object"
+      },
+      "EnvSourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SourceView"
           },
           "diagnostics": {
             "$ref": "#/components/schemas/Diagnostics"
@@ -2164,6 +2215,44 @@
         ],
         "type": "object"
       },
+      "SourceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "dir": {
+            "description": "the migrations directory under the virtual root, as --dir (default the root); lockfiles are found from it upwards to the root",
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "path → content of the project's files, relative to a virtual root; relative slash-separated paths only (no absolute path, '..', '.', empty or .git element, backslash or NUL)",
+            "type": "object"
+          },
+          "pending": {
+            "description": "as --pending: all (default) or after:\u003cid\u003e",
+            "type": "string"
+          },
+          "prisma_parse": {
+            "description": "as --prisma-parse (tool prisma): split or whole; a declared fact, the proof is at best amber",
+            "type": "string"
+          },
+          "tool": {
+            "description": "migration tool, as the CLI's --from: drizzle, flyway or prisma",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tool_version": {
+            "description": "as --tool-version: the version of the tool that runs the migrations",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "files"
+        ],
+        "type": "object"
+      },
       "SourceFact": {
         "additionalProperties": false,
         "properties": {
@@ -2203,6 +2292,52 @@
         "required": [
           "path",
           "sha"
+        ],
+        "type": "object"
+      },
+      "SourceView": {
+        "additionalProperties": false,
+        "properties": {
+          "dir": {
+            "description": "the migrations directory under the virtual root, as --dir (default the root); lockfiles are found from it upwards to the root",
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "path → content of the project's files, relative to a virtual root; relative slash-separated paths only (no absolute path, '..', '.', empty or .git element, backslash or NUL)",
+            "type": "object"
+          },
+          "pending": {
+            "description": "as --pending: all (default) or after:\u003cid\u003e",
+            "type": "string"
+          },
+          "prisma_parse": {
+            "description": "as --prisma-parse (tool prisma): split or whole; a declared fact, the proof is at best amber",
+            "type": "string"
+          },
+          "sha": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "path → sha256 of the file bytes, as the manifest's source.files record the files the tool reads",
+            "type": "object"
+          },
+          "tool": {
+            "description": "migration tool, as the CLI's --from: drizzle, flyway or prisma",
+            "minLength": 1,
+            "type": "string"
+          },
+          "tool_version": {
+            "description": "as --tool-version: the version of the tool that runs the migrations",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "tool",
+          "files"
         ],
         "type": "object"
       },
@@ -2802,7 +2937,7 @@
             "description": "Error"
           }
         },
-        "summary": "Replace the files (a change with a proof becomes stale)"
+        "summary": "Replace the files or the migration source (a change with a proof becomes stale)"
       }
     },
     "/changes/{id}/lint": {
@@ -3006,6 +3141,45 @@
           }
         },
         "summary": "Reject a rehearsed change (DBA)"
+      }
+    },
+    "/changes/{id}/source": {
+      "get": {
+        "operationId": "get-change-source",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvSourceView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Migration source of a change (null for a single-file change)"
       }
     },
     "/connections/{id}": {
@@ -3582,7 +3756,7 @@
             "description": "Error"
           }
         },
-        "summary": "Propose a change (V and optional U file)"
+        "summary": "Propose a change (V and optional U file, or a migration source)"
       }
     },
     "/projects/{id}/connections": {

@@ -50,6 +50,7 @@ type ChangeInput struct {
 	Title                   string
 	Intent                  string
 	Files                   []File
+	Source                  *Source `json:",omitempty"` // instead of Files
 }
 
 type Approval struct {
@@ -171,7 +172,7 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 	if err := proof.ValidateTransformations(in.ExpectedTransformations); err != nil {
 		return Change{}, err
 	}
-	if err := validateFiles(in.Files); err != nil {
+	if err := validateInput(in.Files, in.Source); err != nil {
 		return Change{}, err
 	}
 	if a.Kind != ActorUser && a.Kind != ActorToken {
@@ -236,7 +237,12 @@ func (s *Store) CreateChange(ctx context.Context, a Actor, in ChangeInput) (Chan
 			VALUES ($1,$2,$3,$4,$5,$6,coalesce($7::jsonb, '[]'::jsonb)) RETURNING id`, in.ProjectID, in.Title, in.Intent, user, token, a.UserID, in.ExpectedTransformations).Scan(&crID); err != nil {
 			return err
 		}
-		if err := writeFiles(ctx, tx, crID, in.Files); err != nil {
+		if in.Source != nil {
+			err = writeSource(ctx, tx, crID, *in.Source)
+		} else {
+			err = writeFiles(ctx, tx, crID, in.Files)
+		}
+		if err != nil {
 			return err
 		}
 		if c, err = getChange(ctx, tx, crID, false); err != nil {
@@ -337,7 +343,12 @@ func (s *Store) EditChange(ctx context.Context, a Actor, crID, expectedVersion i
 		return Change{}, err
 	}
 	return s.transition(ctx, a, crID, expectedVersion, policy.Edit, "",
-		func(tx pgx.Tx, c Change, _ int64) error { return writeFiles(ctx, tx, crID, files) }, nil)
+		func(tx pgx.Tx, c Change, _ int64) error {
+			if src, err := readSource(ctx, tx, crID); err != nil || src != nil {
+				return errors.Join(err, errSourceChange)
+			}
+			return writeFiles(ctx, tx, crID, files)
+		}, nil)
 }
 
 // LintChange records a lint pass (the linter itself runs in the engine).
@@ -442,6 +453,14 @@ func (s *Store) currentManifest(ctx context.Context, q Querier, c Change, base p
 	m := base
 	m.ExpectedTransformations = c.ExpectedTransformations
 	m.Schema = proof.SchemaManifestV1
+	m.Source, m.Segments, m.ScriptSHA = nil, nil, ""
+	src, err := readSource(ctx, q, c.ID)
+	if err != nil {
+		return m, err
+	}
+	if src != nil {
+		sourceManifest(&m, *src)
+	}
 	rows, err := q.Query(ctx, `SELECT kind, name, sha, transactional FROM migration_files WHERE cr_id = $1
 		ORDER BY CASE kind WHEN 'V' THEN 0 ELSE 1 END`, c.ID)
 	if err != nil {
@@ -459,6 +478,9 @@ func (s *Store) currentManifest(ctx context.Context, q Querier, c Change, base p
 	})
 	if err != nil {
 		return m, err
+	}
+	if src != nil {
+		m.Files = nil
 	}
 	cur, err := budgets(ctx, q, c.ProjectID)
 	if err != nil {
@@ -527,6 +549,11 @@ func (s *Store) RecordProof(ctx context.Context, a Actor, crID, expectedVersion 
 			// exactly the change's current files: names and sha256.
 			if !sameFiles(p.Change.Files, cur.Files) {
 				return errors.New("store: the proof's change files (names and sha256) do not match the change's current files")
+			}
+			// A source change: the proof is v2 and describes exactly the current script.
+			if (cur.Schema == proof.SchemaManifestV2) != (p.Schema == proof.SchemaProofV2) ||
+				(cur.Schema == proof.SchemaManifestV2 && (cur.ScriptSHA == "" || p.Change.ScriptSHA != cur.ScriptSHA)) {
+				return errors.New("store: the proof's script (schema version and script_sha) does not match the change's current migration source")
 			}
 			// The verdict is computed from the proof's budgets and trials: they
 			// must be the current manifest's, not values the proof brings along.

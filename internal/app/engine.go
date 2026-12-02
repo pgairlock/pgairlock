@@ -17,6 +17,8 @@ import (
 type Change struct {
 	store.Change
 	Files []store.File
+	// Source is the migration source of a source change (then Files is empty).
+	Source *store.Source
 	// AuthorFamily is the model family of the agent that authored the change,
 	// as declared by the caller ("" = unknown); the adversary must differ from it.
 	AuthorFamily string
@@ -157,6 +159,9 @@ func (f *FakeEngine) Rehearse(_ context.Context, c Change, m proof.Manifest) (pr
 	for i := range p.Change.Statements {
 		p.Change.Statements[i].File = forward
 	}
+	if c.Source != nil {
+		fakeScript(&p, m, exampleTx)
+	}
 	if p.ManifestSHA, err = m.ManifestSHA(); err != nil {
 		return proof.Proof{}, err
 	}
@@ -168,4 +173,34 @@ func (f *FakeEngine) Rehearse(_ context.Context, c Change, m proof.Manifest) (pr
 		return proof.Proof{}, err
 	}
 	return p, nil
+}
+
+// fakeScript makes the bound example a v2 proof of a source change: the
+// manifest's source (without its facts, which the example has no invariants
+// for) and script_sha, and one segment holding the example's statements in
+// the example's transaction mode, written in the script's first migration file.
+func fakeScript(p *proof.Proof, m proof.Manifest, tx bool) {
+	origin := proof.Origin{Line: 1}
+	for _, g := range m.Segments {
+		for _, b := range g.Batches {
+			for _, st := range b.Statements {
+				if origin.Path == "" && b.Issuer == proof.IssuerMigration {
+					origin = st.Origin
+				}
+			}
+		}
+	}
+	var src proof.Source
+	if m.Source != nil {
+		src = *m.Source
+	}
+	src.Facts = nil
+	seg := proof.ScriptSegment{Tx: tx, Savepoints: proof.SavepointsNone}
+	for i := range p.Change.Statements {
+		p.Change.Statements[i].File = origin.Path
+		seg.Batches = append(seg.Batches, proof.ScriptBatch{Issuer: proof.IssuerMigration, SHA: proof.FileSHA([]byte(p.Change.Statements[i].SQL)),
+			Statements: []proof.ScriptStatement{{N: p.Change.Statements[i].N, Origin: origin}}})
+	}
+	p.Schema, p.Change.Files = proof.SchemaProofV2, nil
+	p.Change.Source, p.Change.Segments, p.Change.ScriptSHA = &src, []proof.ScriptSegment{seg}, m.ScriptSHA
 }

@@ -117,15 +117,22 @@ func TestDeveloper_EveryRouteFromOpenAPI(t *testing.T) {
 		"PUT /projects/{id}/budgets/{invariant}":    dbaOnly,
 		"DELETE /projects/{id}/budgets/{invariant}": dbaOnly,
 		"GET /projects/{id}/changes":                allowed(200, ownIDs),
-		"POST /projects/{id}/changes":               allowed(201, ownIDs),
-		"POST /projects/{id}/tokens":                allowed(201, ownIDs),
-		"GET /projects/{id}/audit":                  dbaOnly,
-		"GET /changes/{id}":                         allowed(200, ownIDs),
-		"GET /changes/{id}/files":                   allowed(200, ownIDs),
-		"GET /changes/{id}/proof":                   allowed(200, rehearsed),
-		"PATCH /changes/{id}":                       allowed(200, fresh),
-		"PUT /changes/{id}/files":                   allowed(200, fresh),
-		"POST /changes/{id}/lint":                   allowed(200, fresh),
+		// The schema allows files or a source, so the minimal schema body has neither: send a V file.
+		"POST /projects/{id}/changes": allowed(201, func(_ *testing.T, s devSide) (ids, any) {
+			return s.own, map[string]any{"title": "x", "files": []any{vFile}}
+		}),
+		"POST /projects/{id}/tokens": allowed(201, ownIDs),
+		"GET /projects/{id}/audit":   dbaOnly,
+		"GET /changes/{id}":          allowed(200, ownIDs),
+		"GET /changes/{id}/files":    allowed(200, ownIDs),
+		"GET /changes/{id}/source":   allowed(200, ownIDs),
+		"GET /changes/{id}/proof":    allowed(200, rehearsed),
+		"PATCH /changes/{id}":        allowed(200, fresh),
+		"PUT /changes/{id}/files": allowed(200, func(t *testing.T, s devSide) (ids, any) {
+			r, _ := fresh(t, s)
+			return r, map[string]any{"expected_version": 1, "files": []any{vFile}}
+		}),
+		"POST /changes/{id}/lint": allowed(200, fresh),
 		"POST /changes/{id}/rehearse": allowed(200, func(t *testing.T, s devSide) (ids, any) {
 			r, _ := fresh(t, s)
 			linted := step(t, s, "lint", changeOut{ID: r.change, Version: 1})
