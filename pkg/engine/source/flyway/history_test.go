@@ -126,6 +126,10 @@ func TestFlywayHistory_FailedRowBlocks(t *testing.T) {
 	// single failed FUTURE migration (default ignoreMigrationPatterns *:future).
 	future := source.FlywayApplied{Version: "3", Description: "three", Script: "V3__three.sql", Checksum: sum(3), Success: false}
 	wantPending(t, dir, applied(rowV1, rowV2, future), "R:view")
+	// Review of #305: the failed future version is still the last applied one, so an
+	// older unapplied version is refused (Flyway marks it ignored and validation fails).
+	_, err = loadHistory(t, dir, applied(rowV1, future))
+	wantSemanticsError(t, err, "sql/V2__two.sql", "Detected resolved migration not applied to database: 2")
 	_, err = loadHistory(t, dir, applied(rowV1, failed, future))
 	wantSemanticsError(t, err, "", "Detected failed migration to version 2")
 	failedR := rowView
@@ -210,4 +214,13 @@ func TestFlywayHistory_RefusesValidationSettings(t *testing.T) {
 		_, err := loadHistory(t, dir, applied(rowV1))
 		wantSemanticsError(t, err, "flyway.conf", "history validation")
 	}
+	// Review of #305: several schemas are checked by Flyway's preflight; not modelled.
+	dir := historyDir(t, "id")
+	conf := filepath.Join(dir, "flyway.conf")
+	old, _ := os.ReadFile(conf)
+	if err := os.WriteFile(conf, append(old, []byte("flyway.schemas=public,tenant\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadHistory(t, dir, applied(rowV1))
+	wantSemanticsError(t, err, "flyway.conf", "several schemas")
 }

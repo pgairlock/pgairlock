@@ -110,7 +110,12 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 			return nil, source.Errorf("", 0, "history row %d has type %s, which pgairlock does not model (supported: SQL, BASELINE, SCHEMA)", row.InstalledRank, row.Type)
 		}
 		if !row.Success && futureFailed(row) {
-			continue // Flyway warns and migrates the rest
+			// Flyway warns and migrates the rest, but the failed version still bounds
+			// the last applied one (MigrationInfoServiceImpl lastApplied; review of #305).
+			if v, err := parseVersion(row.Version); err == nil && (last == nil || v.compare(*last) > 0) {
+				last = &v
+			}
+			continue
 		}
 		if !row.Success {
 			if row.Version == "" {

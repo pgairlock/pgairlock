@@ -131,6 +131,11 @@ func loadConfig(opts source.Options) (config, string, error) {
 			c.defaultSchema = v
 		case key == "schemas":
 			schemas = v
+			if strings.Contains(v, ",") && c.historySetting == nil {
+				// Flyway's preflight checks every listed schema for a history table and
+				// emptiness; only one is modelled (review of #305).
+				c.historySetting = bad("several schemas are not modelled; --pending history is refused with them")
+			}
 		case key == "table":
 			c.table = v
 		}
