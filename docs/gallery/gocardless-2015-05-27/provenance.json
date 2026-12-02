@@ -1,7 +1,7 @@
 {
   "schema": "pgairlock.gallery-provenance/v1",
   "case": "gocardless-2015-05-27",
-  "commit": "16de26c31bc6f3f29b50a822936a330ed91e05e8",
+  "commit": "a96ae026285a19b8ff1615064500648ca39acd26",
   "generated": "2026-12-02",
   "recipe_sha256": "911431d2a04196a5df8cfde141571e16802255f1fbee4995757307d9f82a481a",
   "template": {
@@ -11,7 +11,7 @@
   "budget_ms": 200,
   "files": {
     "V1__incident.sql": "sha256:a2116f86db845dc3f4aefa4995bcd78bdf2067f54a3de1147508731181d0a62a",
-    "V2__fixed.sql": "sha256:e1cb92533b0496f53e3b4c01d6197e663ea050f007fff925716c0c524fcdddb4",
+    "V2__fixed.sql": "sha256:c166e9ab18faa6223da6ebfa149782f9eb4fd24b11bc4b4c744a53e5e82ce713",
     "case.yaml": "sha256:e95371a0ef64093ce2417302200c6bdb87a769f28140637cb9f7781837f06f28",
     "template.sql": "sha256:e15c61e4d01387d549a9f7a4769ddd8cc7b4ff881c565acc62bbb86575db6d74"
   },
@@ -26,7 +26,7 @@
   "variants": {
     "fixed": {
       "proof": "proofs/fixed.json",
-      "proof_digest": "sha256:d57f146d9c5593800fec22f58db80748e87f672e7c6a479300524ddf63667800",
+      "proof_digest": "sha256:d23189ef6f98c90f6e6e2c1ebe6e468eecbb080d8f539644cb9efdc76ef62532",
       "manifest": {
         "attack_params": {
           "ATK-005a.public.customers": {
@@ -78,8 +78,8 @@
           {
             "name": "V2__fixed.sql",
             "role": "forward",
-            "sha": "sha256:e1cb92533b0496f53e3b4c01d6197e663ea050f007fff925716c0c524fcdddb4",
-            "transactional": false
+            "sha": "sha256:c166e9ab18faa6223da6ebfa149782f9eb4fd24b11bc4b4c744a53e5e82ce713",
+            "transactional": true
           }
         ],
         "fixture_seed": 0,
@@ -122,7 +122,7 @@
     },
     "incident": {
       "proof": "proofs/incident.json",
-      "proof_digest": "sha256:fc8e4d452ba95eb892136863fd39bb57d4ece86ce495dd5f96ccd5ef570a2c60",
+      "proof_digest": "sha256:3644f17c5f10d0c53dbb22b40f8dc80695b625ca4de8048731e98f2d4733ce9a",
       "manifest": {
         "attack_params": {
           "ATK-005a.public.customers": {

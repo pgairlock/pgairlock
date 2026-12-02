@@ -60,18 +60,18 @@ Rehearsal verdict: **red**. The case requires:
 
 | Attack | Status | Invariant | Lock waits it cites (budget 200 ms) |
 |---|---|---|---|
-| ATK-005a | **broke** | `read_stall_budget.public.invoice_drafts` | O-35: read probe on `public.invoice_drafts` waited 4997.276 to 4998.041 ms; O-9: read probe on `public.invoice_drafts` waited 0 to 1.457 ms |
-| ATK-005a | **broke** | `read_stall_budget.public.customers` | O-39: read probe on `public.customers` waited 4992.631 to 4999.009 ms; O-13: read probe on `public.customers` waited 0 to 1.215 ms |
+| ATK-005a | **broke** | `read_stall_budget.public.invoice_drafts` | O-35: read probe on `public.invoice_drafts` waited 4998.117 to 5000.653 ms; O-9: read probe on `public.invoice_drafts` waited 0 to 1.024 ms |
+| ATK-005a | **broke** | `read_stall_budget.public.customers` | O-39: read probe on `public.customers` waited 4996.852 to 4998.606 ms; O-13: read probe on `public.customers` waited 0 to 1.071 ms |
 
 Why the verdict is red (computed by code from the observations):
 
-- required invariant read\_stall\_budget.public.invoice\_drafts broken: O-35 (not cited) lock wait ≥ 4997.276 ms (longest episode), budget 200 ms
-- required invariant read\_stall\_budget.public.customers broken: O-39 (not cited) lock wait ≥ 4992.631 ms (longest episode), budget 200 ms
+- required invariant read\_stall\_budget.public.invoice\_drafts broken: O-35 (not cited) lock wait ≥ 4998.117 ms (longest episode), budget 200 ms
+- required invariant read\_stall\_budget.public.customers broken: O-39 (not cited) lock wait ≥ 4996.852 ms (longest episode), budget 200 ms
 - attack ATK-005a broke read\_stall\_budget.public.invoice\_drafts
 - attack ATK-005a broke read\_stall\_budget.public.customers
-- attack ATK-005a (broke) read\_stall\_budget.public.invoice\_drafts broken: O-35 lock wait ≥ 4997.276 ms (longest episode), budget 200 ms
+- attack ATK-005a (broke) read\_stall\_budget.public.invoice\_drafts broken: O-35 lock wait ≥ 4998.117 ms (longest episode), budget 200 ms
 - attack ATK-005a broke optional invariant read\_stall\_budget.public.invoice\_drafts; a broken attack is never green
-- attack ATK-005a (broke) read\_stall\_budget.public.customers broken: O-39 lock wait ≥ 4992.631 ms (longest episode), budget 200 ms
+- attack ATK-005a (broke) read\_stall\_budget.public.customers broken: O-39 lock wait ≥ 4996.852 ms (longest episode), budget 200 ms
 - attack ATK-005a broke optional invariant read\_stall\_budget.public.customers; a broken attack is never green
 
 Full proof: [`docs/gallery/gocardless-2015-05-27/proofs/incident.json`](https://github.com/pgairlock/pgairlock/blob/main/docs/gallery/gocardless-2015-05-27/proofs/incident.json) ([rendered](https://github.com/pgairlock/pgairlock/blob/main/docs/gallery/gocardless-2015-05-27/proofs/incident.md)).
@@ -81,12 +81,12 @@ Full proof: [`docs/gallery/gocardless-2015-05-27/proofs/incident.json`](https://
 [`V2__fixed.sql`](https://github.com/pgairlock/pgairlock/blob/main/lab/gallery/gocardless-2015-05-27/V2__fixed.sql):
 
 ```sql
--- pgairlock:no-transaction
 -- The same change with a lock_timeout below the stall budget, as the post recommends, so a
 -- long-running read on customers makes the deploy fail (retry later) instead of queueing
--- every query behind it; split into separate statements, each committing on its own, with
--- the new key added NOT VALID and validated afterwards.
-SET lock_timeout = '50ms';
+-- every query behind it. The replacement is one transaction, so a timeout on any statement
+-- rolls back the DROP too and the old foreign key stays in force; the new key is added NOT
+-- VALID and validated in the same transaction (the referencing table is nearly empty).
+SET LOCAL lock_timeout = '50ms';
 ALTER TABLE invoice_drafts DROP CONSTRAINT pro_invoices_customer_id_fkey;
 ALTER TABLE invoice_drafts
   ADD CONSTRAINT invoice_drafts_customer_id_fkey
@@ -98,14 +98,14 @@ Rehearsal verdict: **green**.
 
 | Attack | Status | Invariant | Lock waits it cites (budget 200 ms) |
 |---|---|---|---|
-| ATK-005a | held | `read_stall_budget.public.invoice_drafts` | O-35: read probe on `public.invoice_drafts` waited 42.073 to 43.918 ms; O-9: read probe on `public.invoice_drafts` waited 0 to 0.998 ms |
-| ATK-005a | held | `read_stall_budget.public.customers` | O-39: read probe on `public.customers` waited 42.913 to 44.932 ms; O-13: read probe on `public.customers` waited 0 to 1.039 ms |
+| ATK-005a | held | `read_stall_budget.public.invoice_drafts` | O-35: read probe on `public.invoice_drafts` waited 42.059 to 44.023 ms; O-9: read probe on `public.invoice_drafts` waited 0 to 1.269 ms |
+| ATK-005a | held | `read_stall_budget.public.customers` | O-39: read probe on `public.customers` waited 42.322 to 43.421 ms; O-13: read probe on `public.customers` waited 0 to 1.222 ms |
 
 Full proof: [`docs/gallery/gocardless-2015-05-27/proofs/fixed.json`](https://github.com/pgairlock/pgairlock/blob/main/docs/gallery/gocardless-2015-05-27/proofs/fixed.json) ([rendered](https://github.com/pgairlock/pgairlock/blob/main/docs/gallery/gocardless-2015-05-27/proofs/fixed.md)).
 
 ## Provenance
 
-The proofs were produced by pgairlock engine 0.2.0-dev (go1.27.4) at commit `16de26c31bc6`, from the case files hashed in [`provenance.json`](https://github.com/pgairlock/pgairlock/blob/main/docs/gallery/gocardless-2015-05-27/provenance.json) (template recipe `911431d2a041`). `TestGalleryProofProvenance` fails when a case file, the budget or the template no longer matches the proofs, and `TestGallery` rehearses the case again on every integration run.
+The proofs were produced by pgairlock engine 0.2.0-dev (go1.27.4) at commit `a96ae026285a`, from the case files hashed in [`provenance.json`](https://github.com/pgairlock/pgairlock/blob/main/docs/gallery/gocardless-2015-05-27/provenance.json) (template recipe `911431d2a041`). `TestGalleryProofProvenance` fails when a case file, the budget or the template no longer matches the proofs, and `TestGallery` rehearses the case again on every integration run.
 
 ## What this does not prove
 

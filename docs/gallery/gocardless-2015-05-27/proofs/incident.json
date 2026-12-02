@@ -1,6 +1,6 @@
 {
   "schema": "pgairlock.proof/v1",
-  "proof_digest": "sha256:fc8e4d452ba95eb892136863fd39bb57d4ece86ce495dd5f96ccd5ef570a2c60",
+  "proof_digest": "sha256:3644f17c5f10d0c53dbb22b40f8dc80695b625ca4de8048731e98f2d4733ce9a",
   "manifest_sha": "sha256:c0d5b3b9fcb12a927a68d909bf567e6a193be82cccfc1e15a31ab762b2e233bf",
   "label": "evidence from this workload on this clone",
   "evaluation": "lock_wait/v1",
@@ -60,7 +60,7 @@
       "migration_completed": true,
       "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380",
       "offered_qps": 400,
-      "completed_qps": 403.7664380737648,
+      "completed_qps": 403.6703526982279,
       "observation_ids": [
         "O-3",
         "O-4",
@@ -108,11 +108,11 @@
       "id": "O-1",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr1_path_1",
-      "value": 716.717,
+      "value": 105.134,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:06.500478Z",
-      "started_at": "2026-12-02T12:52:06.500478Z",
-      "sha": "sha256:ff243cccf9977aa5b72c7c225ad062a0643d2b94d32d8a8a1adb017ec068398a"
+      "scheduled_at": "2026-12-02T13:20:01.56001Z",
+      "started_at": "2026-12-02T13:20:01.56001Z",
+      "sha": "sha256:083f64199ae29e247f7053d8b8ac139b2d2be079ff4e346c89fe08092b764fe2"
     },
     {
       "id": "O-2",
@@ -120,19 +120,19 @@
       "subject": "{public}",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:06.542091Z",
-      "started_at": "2026-12-02T12:52:06.542091Z",
+      "scheduled_at": "2026-12-02T13:20:01.592865Z",
+      "started_at": "2026-12-02T13:20:01.592865Z",
       "sha": "sha256:1aa4e4078a74ec918eef4d54d4c9ca21c886c95e120017cee1a6bd30e1596247"
     },
     {
       "id": "O-3",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr1_perf_2",
-      "value": 54.484,
+      "value": 42.864,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.174713Z",
-      "started_at": "2026-12-02T12:52:07.174713Z",
-      "sha": "sha256:1703ccba93f8e99c0c2855ecbd65efa78594c7b6c387950f6248ba5111a70b0c"
+      "scheduled_at": "2026-12-02T13:20:02.111589Z",
+      "started_at": "2026-12-02T13:20:02.111589Z",
+      "sha": "sha256:32f21541c2d0167846376cd20fc0792fede71257e3d532aa7188308366ec439b"
     },
     {
       "id": "O-4",
@@ -140,8 +140,8 @@
       "subject": "V1__incident.sql",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.72479Z",
-      "started_at": "2026-12-02T12:52:07.72479Z",
+      "scheduled_at": "2026-12-02T13:20:02.669874Z",
+      "started_at": "2026-12-02T13:20:02.669874Z",
       "sha": "sha256:32155ec14540d014d5ff4fbddcd0c87f3927990a53d23da08cc900f154af30e5"
     },
     {
@@ -150,8 +150,8 @@
       "subject": "V1__incident.sql",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.72479Z",
-      "started_at": "2026-12-02T12:52:07.72479Z",
+      "scheduled_at": "2026-12-02T13:20:02.669874Z",
+      "started_at": "2026-12-02T13:20:02.669874Z",
       "sha": "sha256:07d461bea2484b146f909a486a6491eae19e5c03b04496417f1ea279f9990ff5"
     },
     {
@@ -160,18 +160,18 @@
       "subject": "00000",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.72479Z",
-      "started_at": "2026-12-02T12:52:07.72479Z",
+      "scheduled_at": "2026-12-02T13:20:02.669874Z",
+      "started_at": "2026-12-02T13:20:02.669874Z",
       "sha": "sha256:1cef11c228b1749d3ece2f7dbb45bbb0bea7322be0facf132dc48e3a8684be98"
     },
     {
       "id": "O-7",
       "type": "migration_ms",
       "subject": "V1__incident.sql",
-      "value": 5.627,
+      "value": 3.776,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.72479Z",
-      "started_at": "2026-12-02T12:52:07.72479Z",
+      "scheduled_at": "2026-12-02T13:20:02.669874Z",
+      "started_at": "2026-12-02T13:20:02.669874Z",
       "sha": "sha256:a2116f86db845dc3f4aefa4995bcd78bdf2067f54a3de1147508731181d0a62a"
     },
     {
@@ -179,11 +179,11 @@
       "type": "probe_stall_ms",
       "probe": "read",
       "subject": "public.invoice_drafts",
-      "value": 1.022,
+      "value": 0.643,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.735121Z",
-      "started_at": "2026-12-02T12:52:07.735214Z",
-      "sha": "sha256:12b773792f8f91b93269e6049884fea27b8973c4d34eed5d9542e6070e468753"
+      "scheduled_at": "2026-12-02T13:20:02.672711Z",
+      "started_at": "2026-12-02T13:20:02.672885Z",
+      "sha": "sha256:8994141669b90fae8a55459c703443190383fd21de3b0ec0fecfe3fab67a1068"
     },
     {
       "id": "O-9",
@@ -192,15 +192,15 @@
       "subject": "public.invoice_drafts",
       "value": 0,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.705139Z",
-      "started_at": "2026-12-02T12:52:07.705139Z",
-      "sha": "sha256:9c68e9d7feadc2adf610e644cd6e490552c2a45f4cfdb19c9aecf9f1847ad680",
+      "scheduled_at": "2026-12-02T13:20:02.652757Z",
+      "started_at": "2026-12-02T13:20:02.652757Z",
+      "sha": "sha256:04cf72bc848386b39dc5dce34b7d99f87d15e6e483c59031e08f564c262558e0",
       "lower_bound_ms": 0,
-      "upper_bound_ms": 1.457,
+      "upper_bound_ms": 1.024,
       "cumulative_ms": 0,
       "poll_ms": {
-        "median": 5.006,
-        "max": 37.619
+        "median": 4.996,
+        "max": 5.414
       },
       "coverage": "complete"
     },
@@ -209,11 +209,11 @@
       "type": "probe_stall_ms",
       "probe": "write",
       "subject": "public.invoice_drafts",
-      "value": 0.948,
+      "value": 0.68,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.725112Z",
-      "started_at": "2026-12-02T12:52:07.725123Z",
-      "sha": "sha256:329ccbf7cc1eebc3376f5fb5c82a7369a666e1c266cbefb3b459793b6a942ae1"
+      "scheduled_at": "2026-12-02T13:20:02.672706Z",
+      "started_at": "2026-12-02T13:20:02.67288Z",
+      "sha": "sha256:580ba072980b9510af165a61b581a8766de7897fdc5d0f1e57762f5b1da2211f"
     },
     {
       "id": "O-11",
@@ -222,15 +222,15 @@
       "subject": "public.invoice_drafts",
       "value": 0,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.705134Z",
-      "started_at": "2026-12-02T12:52:07.705134Z",
-      "sha": "sha256:439f98b85a6f510a4c229960f9b1b3a814e5d579ae6ca268cb57c5d268451f20",
+      "scheduled_at": "2026-12-02T13:20:02.652746Z",
+      "started_at": "2026-12-02T13:20:02.652746Z",
+      "sha": "sha256:13abd12cd0a660efbbceb9061d88f62b15c279bb9789bfba9778d7d03ba76cac",
       "lower_bound_ms": 0,
-      "upper_bound_ms": 1.468,
+      "upper_bound_ms": 1.049,
       "cumulative_ms": 0,
       "poll_ms": {
-        "median": 5.006,
-        "max": 37.619
+        "median": 4.996,
+        "max": 5.414
       },
       "coverage": "complete"
     },
@@ -239,11 +239,11 @@
       "type": "probe_stall_ms",
       "probe": "read",
       "subject": "public.customers",
-      "value": 0.99,
+      "value": 0.732,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.735156Z",
-      "started_at": "2026-12-02T12:52:07.735276Z",
-      "sha": "sha256:9653c1922b5d20690afb73c9b9cb4f0a40570ccca0f1d859545b23d61a05053e"
+      "scheduled_at": "2026-12-02T13:20:02.67273Z",
+      "started_at": "2026-12-02T13:20:02.672887Z",
+      "sha": "sha256:3a05f89ec0c4d3d76d21c8a34a0d7b91ad4d0f5cdf3f89927458b8a6eda51323"
     },
     {
       "id": "O-13",
@@ -252,15 +252,15 @@
       "subject": "public.customers",
       "value": 0,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.705166Z",
-      "started_at": "2026-12-02T12:52:07.705166Z",
-      "sha": "sha256:d2bd1bf69d6b6bd0fe7035e56a0a8cbd9727a41a30cd6a7a3b0d283802df6f71",
+      "scheduled_at": "2026-12-02T13:20:02.652761Z",
+      "started_at": "2026-12-02T13:20:02.652761Z",
+      "sha": "sha256:3cc55734a44320ba51e76367f793b701c65a90cbcf561d82fc66595df7368361",
       "lower_bound_ms": 0,
-      "upper_bound_ms": 1.215,
+      "upper_bound_ms": 1.071,
       "cumulative_ms": 0,
       "poll_ms": {
-        "median": 5.006,
-        "max": 37.619
+        "median": 4.996,
+        "max": 5.414
       },
       "coverage": "complete"
     },
@@ -269,11 +269,11 @@
       "type": "probe_stall_ms",
       "probe": "write",
       "subject": "public.customers",
-      "value": 0.947,
+      "value": 0.632,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.735186Z",
-      "started_at": "2026-12-02T12:52:07.735253Z",
-      "sha": "sha256:8b91591b3edfef17ac4f81854bb688ab649d729ddbea3540d16805a8234e1f39"
+      "scheduled_at": "2026-12-02T13:20:02.672747Z",
+      "started_at": "2026-12-02T13:20:02.672872Z",
+      "sha": "sha256:89a463151ce18c045a42daa4feb3d9ecd10df7a40c7f12237aafc91e33beeb0b"
     },
     {
       "id": "O-15",
@@ -282,15 +282,15 @@
       "subject": "public.customers",
       "value": 0,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.705208Z",
-      "started_at": "2026-12-02T12:52:07.705208Z",
-      "sha": "sha256:910dd65e2ab2a695fcd30b80448fb5c30e65cc1dc2165caf1630a9b5df74a632",
+      "scheduled_at": "2026-12-02T13:20:02.652752Z",
+      "started_at": "2026-12-02T13:20:02.652752Z",
+      "sha": "sha256:0c27b942f3039fe4711199512c1b391a928e43ac3634d0bec0e509496301c92a",
       "lower_bound_ms": 0,
-      "upper_bound_ms": 1.232,
+      "upper_bound_ms": 1.04,
       "cumulative_ms": 0,
       "poll_ms": {
-        "median": 5.006,
-        "max": 37.619
+        "median": 4.996,
+        "max": 5.414
       },
       "coverage": "complete"
     },
@@ -298,11 +298,11 @@
       "id": "O-16",
       "type": "lab_noise_ms",
       "subject": "lab",
-      "value": 3.014,
+      "value": 1.355,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:07.21511Z",
-      "started_at": "2026-12-02T12:52:07.21511Z",
-      "sha": "sha256:11e3b4dd89a932bee1142c3e7be4f998e4068be444661cef29808c74eb0dd98d"
+      "scheduled_at": "2026-12-02T13:20:02.162703Z",
+      "started_at": "2026-12-02T13:20:02.162703Z",
+      "sha": "sha256:035bafe9d925db682a86891ac915e2d3ac0b113eab0359b4a21204d856962042"
     },
     {
       "id": "O-17",
@@ -310,9 +310,9 @@
       "subject": "probes",
       "value": 4,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.227769Z",
-      "started_at": "2026-12-02T12:52:08.227769Z",
-      "sha": "sha256:5232b82cccf35847b7203f9f85412a97dd994bb84742ec56c4ad77641c943c4c"
+      "scheduled_at": "2026-12-02T13:20:03.1712Z",
+      "started_at": "2026-12-02T13:20:03.1712Z",
+      "sha": "sha256:2bbf1a05fa8f5603ca84af95223ba637da117ad1e85061d4e37f280eff8a8616"
     },
     {
       "id": "O-18",
@@ -320,29 +320,29 @@
       "subject": "probes",
       "value": 400,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.227769Z",
-      "started_at": "2026-12-02T12:52:08.227769Z",
-      "sha": "sha256:5232b82cccf35847b7203f9f85412a97dd994bb84742ec56c4ad77641c943c4c"
+      "scheduled_at": "2026-12-02T13:20:03.1712Z",
+      "started_at": "2026-12-02T13:20:03.1712Z",
+      "sha": "sha256:2bbf1a05fa8f5603ca84af95223ba637da117ad1e85061d4e37f280eff8a8616"
     },
     {
       "id": "O-19",
       "type": "probe_completed_qps",
       "subject": "probes",
-      "value": 403.7664380737648,
+      "value": 403.6703526982279,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.227769Z",
-      "started_at": "2026-12-02T12:52:08.227769Z",
-      "sha": "sha256:5232b82cccf35847b7203f9f85412a97dd994bb84742ec56c4ad77641c943c4c"
+      "scheduled_at": "2026-12-02T13:20:03.1712Z",
+      "started_at": "2026-12-02T13:20:03.1712Z",
+      "sha": "sha256:2bbf1a05fa8f5603ca84af95223ba637da117ad1e85061d4e37f280eff8a8616"
     },
     {
       "id": "O-20",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr1_corr_3",
-      "value": 34.79,
+      "value": 44.137,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.28201Z",
-      "started_at": "2026-12-02T12:52:08.28201Z",
-      "sha": "sha256:969fd3b9696add9aa3f32892c7c84d602d0881fdda2ed9dffebce4eb7e5399fa"
+      "scheduled_at": "2026-12-02T13:20:03.241333Z",
+      "started_at": "2026-12-02T13:20:03.241333Z",
+      "sha": "sha256:a20621b275fd8bbba467bd6e7a9d90a6941ad1be4416228d4ee5a77f2d54df67"
     },
     {
       "id": "O-21",
@@ -350,8 +350,8 @@
       "subject": "V1__incident.sql",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510687Z",
-      "started_at": "2026-12-02T12:52:08.510687Z",
+      "scheduled_at": "2026-12-02T13:20:03.283995Z",
+      "started_at": "2026-12-02T13:20:03.283995Z",
       "sha": "sha256:32155ec14540d014d5ff4fbddcd0c87f3927990a53d23da08cc900f154af30e5"
     },
     {
@@ -360,8 +360,8 @@
       "subject": "V1__incident.sql",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510687Z",
-      "started_at": "2026-12-02T12:52:08.510687Z",
+      "scheduled_at": "2026-12-02T13:20:03.283995Z",
+      "started_at": "2026-12-02T13:20:03.283995Z",
       "sha": "sha256:07d461bea2484b146f909a486a6491eae19e5c03b04496417f1ea279f9990ff5"
     },
     {
@@ -370,18 +370,18 @@
       "subject": "00000",
       "value": 2,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510687Z",
-      "started_at": "2026-12-02T12:52:08.510687Z",
+      "scheduled_at": "2026-12-02T13:20:03.283995Z",
+      "started_at": "2026-12-02T13:20:03.283995Z",
       "sha": "sha256:1cef11c228b1749d3ece2f7dbb45bbb0bea7322be0facf132dc48e3a8684be98"
     },
     {
       "id": "O-24",
       "type": "migration_ms",
       "subject": "V1__incident.sql",
-      "value": 2.766,
+      "value": 2.55,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510687Z",
-      "started_at": "2026-12-02T12:52:08.510687Z",
+      "scheduled_at": "2026-12-02T13:20:03.283995Z",
+      "started_at": "2026-12-02T13:20:03.283995Z",
       "sha": "sha256:a2116f86db845dc3f4aefa4995bcd78bdf2067f54a3de1147508731181d0a62a"
     },
     {
@@ -390,8 +390,8 @@
       "subject": "public.invoice_drafts",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510704Z",
-      "started_at": "2026-12-02T12:52:08.510704Z",
+      "scheduled_at": "2026-12-02T13:20:03.284015Z",
+      "started_at": "2026-12-02T13:20:03.284015Z",
       "sha": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
     },
     {
@@ -400,8 +400,8 @@
       "subject": "public.invoice_drafts",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510704Z",
-      "started_at": "2026-12-02T12:52:08.510704Z",
+      "scheduled_at": "2026-12-02T13:20:03.284015Z",
+      "started_at": "2026-12-02T13:20:03.284015Z",
       "sha": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
     },
     {
@@ -410,8 +410,8 @@
       "subject": "public.invoice_drafts",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510704Z",
-      "started_at": "2026-12-02T12:52:08.510704Z",
+      "scheduled_at": "2026-12-02T13:20:03.284015Z",
+      "started_at": "2026-12-02T13:20:03.284015Z",
       "sha": "sha256:621177590344802cd1d2539fb6ffd104a05912b98643d641b6ee4ae1998382ef"
     },
     {
@@ -420,8 +420,8 @@
       "subject": "public.invoice_drafts",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.510704Z",
-      "started_at": "2026-12-02T12:52:08.510704Z",
+      "scheduled_at": "2026-12-02T13:20:03.284015Z",
+      "started_at": "2026-12-02T13:20:03.284015Z",
       "sha": "sha256:621177590344802cd1d2539fb6ffd104a05912b98643d641b6ee4ae1998382ef"
     },
     {
@@ -430,8 +430,8 @@
       "subject": "public.customers",
       "value": 100001,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.515466Z",
-      "started_at": "2026-12-02T12:52:08.515466Z",
+      "scheduled_at": "2026-12-02T13:20:03.285992Z",
+      "started_at": "2026-12-02T13:20:03.285992Z",
       "sha": "sha256:97c489b6c1231ecd9fac99df40e60cec000a70a057d5971fb520c578da8e8841"
     },
     {
@@ -440,8 +440,8 @@
       "subject": "public.customers",
       "value": 100001,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.515466Z",
-      "started_at": "2026-12-02T12:52:08.515466Z",
+      "scheduled_at": "2026-12-02T13:20:03.285992Z",
+      "started_at": "2026-12-02T13:20:03.285992Z",
       "sha": "sha256:97c489b6c1231ecd9fac99df40e60cec000a70a057d5971fb520c578da8e8841"
     },
     {
@@ -450,8 +450,8 @@
       "subject": "public.customers",
       "value": 100001,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.515466Z",
-      "started_at": "2026-12-02T12:52:08.515466Z",
+      "scheduled_at": "2026-12-02T13:20:03.285992Z",
+      "started_at": "2026-12-02T13:20:03.285992Z",
       "sha": "sha256:8c793422b86bb09c2c7e5ec0f639b5fcb5f37f2df5205f75812bcda0ad749497"
     },
     {
@@ -460,52 +460,53 @@
       "subject": "public.customers",
       "value": 100001,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:08.515466Z",
-      "started_at": "2026-12-02T12:52:08.515466Z",
+      "scheduled_at": "2026-12-02T13:20:03.285992Z",
+      "started_at": "2026-12-02T13:20:03.285992Z",
       "sha": "sha256:8c793422b86bb09c2c7e5ec0f639b5fcb5f37f2df5205f75812bcda0ad749497"
     },
     {
       "id": "O-33",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr1_atk005a_4",
-      "value": 36.559,
+      "value": 38.009,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:09.212896Z",
-      "started_at": "2026-12-02T12:52:09.212896Z",
-      "sha": "sha256:b9c3bffed29f8f947454056117549d506e2697478a2904ab7912fe76ad558e6f"
+      "scheduled_at": "2026-12-02T13:20:03.434866Z",
+      "started_at": "2026-12-02T13:20:03.434866Z",
+      "sha": "sha256:e34acb1ca404b1f1172532ac70ac0ef8e8a91702f8bc32516c65e43c364c370c"
     },
     {
       "id": "O-34",
       "type": "probe_stall_ms",
       "probe": "read",
       "subject": "public.invoice_drafts",
-      "value": 4998.124,
+      "value": 5000.253,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:09.241676Z",
-      "started_at": "2026-12-02T12:52:09.2417Z",
-      "sha": "sha256:5bbe4ac1f5d2dab899fc8b371ff09169c1ccfeb169836bc6952b43fc5bacd16d"
+      "scheduled_at": "2026-12-02T13:20:03.463156Z",
+      "started_at": "2026-12-02T13:20:03.463216Z",
+      "sha": "sha256:677c149ef973f4dc29ce8f1d01f434fa60b21b77e42e1dec72702c513734c934"
     },
     {
       "id": "O-35",
       "type": "probe_lock_wait_ms",
       "probe": "read",
       "subject": "public.invoice_drafts",
-      "value": 4997.276,
+      "value": 4998.117,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:09.2417Z",
-      "started_at": "2026-12-02T12:52:09.2417Z",
-      "sha": "sha256:7548f9a77ac8a6cd6a8e1d6139d186429d1c6997af126717af3b5a0022ffcb45",
-      "lower_bound_ms": 4997.276,
-      "upper_bound_ms": 4998.041,
-      "cumulative_ms": 4997.276,
+      "scheduled_at": "2026-12-02T13:20:03.463216Z",
+      "started_at": "2026-12-02T13:20:03.463216Z",
+      "sha": "sha256:82287fb2b3f1f9156a0228cee066f887d2c010e1ec576008256cc1d5c995d370",
+      "lower_bound_ms": 4998.117,
+      "upper_bound_ms": 5000.653,
+      "cumulative_ms": 4998.117,
       "poll_ms": {
-        "median": 4.993,
-        "max": 6.428
+        "median": 5.003,
+        "max": 17.536
       },
-      "coverage": "complete",
+      "coverage": "incomplete",
+      "coverage_reason": "sample 1: poll gap 17.536ms over 3x the interval",
       "wait_event": "relation",
       "blockers": [
-        44008
+        45860
       ]
     },
     {
@@ -514,52 +515,53 @@
       "subject": "public.invoice_drafts",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:09.234426Z",
-      "started_at": "2026-12-02T12:52:09.234426Z",
+      "scheduled_at": "2026-12-02T13:20:03.455522Z",
+      "started_at": "2026-12-02T13:20:03.455522Z",
       "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
     },
     {
       "id": "O-37",
       "type": "clone_created_ms",
       "subject": "pgairlock_clone_cr1_atk005a_5",
-      "value": 37.025,
+      "value": 40.324,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:14.295041Z",
-      "started_at": "2026-12-02T12:52:14.295041Z",
-      "sha": "sha256:0e3faee85bca05fc164f9780e35b77a94730c4b41db65bd2abf9b30233267ea0"
+      "scheduled_at": "2026-12-02T13:20:08.529812Z",
+      "started_at": "2026-12-02T13:20:08.529812Z",
+      "sha": "sha256:fd7cf109362c5dcaf6984b7f0be0344df5a73f67a55388335f75986f98eb7bf9"
     },
     {
       "id": "O-38",
       "type": "probe_stall_ms",
       "probe": "read",
       "subject": "public.customers",
-      "value": 4999.108,
+      "value": 4998.282,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:14.325717Z",
-      "started_at": "2026-12-02T12:52:14.325812Z",
-      "sha": "sha256:80e434faedb120658f59840a43feb561212a857b2ea4f074d676afed88bf4cc8"
+      "scheduled_at": "2026-12-02T13:20:08.558312Z",
+      "started_at": "2026-12-02T13:20:08.558488Z",
+      "sha": "sha256:8731ab02fb5ae7ce7cb8424402804b2f4f6a62a6b3bebf24c074072a27c830e7"
     },
     {
       "id": "O-39",
       "type": "probe_lock_wait_ms",
       "probe": "read",
       "subject": "public.customers",
-      "value": 4992.631,
+      "value": 4996.852,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:14.325812Z",
-      "started_at": "2026-12-02T12:52:14.325812Z",
-      "sha": "sha256:acede1f24335d13dff839da9101d3e8e3758c48de7cf761ecf00a3b8d194dafd",
-      "lower_bound_ms": 4992.631,
-      "upper_bound_ms": 4999.009,
-      "cumulative_ms": 4992.631,
+      "scheduled_at": "2026-12-02T13:20:08.558488Z",
+      "started_at": "2026-12-02T13:20:08.558488Z",
+      "sha": "sha256:c14c929b9a6fb8f1e56b88995a153a22f49aebdebba6ce0dafe7f66cf5746143",
+      "lower_bound_ms": 4996.852,
+      "upper_bound_ms": 4998.606,
+      "cumulative_ms": 4996.852,
       "poll_ms": {
         "median": 4.997,
-        "max": 5.551
+        "max": 15.717
       },
-      "coverage": "complete",
+      "coverage": "incomplete",
+      "coverage_reason": "sample 1: poll gap 15.717ms over 3x the interval",
       "wait_event": "relation",
       "blockers": [
-        44019
+        45871
       ]
     },
     {
@@ -568,8 +570,8 @@
       "subject": "public.customers",
       "value": 1,
       "lower_bound": false,
-      "scheduled_at": "2026-12-02T12:52:14.318501Z",
-      "started_at": "2026-12-02T12:52:14.318501Z",
+      "scheduled_at": "2026-12-02T13:20:08.551059Z",
+      "started_at": "2026-12-02T13:20:08.551059Z",
       "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
     }
   ],
@@ -666,7 +668,7 @@
         "O-35",
         "O-36"
       ],
-      "report": "Tried a 5000 ms reader on public.invoice_drafts, expected reads to wait on locks at most 200 ms and the DDL to commit or give up with 55P03, got read stall 4997 ms over the 200 ms budget (read lock wait ≥ 4997 ms, judged broken; total read latency 4998 ms; DDL committed)."
+      "report": "Tried a 5000 ms reader on public.invoice_drafts, expected reads to wait on locks at most 200 ms and the DDL to commit or give up with 55P03, got read stall 4998 ms over the 200 ms budget (read lock wait ≥ 4998 ms, judged broken; total read latency 5000 ms; DDL committed)."
     },
     {
       "id": "ATK-005a",
@@ -682,7 +684,7 @@
         "O-39",
         "O-40"
       ],
-      "report": "Tried a 5000 ms reader on public.customers, expected reads to wait on locks at most 200 ms and the DDL to commit or give up with 55P03, got read stall 4993 ms over the 200 ms budget (read lock wait ≥ 4993 ms, judged broken; total read latency 4999 ms; DDL committed)."
+      "report": "Tried a 5000 ms reader on public.customers, expected reads to wait on locks at most 200 ms and the DDL to commit or give up with 55P03, got read stall 4997 ms over the 200 ms budget (read lock wait ≥ 4997 ms, judged broken; total read latency 4998 ms; DDL committed)."
     }
   ],
   "verdict": "red",
