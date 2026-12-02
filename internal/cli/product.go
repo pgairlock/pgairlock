@@ -29,9 +29,11 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/rehearse"
+	"github.com/pgairlock/pgairlock/pkg/engine/source"
 	"github.com/pgairlock/pgairlock/pkg/engine/workload"
 	"github.com/pgairlock/pgairlock/pkg/proof"
 	"github.com/pgairlock/pgairlock/pkg/proof/render"
+	"github.com/pgairlock/pgairlock/schema"
 )
 
 // Environment variables of the local (serverless) product commands.
@@ -346,6 +348,30 @@ func loadQueries(dir string) ([]attack.Query, error) {
 
 // runRehearsal runs the engine pipeline on the lab.
 func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *rehearse.File) (rehearse.Result, error) {
+	return rehearseOnLab(ctx, o, rehearse.Options{Forward: fwd, Undo: undo})
+}
+
+// runSourceRehearsal rehearses a migration source's execution script; it
+// writes manifest and proof v2.
+func runSourceRehearsal(ctx context.Context, o *labOptions, src *source.Result) (rehearse.Result, error) {
+	return rehearseOnLab(ctx, o, rehearse.Options{Source: src})
+}
+
+// overlayManifest sets the manifest inputs the engine leaves to its caller.
+// Without a declared workload the engine records qps 0 and concurrency 0,
+// which the manifest schema rejects (concurrency >= 1): the probes-only
+// workload is recorded as concurrency 1.
+func overlayManifest(m *proof.Manifest) {
+	if m.Concurrency < 1 {
+		m.Concurrency = 1
+	}
+}
+
+// rehearseOnLab runs the engine pipeline on the lab with what (Forward and
+// Undo, or Source) and the lab options. A script (Source) runs under a
+// manifest computed first, overlaid and checked against manifest.v2.json, so
+// the proof's manifest_sha names a schema-valid manifest.
+func rehearseOnLab(ctx context.Context, o *labOptions, what rehearse.Options) (rehearse.Result, error) {
 	if err := validateChangeID(o.changeID); err != nil { // every caller (CLI, MCP) before the lab is touched
 		return rehearse.Result{}, &labError{envelope.CodeUsage, err}
 	}
@@ -385,18 +411,38 @@ func runRehearsal(ctx context.Context, o *labOptions, fwd rehearse.File, undo *r
 	if err := rehearse.Sweep(ctx, admin, nil); err != nil && !errors.Is(err, clone.ErrLeaseTimeout) {
 		return rehearse.Result{}, &labError{envelope.CodeEnvironment, fmt.Errorf("startup clone sweep: %v", err)}
 	}
-	res, err := rehearse.Run(ctx, rehearse.Options{
-		Roles: engineadapter.RolesFrom(lc),
-		Admin: admin, Template: o.template, ChangeID: o.changeID, Forward: fwd, Undo: undo,
-		BudgetMS: budget, HoldMS: o.holdMS, OldQueries: queries, Workload: wl,
-	})
-	if errors.Is(err, clone.ErrNotLabTemplate) {
-		return res, &labError{envelope.CodePolicyRefused, fmt.Errorf("%q is not a prepared lab template (datistemplate): %v", o.template, err)}
+	ro := what
+	ro.Roles = engineadapter.RolesFrom(lc)
+	ro.Admin, ro.Template, ro.ChangeID = admin, o.template, o.changeID
+	ro.BudgetMS, ro.HoldMS, ro.OldQueries, ro.Workload = budget, o.holdMS, queries, wl
+	if ro.Source != nil {
+		m, err := rehearse.Manifest(ctx, ro)
+		if err != nil {
+			return rehearse.Result{}, engineError(o, "manifest", err)
+		}
+		overlayManifest(&m)
+		b, err := json.Marshal(m)
+		if err == nil {
+			err = schema.Validate("manifest.v2.json", b)
+		}
+		if err != nil {
+			return rehearse.Result{}, &labError{envelope.CodeEnvironment, fmt.Errorf("the manifest does not satisfy schema/manifest.v2.json: %v", err)}
+		}
+		ro.Manifest = &m
 	}
+	res, err := rehearse.Run(ctx, ro)
 	if err != nil {
-		return res, &labError{envelope.CodeEnvironment, fmt.Errorf("rehearsal failed: %v", err)}
+		return res, engineError(o, "rehearsal", err)
 	}
 	return res, nil
+}
+
+// engineError maps an engine failure to its envelope code.
+func engineError(o *labOptions, step string, err error) error {
+	if errors.Is(err, clone.ErrNotLabTemplate) {
+		return &labError{envelope.CodePolicyRefused, fmt.Errorf("%q is not a prepared lab template (datistemplate): %v", o.template, err)}
+	}
+	return &labError{envelope.CodeEnvironment, fmt.Errorf("%s failed: %v", step, err)}
 }
 
 func labFail(err error) envelope.Envelope {

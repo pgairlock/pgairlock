@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -34,8 +36,9 @@ func rehearseCommand(d *Deps) *cobra.Command {
 	var lo labOptions
 	var file, undo, out string
 	var asJSON bool
+	var src sourceFlags
 	c := &cobra.Command{
-		Use:   "rehearse --file V.sql [--undo U.sql] [--workload workload.yaml] [--out proof.json]",
+		Use:   "rehearse (--file V.sql [--undo U.sql] | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V]) [--workload workload.yaml] [--out proof.json]",
 		Short: "Rehearse a migration on clones of the lab template and write the Change Proof",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -44,22 +47,46 @@ func rehearseCommand(d *Deps) *cobra.Command {
 			if err := validateChangeID(lo.changeID); err != nil {
 				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "Pass the change request id as --cr CR-<n>, e.g. --cr CR-1."), 0, nil)
 			}
-			if file == "" {
-				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "--file is required", "Pass the forward migration with --file V….sql."), 0, nil)
-			}
-			fwd, err := readRehearseFile(file)
-			if err != nil {
-				return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, err.Error(), "Pass an existing migration file."), 0, nil)
-			}
-			var u *rehearse.File
-			if undo != "" {
-				f, err := readRehearseFile(undo)
-				if err != nil {
-					return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, err.Error(), "Pass an existing undo file."), 0, nil)
+			var singles []string
+			for name, v := range map[string]string{"--file": file, "--undo": undo} {
+				if v != "" {
+					singles = append(singles, name)
 				}
-				u = &f
 			}
-			res, err := runRehearsal(cmd.Context(), &lo, fwd, u)
+			slices.Sort(singles)
+			adapter, pending, err := src.selected(cmd, strings.Join(singles, " and "))
+			if err != nil {
+				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "See pgairlock rehearse --help."), 0, nil)
+			}
+			var res rehearse.Result
+			if adapter != nil {
+				script, fail := src.load(adapter, pending)
+				if fail != nil {
+					return emit(d, asJSON, start, *fail, 0, nil)
+				}
+				if len(script.Script.Statements()) == 0 {
+					return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, fmt.Sprintf("no pending migration statement under %s", src.path("")),
+						"Check --dir and --pending."), 0, nil)
+				}
+				res, err = runSourceRehearsal(cmd.Context(), &lo, &script)
+			} else {
+				if file == "" {
+					return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "--file is required", "Pass the forward migration with --file V….sql, or a tool's migrations with --from TOOL --dir DIR."), 0, nil)
+				}
+				fwd, rerr := readRehearseFile(file)
+				if rerr != nil {
+					return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, rerr.Error(), "Pass an existing migration file."), 0, nil)
+				}
+				var u *rehearse.File
+				if undo != "" {
+					f, uerr := readRehearseFile(undo)
+					if uerr != nil {
+						return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, uerr.Error(), "Pass an existing undo file."), 0, nil)
+					}
+					u = &f
+				}
+				res, err = runRehearsal(cmd.Context(), &lo, fwd, u)
+			}
 			if err != nil {
 				return emit(d, asJSON, start, labFail(err), 0, nil)
 			}
@@ -101,5 +128,6 @@ func rehearseCommand(d *Deps) *cobra.Command {
 	c.Flags().StringVar(&out, "out", "", "write the proof JSON to this file (default: stdout)")
 	c.Flags().StringVar(&lo.workload, "workload", "", "declared synthetic workload (e.g. lab/workload.yaml): recorded in the manifest and the proof and replayed during the performance trial (default: none, probes only)")
 	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope")
+	src.register(c)
 	return c
 }

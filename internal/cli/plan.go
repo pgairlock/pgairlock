@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/pgairlock/pgairlock/internal/envelope"
+	"github.com/pgairlock/pgairlock/pkg/engine/source"
 )
 
 type planStatement struct {
@@ -36,12 +38,33 @@ type planData struct {
 
 func planCommand(d *Deps) *cobra.Command {
 	var asJSON bool
+	var src sourceFlags
 	c := &cobra.Command{
-		Use:   "plan FILE",
+		Use:   "plan (FILE | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V])",
 		Short: "Show each statement's operation, lock and required invariants and attacks",
-		Args:  cobra.ExactArgs(1),
+		Long: `Show each statement's operation, lock and required invariants and attacks.
+With --from, show the execution script the tool would run: its segments (one
+transaction, or none), batches and each statement's file, line and migration.
+--json describes a single file (schema plan.v1) and is not available with --from yet.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if src.from != "" || src.dir != "" {
+				return nil // checked with the other source flags in RunE
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			start := d.Now()
+			singles := ""
+			if len(args) > 0 {
+				singles = "a FILE argument"
+			}
+			adapter, pending, err := src.selected(cmd, singles)
+			if err != nil {
+				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, err.Error(), "See pgairlock plan --help."), 0, nil)
+			}
+			if adapter != nil {
+				return planSource(d, start, &src, adapter, pending, asJSON)
+			}
 			p, _, err := loadFile(args[0])
 			if err != nil {
 				return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, fmt.Sprintf("cannot read %s: %v", args[0], err), "Pass an existing migration file."), 0, nil)
@@ -82,7 +105,26 @@ func planCommand(d *Deps) *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope")
+	src.register(c)
 	return c
+}
+
+// planSource plans a migration source. The plan.v1 JSON shape describes one
+// file and has no place for segments, batches or origins, so --json is
+// refused instead of returning a lossy single-file shape.
+func planSource(d *Deps, start time.Time, src *sourceFlags, adapter source.Adapter, pending source.Pending, asJSON bool) error {
+	res, fail := src.load(adapter, pending)
+	if fail != nil {
+		return emit(d, asJSON, start, *fail, 0, nil)
+	}
+	if asJSON {
+		return emit(d, true, start, failEnv(envelope.CodeUsage,
+			"plan --json describes a single file (schema plan.v1), which has no shape for a migration source's segments, batches and origins",
+			"Run pgairlock plan "+src.args()+" without --json, or pgairlock lint --json "+src.args()+"."), 0, nil)
+	}
+	pl := scriptPlan(res)
+	env := envelope.OK(nil)
+	return emit(d, false, start, env, envelope.ExitOK, func(w io.Writer) { src.printScriptPlan(w, res, pl) })
 }
 
 func orEmpty(s []string) []string {

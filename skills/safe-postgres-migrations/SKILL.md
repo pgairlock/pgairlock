@@ -14,6 +14,7 @@ pgairlock rehearses a migration on a clone of a lab template under a synthetic w
 2. **Lint**: `pgairlock lint --json V<n>__<what>.sql`. Fix every finding (`rule`, `line`, `message`). Exit 1 means error findings.
 3. **Plan** (optional): `pgairlock plan --json V<n>__<what>.sql` shows each statement's lock and what must be proven.
 4. **Rehearse**: `pgairlock rehearse --json --file V<n>__<what>.sql [--undo U<n>__<what>.sql] --out proof.json`.
+   - Migrations in a tool's layout (Flyway): `pgairlock rehearse --json --from flyway --dir <migrations dir> --tool-version <version> --out proof.json`; `lint` takes the same flags.
    - Exit 0 green, 1 red, 3 amber, 2 usage, 4 refused (not the lab), 5 environment.
    - On exit 5, run `pgairlock doctor --json` and tell the user the `fix` of each failed check; do not change the lab yourself.
 5. **Read** `next_action` and `recovery` in the JSON envelope. For details: `pgairlock prove --proof proof.json --format md`.
