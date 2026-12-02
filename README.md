@@ -217,6 +217,7 @@ Screens from a local `pgairlock serve` with the real rehearsal engine (5,000,000
 | API and console | [`internal/api`](internal/api), [`web/`](web/), [`api/openapi.json`](api/openapi.json) | REST API (OpenAPI 3.1), change requests, approvals, budgets, audit log; React console |
 | MCP server | [`internal/mcp`](internal/mcp) | propose-only tools for coding agents (`lint_migration`, `propose_change`, `rehearse_change`, `get_proof`, …) |
 | GitHub Action | [`action/`](action/) | rehearses changed migrations, comments the proof on the PR, uploads SARIF |
+| GitLab CI template | [`gitlab/`](gitlab/) | CI/CD component: rehearses changed migrations, Code Quality report, proof as a merge request note |
 | Lab | [`lab/`](lab/) | demo template generator, lab roles, previous-version queries for ATK-001, sample workload |
 | Agent skill | [`skills/safe-postgres-migrations`](skills/safe-postgres-migrations) | teaches agents the lint → propose → rehearse → fix loop |
 

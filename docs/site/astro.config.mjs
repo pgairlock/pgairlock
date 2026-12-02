@@ -22,7 +22,7 @@ export default defineConfig({
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/pgairlock/pgairlock" }],
       sidebar: [
         { label: "Start", items: [{ slug: "index", label: "Overview" }, { slug: "quickstart" }, { slug: "how-it-works" }] },
-        { label: "Guides", items: [{ slug: "github-action" }, { slug: "mcp" }] },
+        { label: "Guides", items: [{ slug: "github-action" }, { slug: "gitlab-ci" }, { slug: "mcp" }] },
         { label: "Failure gallery", items: [{ autogenerate: { directory: "gallery" } }] },
         {
           label: "Reference",

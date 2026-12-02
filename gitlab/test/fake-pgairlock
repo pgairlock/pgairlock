@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Fake pgairlock for the GitLab template tests. Records each call in $FAKE_LOG.
+#   lab init                      exits $FAKE_LAB_EXIT (0)
+#   lint --json ...               prints fixtures/$FAKE_LINT.json (lint-clean), exits $FAKE_LINT_EXIT (0)
+#   rehearse --json --file F --out P
+#                                 writes the example proof for the verdict of F: FAKE_VERDICTS
+#                                 ("V4__idx.sql=red V3__col.sql=green") or FAKE_VERDICT (green);
+#                                 "none" writes no proof. FAKE_PROOF=garbage breaks it, FAKE_EXIT overrides the exit.
+#   prove --proof P --format md   prints the rendered fixture for P's verdict, exits like the verdict
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+here="$(cd "$(dirname "$0")" && pwd)"
+[[ -n "${FAKE_LOG:-}" ]] && printf '%s\n' "$*" >> "$FAKE_LOG"
+exit_for() { case "$1" in green) echo 0 ;; red) echo 1 ;; amber) echo 3 ;; *) echo 5 ;; esac; }
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  lab) exit "${FAKE_LAB_EXIT:-0}" ;;
+  lint)
+    cat "$here/fixtures/${FAKE_LINT:-lint-clean}.json"
+    exit "${FAKE_LINT_EXIT:-0}" ;;
+  rehearse)
+    file="" out="" dir=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --file) file="$2"; shift 2 ;;
+        --dir) dir="$2"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    name="$(basename "${file:-$dir}")"
+    v="${FAKE_VERDICT:-green}"
+    for kv in ${FAKE_VERDICTS:-}; do [[ "${kv%%=*}" == "$name" ]] && v="${kv#*=}"; done
+    if [[ "$v" != none ]]; then cp "$root/schema/examples/proof-$v.json" "$out"; fi
+    [[ "${FAKE_PROOF:-}" == garbage ]] && printf 'not json {' > "$out"
+    echo '{"ok":true}'
+    exit "${FAKE_EXIT:-$(exit_for "$v")}" ;;
+  prove)
+    proof=""
+    while [[ $# -gt 0 ]]; do case "$1" in --proof) proof="$2"; shift 2 ;; *) shift ;; esac; done
+    v="$(jq -r .verdict "$proof")"
+    cat "$root/pkg/proof/render/testdata/proof-$v.md"
+    exit "$(exit_for "$v")" ;;
+  *) echo "fake: unsupported command $cmd" >&2; exit 2 ;;
+esac
