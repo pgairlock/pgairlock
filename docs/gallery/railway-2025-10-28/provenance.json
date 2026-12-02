@@ -1,0 +1,223 @@
+{
+  "schema": "pgairlock.gallery-provenance/v1",
+  "case": "railway-2025-10-28",
+  "commit": "f42def9d15b7466e71490a164edfd503b30626ec",
+  "generated": "2026-12-02",
+  "recipe_sha256": "1cb5232ddd1ab920f9b02089a7bce35b39f1ba6485c74153bed7b17a92b06a1c",
+  "template": {
+    "name": "gallery_railway",
+    "rows": 1000000
+  },
+  "budget_ms": 200,
+  "files": {
+    "V1__incident.sql": "sha256:64beaf9f23f4627f9c5755a906e770dd141997be327f51cb3dc58c5e8bbdb165",
+    "V2__fixed.sql": "sha256:081d8b140a3ecc937a9c5fcc2164eaa1a6a2c0721c4db7001e32005cad6335f4",
+    "case.yaml": "sha256:94545856d5385fc9205d7525f9fab70b9b9da6c1cae87c1bbbed997b94cf1335",
+    "template.sql": "sha256:a29c175d98f65623448458b1d65ac5d2aa678e759952256dd776d93542b4c11e"
+  },
+  "tool": {
+    "engine_version": "0.2.0-dev",
+    "go_version": "go1.27.4"
+  },
+  "lab": {
+    "machine": "Apple M4 (darwin/arm64), lab Postgres in Docker Desktop",
+    "server_version": "17.12"
+  },
+  "variants": {
+    "fixed": {
+      "proof": "proofs/fixed.json",
+      "proof_digest": "sha256:3d037181b9347548904706f52a6e2becaec3bec7539c9e26e1e2082dec240d9e",
+      "manifest": {
+        "attack_params": {
+          "ATK-003.public.events": {
+            "cancel_in_phase": "building index",
+            "table": "public.events"
+          },
+          "ATK-005a.public.events": {
+            "hold_ms": 5000,
+            "table": "public.events"
+          }
+        },
+        "attack_registry": [
+          {
+            "id": "ATK-001",
+            "version": "1"
+          },
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-004",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          }
+        ],
+        "attacks": [
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          }
+        ],
+        "budgets": {
+          "read_stall_budget.public.events": 200,
+          "write_stall_budget.public.events": 200
+        },
+        "concurrency": 0,
+        "engine_version": "0.2.0-dev",
+        "files": [
+          {
+            "name": "V2__fixed.sql",
+            "role": "forward",
+            "sha": "sha256:081d8b140a3ecc937a9c5fcc2164eaa1a6a2c0721c4db7001e32005cad6335f4",
+            "transactional": false
+          }
+        ],
+        "fixture_seed": 0,
+        "golden_schema_sha": "sha256:61ed7f2a5a361da5b7f58934f1ebc98cc902f8ffdd2a29734ce798d8eed9aacc",
+        "qps": 0,
+        "rules": [
+          {
+            "id": "PGA001",
+            "version": "2"
+          },
+          {
+            "id": "PGA006",
+            "version": "2"
+          },
+          {
+            "id": "PGA007",
+            "version": "1"
+          },
+          {
+            "id": "PGA008",
+            "version": "1"
+          },
+          {
+            "id": "PGA009",
+            "version": "1"
+          },
+          {
+            "id": "PGA010",
+            "version": "1"
+          },
+          {
+            "id": "PGA011",
+            "version": "1"
+          }
+        ],
+        "schema": "pgairlock.manifest/v1",
+        "server_version_num": 170012,
+        "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+      }
+    },
+    "incident": {
+      "proof": "proofs/incident.json",
+      "proof_digest": "sha256:b609c989408f6e86763da8e58b7ef7769acbe4f107465808f5bd1810083bc0de",
+      "manifest": {
+        "attack_params": {
+          "ATK-005a.public.events": {
+            "hold_ms": 5000,
+            "table": "public.events"
+          },
+          "ATK-005b.public.events": {
+            "table": "public.events"
+          }
+        },
+        "attack_registry": [
+          {
+            "id": "ATK-001",
+            "version": "1"
+          },
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-004",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          }
+        ],
+        "attacks": [
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          }
+        ],
+        "budgets": {
+          "read_stall_budget.public.events": 200,
+          "write_stall_budget.public.events": 200
+        },
+        "concurrency": 0,
+        "engine_version": "0.2.0-dev",
+        "files": [
+          {
+            "name": "V1__incident.sql",
+            "role": "forward",
+            "sha": "sha256:64beaf9f23f4627f9c5755a906e770dd141997be327f51cb3dc58c5e8bbdb165",
+            "transactional": true
+          }
+        ],
+        "fixture_seed": 0,
+        "golden_schema_sha": "sha256:61ed7f2a5a361da5b7f58934f1ebc98cc902f8ffdd2a29734ce798d8eed9aacc",
+        "qps": 0,
+        "rules": [
+          {
+            "id": "PGA001",
+            "version": "2"
+          },
+          {
+            "id": "PGA006",
+            "version": "2"
+          },
+          {
+            "id": "PGA007",
+            "version": "1"
+          },
+          {
+            "id": "PGA008",
+            "version": "1"
+          },
+          {
+            "id": "PGA009",
+            "version": "1"
+          },
+          {
+            "id": "PGA010",
+            "version": "1"
+          },
+          {
+            "id": "PGA011",
+            "version": "1"
+          }
+        ],
+        "schema": "pgairlock.manifest/v1",
+        "server_version_num": 170012,
+        "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+      }
+    }
+  }
+}
