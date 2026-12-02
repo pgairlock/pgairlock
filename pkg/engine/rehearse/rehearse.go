@@ -267,7 +267,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 			p.Attacks = append(p.Attacks, res)
 		}
 		// The adversary's runs are lease steps too (runAttack makes their clones).
-		if o.Adversary != nil {
+		if o.adversaryRuns() {
 			if err := r.runAdversary(ctx, &p, env); err != nil {
 				return fmt.Errorf("rehearse: adversary: %w", err)
 			}
@@ -299,6 +299,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		p.Runs = []proof.Run{}
 	}
 	if nc := workloadNotChecked(o.Workload, o.Probe.Interval, r.replayed); nc != nil {
+		p.NotChecked = append(p.NotChecked, *nc)
+	}
+	if nc := o.adversaryNotChecked(); nc != nil {
 		p.NotChecked = append(p.NotChecked, *nc)
 	}
 	p.NotChecked = append(p.NotChecked, r.notChecked...)
@@ -1122,7 +1125,7 @@ func (r *run) correctnessOn(ctx context.Context, cfg *pgx.ConnConfig, name strin
 	}
 	bs := map[string]*before{}
 	subjects := r.plan.Subjects()
-	if r.o.Adversary != nil {
+	if r.o.adversaryRuns() {
 		r.captureDDL(ctx, snap) // before the migration: the schema the change starts from
 	}
 	// A table the file creates does not exist before it: nothing of it is

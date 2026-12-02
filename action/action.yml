@@ -21,6 +21,30 @@ inputs:
     description: Glob (bash globstar) selecting migration files when files is empty.
     required: false
     default: "migrations/**/*.sql"
+  from:
+    description: "Migration tool whose directory dir holds the migrations: flyway, prisma or drizzle. With from and dir the action lints and rehearses the tool's pending migrations as the tool runs them (pgairlock.proof/v2); exclusive with files."
+    required: false
+    default: ""
+  dir:
+    description: The tool's migrations directory (relative to the repository root). On a pull request the run is skipped when no file under dir changed.
+    required: false
+    default: ""
+  tool-version:
+    description: With from, the version of the tool that runs the migrations (for example 13.13.0; for drizzle, the drizzle-orm version).
+    required: false
+    default: ""
+  pending:
+    description: "With from, the pending migrations: all (CLI default) or after:<id>."
+    required: false
+    default: ""
+  prisma-parse:
+    description: "With from: prisma, declare how Prisma's parser treats a file outside pgairlock's support boundary: split or whole (the proof is at best amber)."
+    required: false
+    default: ""
+  base-sha:
+    description: With from/dir, the commit changed-migration detection compares HEAD with (needs actions/checkout with fetch-depth 0). Empty (the default outside pull requests) always runs.
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
   pg-version:
     description: Postgres major version of the lab service (checked by the CLI against server_version_num).
     required: false
@@ -54,8 +78,11 @@ outputs:
     description: Proof verdict (red, amber, green) or empty when no proof was produced.
     value: ${{ steps.run.outputs.verdict }}
   out-dir:
-    description: Fresh directory of this invocation (under runner.temp/pgairlock) with proof.json, proof.md and pgairlock.sarif.
+    description: Fresh directory of this invocation (under runner.temp/pgairlock) with proof.json, proof.md and pgairlock.sarif (and lint.sarif with from/dir).
     value: ${{ steps.run.outputs.out-dir }}
+  skipped:
+    description: "true when from/dir is set on a pull request and no file under dir changed: nothing was run or published."
+    value: ${{ steps.run.outputs.skipped }}
 
 runs:
   using: composite
@@ -79,6 +106,12 @@ runs:
         INPUT_FILES: ${{ inputs.files }}
         INPUT_PATTERN: ${{ inputs.pattern }}
         INPUT_PG_VERSION: ${{ inputs.pg-version }}
+        INPUT_FROM: ${{ inputs.from }}
+        INPUT_DIR: ${{ inputs.dir }}
+        INPUT_TOOL_VERSION: ${{ inputs.tool-version }}
+        INPUT_PENDING: ${{ inputs.pending }}
+        INPUT_PRISMA_PARSE: ${{ inputs.prisma-parse }}
+        BASE_SHA: ${{ inputs.base-sha }}
         OUT_DIR: ${{ runner.temp }}/pgairlock-proof-${{ inputs.artifact-name }}
       run: bash "$ACTION_PATH/scripts/run.sh"
 

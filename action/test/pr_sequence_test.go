@@ -45,6 +45,8 @@ func runPRSequence(t *testing.T, a action) error {
 		"inputs.files": "action/test/fixtures/red/V4__idx.sql", "inputs.pattern": "",
 		"inputs.pg-version": "17", "inputs.artifact-name": "red", "inputs.fail-on": "red",
 		"inputs.comment": "true", "runner.temp": tmp,
+		"inputs.from": "", "inputs.dir": "", "inputs.tool-version": "", "inputs.pending": "", "inputs.prisma-parse": "",
+		"inputs.base-sha": "",
 	}
 	expression := regexp.MustCompile(`\$\{\{\s*([^{}]+?)\s*\}\}`)
 	for _, s := range a.Runs.Steps {

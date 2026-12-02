@@ -1,38 +1,96 @@
 #!/usr/bin/env bash
-# Fake pgairlock for action tests. `prove --json --out DIR ...` copies fixture outputs for
-# FAKE_VERDICT (red|amber|green|none) into DIR and exits like the real CLI. FAKE_EXIT overrides the code.
+# Fake pgairlock for action tests. Every call is appended to $FAKE_LOG (one line, arguments
+# separated by spaces) when it is set.
+#   prove --json --out DIR ... -- FILE...  copies fixture outputs for FAKE_VERDICT (red|amber|green|none)
+#                                          into DIR and exits like the real CLI. FAKE_EXIT overrides the code.
+#   lint --from=T --dir=D ... --format sarif  prints a lint SARIF log with one PGA001 result in D when
+#                                          FAKE_LINT_EXIT=1; exits FAKE_LINT_EXIT (default 0).
+#   rehearse --json --from=T --dir=D ... --out FILE  writes a pgairlock.proof/v2 proof with verdict
+#                                          FAKE_VERDICT to FILE (FAKE_PROOF=v1 writes a v1 proof).
+#   prove --proof FILE --format md|sarif   prints the fixture rendering of FILE's verdict.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-[[ "${1:-}" == prove ]] || { echo "fake: unsupported command $*" >&2; exit 2; }
-shift
-out=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --out) out="$2"; shift 2 ;;
-    --pg-version) shift 2 ;;
-    --json) shift ;;
-    --) shift; break ;;
-    *) shift ;;
-  esac
-done
-printf '%s\n' "$@" > "$out/files.txt"
+here="$root/action/test"
+[[ -n "${FAKE_LOG:-}" ]] && printf '%s\n' "$*" >> "$FAKE_LOG"
 v="${FAKE_VERDICT:-green}"
-if [[ "$v" != none ]]; then
-  cp "$root/schema/examples/proof-$v.json" "$out/proof.json"
-  cp "$root/pkg/proof/render/testdata/proof-$v.md" "$out/proof.md"
-  cp "$root/pkg/proof/render/testdata/proof-$v.sarif.json" "$out/pgairlock.sarif"
-fi
-# FAKE_PROOF breaks proof.json: garbage, empty, invalid (JSON, not a proof), trailing (valid proof
-# followed by garbage) or twodocs (two proof documents).
-case "${FAKE_PROOF:-}" in
-  garbage) printf 'not json {' > "$out/proof.json" ;;
-  empty) : > "$out/proof.json" ;;
-  invalid) echo '{"verdict":"green"}' > "$out/proof.json" ;;
-  trailing) printf 'garbage\n' >> "$out/proof.json" ;;
-  twodocs) cat "$out/proof.json" "$out/proof.json" > "$out/proof.2" && mv "$out/proof.2" "$out/proof.json" ;;
-esac
-echo '{"ok":true}'
-case "${FAKE_EXIT:-}" in
-  "") case "$v" in green) exit 0 ;; red) exit 1 ;; amber) exit 3 ;; *) exit 5 ;; esac ;;
-  *) exit "$FAKE_EXIT" ;;
+code_for() { case "$1" in green) echo 0 ;; red) echo 1 ;; amber) echo 3 ;; *) echo 5 ;; esac; }
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  lint)
+    dir=""
+    for a in "$@"; do [[ "$a" == --dir=* ]] && dir="${a#--dir=}"; done
+    lint_exit="${FAKE_LINT_EXIT:-0}"
+    case "$lint_exit" in
+      0) jq '.runs[0].results = [] | .runs[0].properties = {label: .runs[0].properties.label}' \
+           "$root/pkg/proof/render/testdata/proof-green.sarif.json" ;;
+      1) jq --arg uri "$dir/V2__idx.sql" '.runs[0].tool.driver.rules = [{id: "PGA001", name: "index-without-concurrently",
+             shortDescription: {text: "lint"}, helpUri: "https://pgairlock.dev/docs/rules/PGA001", defaultConfiguration: {level: "error"}}]
+           | .runs[0].results = [{ruleId: "PGA001", ruleIndex: 0, level: "error", message: {text: "lint finding"},
+             locations: [{physicalLocation: {artifactLocation: {uri: $uri}, region: {startLine: 1}}}],
+             partialFingerprints: {"pgairlockStatement/v1": "x"}}]
+           | .runs[0].properties = {label: .runs[0].properties.label}' \
+           "$root/pkg/proof/render/testdata/proof-green.sarif.json" ;;
+      *) echo "fake lint: usage error" >&2 ;;
+    esac
+    exit "$lint_exit"
+    ;;
+  rehearse)
+    out=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac
+    done
+    if [[ "$v" != none ]]; then
+      if [[ "${FAKE_PROOF:-}" == v1 ]]; then
+        cp "$root/schema/examples/proof-$v.json" "$out"
+      else
+        jq --arg v "$v" '.verdict = $v' "$root/schema/examples/proof-v2-red.json" > "$out"
+      fi
+    fi
+    echo '{"ok":true}'
+    exit "${FAKE_EXIT:-$(code_for "$v")}"
+    ;;
+  prove)
+    proof="" format="" out=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --proof) proof="$2"; shift 2 ;;
+        --format) format="$2"; shift 2 ;;
+        --out) out="$2"; shift 2 ;;
+        --pg-version) shift 2 ;;
+        --json) shift ;;
+        --) shift; break ;;
+        *) shift ;;
+      esac
+    done
+    if [[ -n "$proof" ]]; then
+      pv="$(jq -r .verdict "$proof")"
+      case "$format" in
+        md) cat "$root/pkg/proof/render/testdata/proof-$pv.md" ;;
+        sarif)
+          if [[ "$pv" == red ]]; then cat "$here/fixtures/v2/proof-red.sarif.json"
+          else cat "$root/pkg/proof/render/testdata/proof-$pv.sarif.json"; fi ;;
+        *) exit 2 ;;
+      esac
+      exit "$(code_for "$pv")"
+    fi
+    printf '%s\n' "$@" > "$out/files.txt"
+    if [[ "$v" != none ]]; then
+      cp "$root/schema/examples/proof-$v.json" "$out/proof.json"
+      cp "$root/pkg/proof/render/testdata/proof-$v.md" "$out/proof.md"
+      cp "$root/pkg/proof/render/testdata/proof-$v.sarif.json" "$out/pgairlock.sarif"
+    fi
+    # FAKE_PROOF breaks proof.json: garbage, empty, invalid (JSON, not a proof), trailing (valid proof
+    # followed by garbage) or twodocs (two proof documents).
+    case "${FAKE_PROOF:-}" in
+      garbage) printf 'not json {' > "$out/proof.json" ;;
+      empty) : > "$out/proof.json" ;;
+      invalid) echo '{"verdict":"green"}' > "$out/proof.json" ;;
+      trailing) printf 'garbage\n' >> "$out/proof.json" ;;
+      twodocs) cat "$out/proof.json" "$out/proof.json" > "$out/proof.2" && mv "$out/proof.2" "$out/proof.json" ;;
+    esac
+    echo '{"ok":true}'
+    exit "${FAKE_EXIT:-$(code_for "$v")}"
+    ;;
+  *) echo "fake: unsupported command $cmd $*" >&2; exit 2 ;;
 esac

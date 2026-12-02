@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -85,13 +87,33 @@ func Fingerprint(ruleID, file, statement string) string {
 
 // ProofFindings derives located findings from a proof: each broken required invariant and
 // each attack that broke is pinned to the statements that require it. lines maps statements
-// to their first line (0 or missing: file-level result).
+// to their first line (0 or missing: file-level result). A v2 (script) proof carries each
+// statement's origin, used when lines has no entry; a broken invariant over a source fact
+// is pinned to the statement of the fact's migration (or its file).
 func ProofFindings(p proof.Proof, lines map[StatementRef]int) []Finding {
+	origins := map[int]proof.Origin{}
+	for _, g := range p.Change.Segments {
+		for _, b := range g.Batches {
+			for _, s := range b.Statements {
+				origins[s.N] = s.Origin
+			}
+		}
+	}
+	lineOf := func(st proof.Statement) int {
+		if l := lines[StatementRef{st.File, st.N}]; l > 0 {
+			return l
+		}
+		if o, ok := origins[st.N]; ok && o.Path == st.File {
+			return o.Line
+		}
+		return 0
+	}
 	var out []Finding
 	concernText := map[string][]string{}
 	for _, c := range Concerns(p) {
 		if c.Broken {
-			concernText[c.InvariantID] = append(concernText[c.InvariantID], c.Text)
+			// The message names the invariant once: "<id> broken: <concerns>".
+			concernText[c.InvariantID] = append(concernText[c.InvariantID], strings.TrimPrefix(c.Text, c.InvariantID+" broken: "))
 		}
 	}
 	for _, inv := range p.Invariants {
@@ -100,13 +122,17 @@ func ProofFindings(p proof.Proof, lines map[StatementRef]int) []Finding {
 			continue
 		}
 		kind, subject := proof.SplitInvariantID(inv.ID)
+		msg := inv.ID + " broken: " + strings.Join(texts, "; ") + ". " + proof.Label + "."
+		if sourceKind(kind) {
+			out = append(out, factFindings(p, inv, kind, subject, msg)...)
+			continue
+		}
 		for _, st := range p.Change.Statements {
 			if st.File == "" || !contains(st.Requires, kind) || (subject != "" && !contains(st.Subjects, subject)) {
 				continue
 			}
 			out = append(out, Finding{
-				RuleID: kind, Level: LevelError, File: st.File, StartLine: lines[StatementRef{st.File, st.N}], Statement: st.SQL,
-				Message: inv.ID + " broken: " + strings.Join(texts, "; ") + ". " + proof.Label + ".",
+				RuleID: kind, Level: LevelError, File: st.File, StartLine: lineOf(st), Statement: st.SQL, Message: msg,
 			})
 		}
 	}
@@ -119,12 +145,74 @@ func ProofFindings(p proof.Proof, lines map[StatementRef]int) []Finding {
 				continue
 			}
 			out = append(out, Finding{
-				RuleID: a.ID, Level: LevelError, File: st.File, StartLine: lines[StatementRef{st.File, st.N}], Statement: st.SQL,
+				RuleID: a.ID, Level: LevelError, File: st.File, StartLine: lineOf(st), Statement: st.SQL,
 				Message: a.ID + " broke " + a.Invariant + ": " + a.Report,
 			})
 		}
 	}
 	return out
+}
+
+// factFindings pins a broken invariant over a source fact (subject: the fact's
+// name@migration) to the script statement its evidence names (a
+// tool_runner_hang observation's value is the statement number), else to the
+// first statement of the fact's migration in the fact's file, else to the file.
+// Script statements are read from the segments: change.statements lists only
+// the statements with subjects.
+func factFindings(p proof.Proof, inv proof.Invariant, kind, subject string, msg string) []Finding {
+	if p.Change.Source == nil {
+		return nil
+	}
+	var fact *proof.SourceFact
+	for i, f := range p.Change.Source.Facts {
+		if proof.FactSubject(f) == subject {
+			fact = &p.Change.Source.Facts[i]
+			break
+		}
+	}
+	if fact == nil || fact.Path == "" {
+		return nil
+	}
+	named := map[int]bool{}
+	for _, o := range p.Observations {
+		if o.Type == proof.ObsToolRunnerHang && o.Subject == subject && o.Value != nil && contains(inv.Evidence, o.ID) {
+			if n, err := strconv.Atoi(string(*o.Value)); err == nil {
+				named[n] = true
+			}
+		}
+	}
+	var first, hit *proof.ScriptStatement
+	for _, g := range p.Change.Segments {
+		for _, b := range g.Batches {
+			for i, st := range b.Statements {
+				if st.Origin.Path != fact.Path || st.Origin.Migration != fact.Migration {
+					continue
+				}
+				if first == nil {
+					first = &b.Statements[i]
+				}
+				if hit == nil && named[st.N] {
+					hit = &b.Statements[i]
+				}
+			}
+		}
+	}
+	if hit == nil {
+		hit = first
+	}
+	f := Finding{RuleID: kind, Level: LevelError, File: fact.Path, Message: msg}
+	if hit != nil {
+		f.StartLine = hit.Origin.Line
+		for _, st := range p.Change.Statements {
+			if st.N == hit.N {
+				f.Statement = st.SQL
+			}
+		}
+		if f.Statement == "" { // a stable fingerprint without the SQL text
+			f.Statement = fmt.Sprintf("%s:%d", hit.Origin.Path, hit.Origin.Line)
+		}
+	}
+	return []Finding{f}
 }
 
 func contains(list []string, s string) bool {

@@ -77,6 +77,7 @@ func Concerns(p proof.Proof) []Concern {
 	for _, o := range p.Observations {
 		obs[o.ID] = o
 	}
+	why := brokenReasons(p)
 	var out []Concern
 	for _, inv := range p.Invariants {
 		if !inv.Required {
@@ -127,6 +128,9 @@ func Concerns(p proof.Proof) []Concern {
 				}
 			}
 			out = append(out, lines...)
+		case inv.Status == proof.StatusBroken && len(why[inv.ID]) > 0:
+			// The verdict's own reason says what broke and, for a source fact, the fix.
+			out = append(out, Concern{inv.ID, true, inv.ID + " broken: " + strings.Join(why[inv.ID], "; "), inv.Evidence})
 		case inv.Status == proof.StatusBroken:
 			out = append(out, Concern{inv.ID, true, fmt.Sprintf("%s broken (%s)", inv.ID, joinIDs(inv.Evidence)), inv.Evidence})
 		case inv.Status == proof.StatusUnobserved:
@@ -210,4 +214,33 @@ func ShortSHA(s string) string {
 		hex = hex[:12]
 	}
 	return "sha256:" + hex
+}
+
+// brokenReasons maps a broken source invariant of a v2 proof (a fact the tool's
+// runner breaks, which no budget measures) to the details of its red reasons
+// in proof.Evaluate. Other invariants keep their measured concerns.
+func brokenReasons(p proof.Proof) map[string][]string {
+	if p.Change.Source == nil {
+		return nil
+	}
+	out := map[string][]string{}
+	_, reasons := proof.Evaluate(p)
+	for _, inv := range p.Invariants {
+		kind, _ := proof.SplitInvariantID(inv.ID)
+		if inv.Status != proof.StatusBroken || !sourceKind(kind) {
+			continue
+		}
+		prefix := "required invariant " + inv.ID + " broken: "
+		for _, r := range reasons {
+			if d, ok := strings.CutPrefix(r, prefix); ok {
+				out[inv.ID] = append(out[inv.ID], d)
+			}
+		}
+	}
+	return out
+}
+
+// sourceKind reports an invariant kind that covers a source fact.
+func sourceKind(kind string) bool {
+	return kind == proof.InvToolRunnerCompletes || kind == proof.InvSourceUnreproduced || kind == proof.InvSourceDeclared
 }

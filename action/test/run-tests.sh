@@ -140,6 +140,141 @@ fi
 (EXIT_CODE="$(out_value "$o2" exit-code)" INPUT_FAIL_ON=never bash "$scripts/decide.sh" > /dev/null 2>&1)
 expect "run.sh second run without proof: job fails even with fail-on never" 1 $?
 
+# --- run.sh with from/dir: a migration source (v2 proofs) -------------------------------------
+# A repository whose pull request adds V2 under migrations/flyway on top of V1 (base commit).
+repo="$tmp/repo"
+git init -q "$repo"
+gitc() { git -C "$repo" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$repo/migrations/flyway" "$repo/app"
+echo "CREATE TABLE t (a int);" > "$repo/migrations/flyway/V1__t.sql"
+echo "x" > "$repo/app/main.txt"
+gitc add -A && gitc commit -qm base
+base_sha="$(git -C "$repo" rev-parse HEAD)"
+echo "CREATE INDEX CONCURRENTLY i ON t (a);" > "$repo/migrations/flyway/V2__idx.sql"
+gitc add -A && gitc commit -qm head
+
+src_run() { # out-file log-file VAR=value...: run.sh in the repository with the source inputs
+  local o="$1" l="$2"; shift 2
+  : > "$o"; : > "$l"
+  # shellcheck disable=SC2086
+  (cd "$repo" && env GITHUB_OUTPUT="$o" FAKE_LOG="$l" PGAIRLOCK_BIN="$here/fake-pgairlock" OUT_DIR="$tmp/res-src" \
+    INPUT_FILES="" INPUT_PATTERN="migrations/**/*.sql" INPUT_FROM=flyway INPUT_DIR=migrations/flyway \
+    INPUT_TOOL_VERSION=13.13.0 BASE_SHA="$base_sha" "$@" bash "$scripts/run.sh" > /dev/null 2>&1)
+}
+
+o="$tmp/out-src-red"; l="$tmp/log-src-red"
+src_run "$o" "$l" FAKE_VERDICT=red INPUT_PENDING=after:1
+expect "source red: step succeeds" 0 $?
+expect "source red: exit-code" 1 "$(out_value "$o" exit-code)"
+expect "source red: v2 proof accepted" red "$(out_value "$o" verdict)"
+expect "source red: not skipped" false "$(out_value "$o" skipped)"
+d="$(out_value "$o" out-dir)"
+expect "source red: markdown" "$d/proof.md" "$(out_value "$o" markdown)"
+expect "source red: sarif" "$d/pgairlock.sarif" "$(out_value "$o" sarif)"
+expect "source red: lint invoked" 1 "$(grep -c '^lint --from=flyway --dir=migrations/flyway --tool-version=13.13.0 --pending=after:1 --format sarif$' "$l")"
+expect "source red: rehearse invoked" 1 "$(grep -c "^rehearse --json --from=flyway --dir=migrations/flyway --tool-version=13.13.0 --pending=after:1 --pg-version 17 --out $d/proof.json$" "$l")"
+expect "source red: prove renders markdown" 1 "$(grep -c "^prove --proof $d/proof.json --format md$" "$l")"
+expect "source red: prove renders sarif" 1 "$(grep -c "^prove --proof $d/proof.json --format sarif$" "$l")"
+expect "source red: no prove --out" 0 "$(grep -c -- '--out .*--' "$l")"
+expect "source red: comment marker" "<!-- pgairlock-proof -->" "$(head -n 1 "$d/proof.md")"
+expect "source red: sarif result at the statement origin under dir" "migrations/flyway/V2__idx.sql:1" \
+  "$(jq -r '.runs[0].results[] | select(.ruleId == "tool_runner_completes") | .locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine)"' "$d/pgairlock.sarif")"
+expect "source red: sarif keeps the verdict" red "$(jq -r '.runs[0].properties.verdict' "$d/pgairlock.sarif")"
+expect "source red: one sarif run" 1 "$(jq '.runs | length' "$d/pgairlock.sarif")"
+
+# Lint findings with a green proof: the job fails like prove --out (exit 1), the lint result
+# keeps its path under dir, rule indexes point at the merged rules, and the comment counts them.
+o="$tmp/out-src-lint"; l="$tmp/log-src-lint"
+src_run "$o" "$l" FAKE_VERDICT=green FAKE_LINT_EXIT=1
+expect "source lint errors: exit-code" 1 "$(out_value "$o" exit-code)"
+expect "source lint errors: verdict" green "$(out_value "$o" verdict)"
+d="$(out_value "$o" out-dir)"
+expect "source lint errors: lint result in sarif" "migrations/flyway/V2__idx.sql:1" \
+  "$(jq -r '.runs[0].results[] | select(.ruleId == "PGA001") | .locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine)"' "$d/pgairlock.sarif")"
+expect "source lint errors: rule index consistent" true \
+  "$(jq '.runs[0] as $r | all($r.results[]; $r.tool.driver.rules[.ruleIndex].id == .ruleId)' "$d/pgairlock.sarif")"
+if grep -q 'PGA001 error: 1' "$d/proof.md"; then ok "source lint errors: counted in the comment"; else bad "source lint errors: counted in the comment"; fi
+(EXIT_CODE="$(out_value "$o" exit-code)" INPUT_FAIL_ON=red bash "$scripts/decide.sh" > /dev/null 2>&1)
+expect "source lint errors: job fails" 1 $?
+
+# Nothing changed under dir: the job skips (no lint, no rehearsal, nothing published) and passes.
+gitc checkout -q "$base_sha" && echo "y" > "$repo/app/main.txt" && gitc commit -qam other
+o="$tmp/out-src-skip"; l="$tmp/log-src-skip"
+src_run "$o" "$l" FAKE_VERDICT=red
+expect "source unchanged: exit-code" 0 "$(out_value "$o" exit-code)"
+expect "source unchanged: skipped" true "$(out_value "$o" skipped)"
+expect "source unchanged: no verdict" "" "$(out_value "$o" verdict)"
+expect "source unchanged: no out-dir" "" "$(out_value "$o" out-dir)"
+expect "source unchanged: pgairlock not called" 0 "$(wc -l < "$l" | tr -d ' ')"
+(EXIT_CODE="$(out_value "$o" exit-code)" INPUT_FAIL_ON=red bash "$scripts/decide.sh" > /dev/null 2>&1)
+expect "source unchanged: job passes" 0 $?
+gitc checkout -q -
+
+# Review of #312: Prisma and Drizzle read the lockfiles and package.json from dir up to the
+# repository root; a change there (for example a runner upgrade) is a change to prove.
+gitc checkout -q "$base_sha" && echo '{}' > "$repo/package-lock.json" && gitc add package-lock.json && gitc commit -qm lock
+o="$tmp/out-src-lock"; l="$tmp/log-src-lock"
+src_run "$o" "$l" FAKE_VERDICT=green INPUT_FROM=prisma
+expect "source lockfile change (prisma): not skipped" false "$(out_value "$o" skipped)"
+o="$tmp/out-src-lockfw"; l="$tmp/log-src-lockfw"
+src_run "$o" "$l" FAKE_VERDICT=green
+expect "source lockfile change (flyway): skipped" true "$(out_value "$o" skipped)"
+gitc checkout -q -
+
+# A deleted or renamed file under dir is a change too.
+gitc checkout -q "$base_sha" && gitc rm -q migrations/flyway/V1__t.sql && gitc commit -qm del
+o="$tmp/out-src-del"; l="$tmp/log-src-del"
+src_run "$o" "$l" FAKE_VERDICT=green
+expect "source deletion: not skipped" false "$(out_value "$o" skipped)"
+gitc checkout -q -
+
+# Without a base (push, workflow_dispatch) every run rehearses.
+o="$tmp/out-src-nobase"; l="$tmp/log-src-nobase"
+src_run "$o" "$l" FAKE_VERDICT=green BASE_SHA=
+expect "source without base: green" green "$(out_value "$o" verdict)"
+expect "source without base: optional flags omitted" 1 "$(grep -c '^lint --from=flyway --dir=migrations/flyway --tool-version=13.13.0 --format sarif$' "$l")"
+
+# An unknown base (shallow checkout) fails closed: environment error, never a skip.
+o="$tmp/out-src-shallow"; l="$tmp/log-src-shallow"
+src_run "$o" "$l" FAKE_VERDICT=green BASE_SHA=0000000000000000000000000000000000000000
+expect "source unknown base: environment exit-code" 5 "$(out_value "$o" exit-code)"
+expect "source unknown base: not skipped" false "$(out_value "$o" skipped)"
+
+# A source rehearsal must produce a v2 proof; a v1 proof is refused (environment error).
+o="$tmp/out-src-v1"; l="$tmp/log-src-v1"
+src_run "$o" "$l" FAKE_VERDICT=green FAKE_PROOF=v1
+expect "source v1 proof: environment exit-code" 5 "$(out_value "$o" exit-code)"
+expect "source v1 proof: no markdown" "" "$(out_value "$o" markdown)"
+
+# A lint usage or input error stops before the rehearsal and passes its code through.
+o="$tmp/out-src-lint2"; l="$tmp/log-src-lint2"
+src_run "$o" "$l" FAKE_LINT_EXIT=2
+expect "source lint usage error: exit-code" 2 "$(out_value "$o" exit-code)"
+expect "source lint usage error: no rehearsal" 0 "$(grep -c '^rehearse' "$l")"
+
+# Usage errors: from without dir, dir without from, from with files, option-like values.
+usage_cases=(
+  "from without dir:INPUT_DIR="
+  "dir without from:INPUT_FROM="
+  "from with files:INPUT_FILES=V2__idx.sql"
+  "option-like dir:INPUT_DIR=--help"
+  "option-like tool-version:INPUT_TOOL_VERSION=-x"
+  "prisma-parse without prisma:INPUT_PRISMA_PARSE=split"
+)
+k=0
+for c in "${usage_cases[@]}"; do
+  name="${c%%:*}"; var="${c#*:}"; k=$((k + 1))
+  o="$tmp/out-src-usage$k"; l="$tmp/log-src-usage$k"
+  src_run "$o" "$l" "$var"
+  expect "source $name: usage exit-code" 2 "$(out_value "$o" exit-code)"
+  expect "source $name: pgairlock not called" 0 "$(wc -l < "$l" | tr -d ' ')"
+done
+
+# prisma-parse reaches lint and rehearse with --from prisma.
+o="$tmp/out-src-prisma"; l="$tmp/log-src-prisma"
+src_run "$o" "$l" FAKE_VERDICT=green INPUT_FROM=prisma INPUT_PRISMA_PARSE=split
+expect "source prisma-parse: passed to rehearse" 1 "$(grep -c -- '^rehearse --json --from=prisma .*--prisma-parse=split ' "$l")"
+
 # --- decide.sh: fail-on matrix --------------------------------------------------------------
 decide() { EXIT_CODE="$1" INPUT_FAIL_ON="$2" bash "$scripts/decide.sh" > /dev/null 2>&1; echo $?; }
 for row in "0 red 0" "1 red 1" "3 red 0" "0 amber 0" "1 amber 1" "3 amber 1" "1 never 0" "3 never 0" \

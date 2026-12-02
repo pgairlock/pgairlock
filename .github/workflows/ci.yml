@@ -311,3 +311,33 @@ jobs:
           jq -e '.verdict == "green"' "$OUT/proof.json"
           jq -e '.version == "2.1.0"' "$OUT/pgairlock.sarif"
           grep -q "GREEN: evidence holds" "$OUT/proof.md"
+
+      - name: Flyway migration source through the action
+        id: flyway
+        continue-on-error: true
+        uses: ./action
+        with:
+          binary-path: ${{ runner.temp }}/bin/pgairlock
+          from: flyway
+          dir: pkg/engine/source/flyway/testdata/cic
+          tool-version: "13.13.0"
+          base-sha: ""             # always run: this fixture does not change in the pull request
+          comment: "false"
+          sarif: "false"
+          artifact-name: pgairlock-proof-flyway
+      - name: Flyway run is red with the fix, located at the statement's origin
+        env:
+          OUTCOME: ${{ steps.flyway.outcome }}
+          VERDICT: ${{ steps.flyway.outputs.verdict }}
+          EXIT_CODE: ${{ steps.flyway.outputs.exit-code }}
+          OUT: ${{ steps.flyway.outputs.out-dir }}
+        run: |
+          set -eux
+          test "$OUTCOME" = failure
+          test "$VERDICT" = red
+          test "$EXIT_CODE" = 1
+          jq -e '.schema == "pgairlock.proof/v2" and .verdict == "red"' "$OUT/proof.json"
+          grep -q "set flyway.postgresql.transactional.lock=false" "$OUT/proof.md"
+          jq -e '[.runs[0].results[].locations[0].physicalLocation
+            | select(.artifactLocation.uri == "pkg/engine/source/flyway/testdata/cic/V2__index_ledger.sql" and .region.startLine == 2)]
+            | length > 0' "$OUT/pgairlock.sarif"

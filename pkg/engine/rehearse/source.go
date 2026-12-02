@@ -25,11 +25,6 @@ func (o Options) buildPlan(popts plan.Options) (plan.Plan, *plan.Plan, error) {
 		u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
 		return pl, &u, nil
 	}
-	if o.Adversary != nil {
-		// The adversary's input is built from the forward file only; until it
-		// takes a script with origins, the combination is refused (review of #297).
-		return plan.Plan{}, nil, errors.New("rehearse: the model adversary does not support a migration source yet; run without it")
-	}
 	if o.Forward != (File{}) || o.Undo != nil {
 		return plan.Plan{}, nil, errors.New("rehearse: a script (migration source) is rehearsed without a forward or undo file")
 	}
@@ -46,6 +41,22 @@ func (o Options) buildPlan(popts plan.Options) (plan.Plan, *plan.Plan, error) {
 	pl := plan.BuildScript(o.Source.Script, popts)
 	pl.File = plan.FileInfo{Name: o.Source.Source.Tool, SHA: sha}
 	return pl, nil, nil
+}
+
+// adversaryRuns reports whether the model adversary runs in this rehearsal.
+// Its input is built from the forward file only, so a migration source is
+// rehearsed without it (#307): a server with PGAIRLOCK_ADVERSARY set still
+// rehearses source changes, and the proof says what was skipped.
+func (o Options) adversaryRuns() bool { return o.Adversary != nil && o.Source == nil }
+
+// adversaryNotChecked is the not_checked entry of an adversary that is on but
+// skipped for a migration source, or nil.
+func (o Options) adversaryNotChecked() *proof.NotChecked {
+	if o.Adversary == nil || o.Source == nil {
+		return nil
+	}
+	return &proof.NotChecked{What: "model adversary (" + o.Adversary.Label + ")",
+		Why: "the adversary takes a single forward file and does not support a migration source yet; only the catalog attacks ran on this script"}
 }
 
 // DescribeScript is the script's description in the v2 manifest and proof,

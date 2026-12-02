@@ -96,3 +96,38 @@ func checkAction(a action) error {
 	}
 	return nil
 }
+
+// #307: the migration-source inputs reach run.sh through the environment, with the
+// pull request's base commit for changed-migration detection.
+func TestActionSourceInputs(t *testing.T) {
+	b, err := os.ReadFile("../action.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Inputs  map[string]struct{ Default string } `yaml:"inputs"`
+		Outputs map[string]struct{ Value string }   `yaml:"outputs"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	env := readAction(t).Runs.Steps[1].Env
+	for input, name := range map[string]string{"from": "INPUT_FROM", "dir": "INPUT_DIR", "tool-version": "INPUT_TOOL_VERSION",
+		"pending": "INPUT_PENDING", "prisma-parse": "INPUT_PRISMA_PARSE"} {
+		if _, ok := doc.Inputs[input]; !ok {
+			t.Errorf("input %s missing", input)
+		}
+		if got, want := env[name], "${{ inputs."+input+" }}"; got != want {
+			t.Errorf("run step env %s = %q, want %q", name, got, want)
+		}
+	}
+	if got := env["BASE_SHA"]; got != "${{ inputs.base-sha }}" {
+		t.Errorf("run step env BASE_SHA = %q", got)
+	}
+	if got := doc.Inputs["base-sha"].Default; got != "${{ github.event.pull_request.base.sha }}" {
+		t.Errorf("input base-sha defaults to %q, want the pull request's base commit", got)
+	}
+	if got := doc.Outputs["skipped"].Value; got != "${{ steps.run.outputs.skipped }}" {
+		t.Errorf("output skipped = %q", got)
+	}
+}
