@@ -216,7 +216,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		p = proof.Proof{Schema: proof.SchemaProofV1, Label: proof.Label, Evaluation: proof.EvalLockWaitV1,
 			Change: proof.Change{Class: pl.ChangeClass(undo), ID: o.ChangeID, Files: []proof.ChangeFile{{Name: pl.File.Name, Transactional: pl.File.Transactional, SHA: pl.File.SHA}}}}
 		if o.Source != nil {
-			src, segs, sha, err := describeScript(*o.Source)
+			src, segs, sha, err := DescribeScript(*o.Source)
 			if err != nil {
 				return err
 			}
@@ -495,8 +495,8 @@ func buildManifest(o Options, pl plan.Plan, undo *plan.Plan, golden string, serv
 		m.QPS, m.Concurrency = o.Workload.OfferedQPS, o.Workload.Concurrency
 	}
 	if o.Source != nil {
-		// describeScript cannot fail here: buildPlan already described the script.
-		src, segs, sha, _ := describeScript(*o.Source)
+		// DescribeScript cannot fail here: buildPlan already described the script.
+		src, segs, sha, _ := DescribeScript(*o.Source)
 		m.Schema, m.Files = proof.SchemaManifestV2, nil
 		m.Source, m.Segments, m.ScriptSHA = &src, segs, sha
 	}

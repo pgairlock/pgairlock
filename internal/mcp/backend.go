@@ -68,9 +68,23 @@ type ProposedFile struct {
 	SQL  string `json:"sql"`
 }
 
+// ProposedSource is a migration tool's layout (migration sources spec):
+// files are path → content under a virtual root, read like the CLI's
+// --from Tool --dir Dir.
+type ProposedSource struct {
+	Tool        string            `json:"tool"`
+	Files       map[string]string `json:"files"`
+	ToolVersion string            `json:"tool_version,omitempty"`
+	Pending     string            `json:"pending,omitempty"`
+	PrismaParse string            `json:"prisma_parse,omitempty"`
+	Dir         string            `json:"dir,omitempty"`
+}
+
+// ProposeInput has single files or a source.
 type ProposeInput struct {
-	Title string         `json:"title"`
-	Files []ProposedFile `json:"files"`
+	Title  string          `json:"title"`
+	Files  []ProposedFile  `json:"files,omitempty"`
+	Source *ProposedSource `json:"source,omitempty"`
 }
 
 type ChangeSummary struct {

@@ -10,6 +10,7 @@ import (
 	"github.com/pgairlock/pgairlock/internal/auth"
 	"github.com/pgairlock/pgairlock/internal/envelope"
 	"github.com/pgairlock/pgairlock/internal/mcp"
+	"github.com/pgairlock/pgairlock/internal/migsource"
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
@@ -143,6 +144,10 @@ func (b *MCPBackend) ProposeChange(ctx context.Context, mp mcp.Principal, in mcp
 	if err != nil {
 		return mcp.ChangeSummary{}, mcpErr(err)
 	}
+	if src := in.Source; src != nil {
+		c, err := b.a.CreateSourceChange(ctx, p, p.TokenProject, in.Title, "", SourceFromMCP(*src), "")
+		return summary(c), mcpErr(err)
+	}
 	kinds := map[string]string{"forward": "V", "undo": "U"}
 	var files []store.File
 	for _, f := range in.Files {
@@ -154,6 +159,11 @@ func (b *MCPBackend) ProposeChange(ctx context.Context, mp mcp.Principal, in mcp
 	}
 	c, err := b.a.CreateChange(ctx, p, p.TokenProject, in.Title, "", files, "")
 	return summary(c), mcpErr(err)
+}
+
+// SourceFromMCP is the store form of propose_change's {tool, files}.
+func SourceFromMCP(src mcp.ProposedSource) store.Source {
+	return SourceFrom(migsource.Spec{Tool: src.Tool, ToolVersion: src.ToolVersion, Pending: src.Pending, PrismaParse: src.PrismaParse, Dir: src.Dir}, src.Files)
 }
 
 // RehearseChange lints the change when it is a draft (or stale), then rehearses it.

@@ -10,6 +10,7 @@ import (
 
 	"github.com/pgairlock/pgairlock/internal/app"
 	"github.com/pgairlock/pgairlock/internal/auth"
+	"github.com/pgairlock/pgairlock/internal/migsource"
 	"github.com/pgairlock/pgairlock/internal/policy"
 	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/pkg/proof"
@@ -79,6 +80,40 @@ func toFiles(in []FileBody) []store.File {
 		out[i] = store.File{Kind: f.Kind, Name: f.Name, Body: []byte(f.SQL), Transactional: f.Transactional}
 	}
 	return out
+}
+
+// SourceBody is a migration source: a tool's layout sent as files (migration
+// sources spec), read with the same code as the CLI's --from/--dir.
+type SourceBody struct {
+	Tool        string            `json:"tool" minLength:"1" doc:"migration tool, as the CLI's --from: drizzle, flyway or prisma"`
+	Files       map[string]string `json:"files" doc:"path → content of the project's files, relative to a virtual root; relative slash-separated paths only (no absolute path, '..', '.', empty or .git element, backslash or NUL)"`
+	ToolVersion string            `json:"tool_version,omitempty" doc:"as --tool-version: the version of the tool that runs the migrations"`
+	Pending     string            `json:"pending,omitempty" doc:"as --pending: all (default) or after:<id>"`
+	PrismaParse string            `json:"prisma_parse,omitempty" doc:"as --prisma-parse (tool prisma): split or whole; a declared fact, the proof is at best amber"`
+	Dir         string            `json:"dir,omitempty" doc:"the migrations directory under the virtual root, as --dir (default the root); lockfiles are found from it upwards to the root"`
+}
+
+// SourceFromBody is the store form of a REST migration source.
+func SourceFromBody(in SourceBody) store.Source {
+	return app.SourceFrom(migsource.Spec{Tool: in.Tool, ToolVersion: in.ToolVersion, Pending: in.Pending, PrismaParse: in.PrismaParse, Dir: in.Dir}, in.Files)
+}
+
+// SourceView is a change's stored migration source with the sha of each file.
+type SourceView struct {
+	SourceBody
+	SHA map[string]string `json:"sha" doc:"path → sha256 of the file bytes, as the manifest's source.files record the files the tool reads"`
+}
+
+func sourceView(src *store.Source) *SourceView {
+	if src == nil {
+		return nil
+	}
+	v := &SourceView{SourceBody: SourceBody{Tool: src.Tool, ToolVersion: src.ToolVersion, Pending: src.Pending, PrismaParse: src.PrismaParse,
+		Dir: src.Dir, Files: map[string]string{}}, SHA: map[string]string{}}
+	for p, b := range src.Files {
+		v.Files[p], v.SHA[p] = string(b), proof.FileSHA(b)
+	}
+	return v
 }
 
 // FileView is a stored migration file with the sha its manifest records.
@@ -333,11 +368,21 @@ func (s *Server) routes() {
 			ExpectedTransformations []proof.Transformation `json:"expected_transformations,omitempty"`
 			Title                   string                 `json:"title,omitempty"`
 			Intent                  string                 `json:"intent,omitempty" maxLength:"2000"`
-			Files                   []FileBody             `json:"files" minItems:"1" maxItems:"2"`
+			Files                   []FileBody             `json:"files,omitempty" maxItems:"2" doc:"the V file and optional U file; omit when source is set"`
+			Source                  *SourceBody            `json:"source,omitempty" doc:"a migration tool's layout instead of files (manifest and proof v2)"`
 		}
 	}
-	reg(s, http.MethodPost, "/projects/{id}/changes", "create-change", "Propose a change (V and optional U file)", 201, func(ctx context.Context, in *createChangeIn) (*Resp[ChangeView], error) {
-		c, err := s.app.CreateChange(ctx, principal(ctx), in.ID, in.Body.Title, in.Body.Intent, toFiles(in.Body.Files), in.IdempotencyKey, in.Body.ExpectedTransformations...)
+	reg(s, http.MethodPost, "/projects/{id}/changes", "create-change", "Propose a change (V and optional U file, or a migration source)", 201, func(ctx context.Context, in *createChangeIn) (*Resp[ChangeView], error) {
+		var c store.Change
+		var err error
+		if b := in.Body; b.Source != nil {
+			if len(b.Files) > 0 {
+				return nil, &app.InputError{Msg: "send files or source, not both"}
+			}
+			c, err = s.app.CreateSourceChange(ctx, principal(ctx), in.ID, b.Title, b.Intent, SourceFromBody(*b.Source), in.IdempotencyKey, b.ExpectedTransformations...)
+		} else {
+			c, err = s.app.CreateChange(ctx, principal(ctx), in.ID, b.Title, b.Intent, toFiles(b.Files), in.IdempotencyKey, b.ExpectedTransformations...)
+		}
 		out := ok(ctx, changeView(c), fmt.Sprintf("pgairlock lint CR-%d", c.ID))
 		if in.IdempotencyKey != "" {
 			out.Body.Diagnostics.RequestID = c.CreationRequestID
@@ -353,15 +398,29 @@ func (s *Server) routes() {
 		fs, err := s.app.ChangeFiles(ctx, principal(ctx), in.ID)
 		return ok(ctx, fileViews(fs), ""), err
 	})
+	reg(s, http.MethodGet, "/changes/{id}/source", "get-change-source", "Migration source of a change (null for a single-file change)", 200, func(ctx context.Context, in *idPath) (*Resp[*SourceView], error) {
+		src, err := s.app.ChangeSource(ctx, principal(ctx), in.ID)
+		return ok(ctx, sourceView(src), ""), err
+	})
 	type editIn struct {
 		ID   int64 `path:"id"`
 		Body struct {
-			ExpectedVersion int64      `json:"expected_version" minimum:"1"`
-			Files           []FileBody `json:"files" minItems:"1" maxItems:"2"`
+			ExpectedVersion int64       `json:"expected_version" minimum:"1"`
+			Files           []FileBody  `json:"files,omitempty" maxItems:"2" doc:"the V file and optional U file of a single-file change"`
+			Source          *SourceBody `json:"source,omitempty" doc:"the migration source of a source change"`
 		}
 	}
-	reg(s, http.MethodPut, "/changes/{id}/files", "edit-change", "Replace the files (a change with a proof becomes stale)", 200, func(ctx context.Context, in *editIn) (*Resp[ChangeView], error) {
-		c, err := s.app.EditChange(ctx, principal(ctx), in.ID, in.Body.ExpectedVersion, toFiles(in.Body.Files))
+	reg(s, http.MethodPut, "/changes/{id}/files", "edit-change", "Replace the files or the migration source (a change with a proof becomes stale)", 200, func(ctx context.Context, in *editIn) (*Resp[ChangeView], error) {
+		var c store.Change
+		var err error
+		if b := in.Body; b.Source != nil {
+			if len(b.Files) > 0 {
+				return nil, &app.InputError{Msg: "send files or source, not both"}
+			}
+			c, err = s.app.EditChangeSource(ctx, principal(ctx), in.ID, b.ExpectedVersion, SourceFromBody(*b.Source))
+		} else {
+			c, err = s.app.EditChange(ctx, principal(ctx), in.ID, b.ExpectedVersion, toFiles(b.Files))
+		}
 		return ok(ctx, changeView(c), ""), err
 	})
 	type stepIn struct {

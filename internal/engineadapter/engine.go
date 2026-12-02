@@ -16,6 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pgairlock/pgairlock/internal/app"
+	"github.com/pgairlock/pgairlock/internal/migsource"
+	"github.com/pgairlock/pgairlock/internal/store"
 	"github.com/pgairlock/pgairlock/lab/golden"
 	"github.com/pgairlock/pgairlock/pkg/engine/attack"
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
@@ -174,6 +176,9 @@ func (e *Engine) EngineVersion() string { return rehearse.EngineVersion }
 
 // Lint runs every registered rule on each file of the change.
 func (e *Engine) Lint(_ context.Context, c app.Change) ([]app.Finding, error) {
+	if c.Source != nil {
+		return lintSource(*c.Source)
+	}
 	var out []app.Finding
 	for _, f := range c.Files {
 		p := plan.Build(parse.ParseFile(f.Name, string(f.Body)))
@@ -189,6 +194,31 @@ func (e *Engine) Lint(_ context.Context, c app.Change) ([]app.Finding, error) {
 	return out, nil
 }
 
+// lintSource lints a migration source's script as the CLI does: statements
+// the tool itself sends are excluded, and each message names the file and
+// line under the migrations directory.
+func lintSource(src store.Source) ([]app.Finding, error) {
+	res, err := migsource.LoadFiles(src.Spec, src.Files)
+	if err != nil {
+		return nil, err
+	}
+	p := plan.BuildScript(res.Script, plan.Options{})
+	stmts := res.Script.Statements()
+	var out []app.Finding
+	for _, fd := range lint.Active(lint.Run(p, lint.Rules())) {
+		msg := fd.Message
+		if fd.Statement > 0 && fd.Statement <= len(p.Statements) {
+			if p.Statements[fd.Statement-1].Tool {
+				continue
+			}
+			o := stmts[fd.Statement-1].Origin
+			msg = fmt.Sprintf("%s:%d: %s", o.Path, o.Line, msg)
+		}
+		out = append(out, app.Finding{Rule: fd.Rule, Statement: fd.Statement, Message: msg})
+	}
+	return out, nil
+}
+
 // ErrNoLab is returned when no lab DSN is configured.
 var ErrNoLab = errors.New("engine: no lab database configured (set " + EnvLabDSN + ")")
 
@@ -196,15 +226,25 @@ func (e *Engine) options(ctx context.Context, c app.Change) (rehearse.Options, f
 	if e.cfg.DSN == "" {
 		return rehearse.Options{}, nil, ErrNoLab
 	}
-	fwd, undo, err := files(c)
-	if err != nil {
-		return rehearse.Options{}, nil, err
+	var what rehearse.Options
+	if c.Source != nil {
+		res, err := migsource.LoadFiles(c.Source.Spec, c.Source.Files)
+		if err != nil {
+			return rehearse.Options{}, nil, fmt.Errorf("engine: migration source: %w", err)
+		}
+		what.Source = &res
+	} else {
+		fwd, undo, err := files(c)
+		if err != nil {
+			return rehearse.Options{}, nil, err
+		}
+		what.Forward, what.Undo = fwd, undo
 	}
 	admin, err := e.cfg.Connect(ctx, e.cfg.DSN)
 	if err != nil {
 		return rehearse.Options{}, nil, fmt.Errorf("engine: lab: %w", err)
 	}
-	o := rehearse.Options{Admin: admin, Roles: e.cfg.Roles, Template: e.cfg.Template, ChangeID: fmt.Sprintf("CR-%d", c.ID), Forward: fwd, Undo: undo,
+	o := rehearse.Options{Admin: admin, Roles: e.cfg.Roles, Template: e.cfg.Template, ChangeID: fmt.Sprintf("CR-%d", c.ID), Forward: what.Forward, Undo: what.Undo, Source: what.Source,
 		Transformations: c.ExpectedTransformations, FixtureSeed: e.cfg.FixtureSeed, HoldMS: e.cfg.HoldMS, OldQueries: e.cfg.OldQueries, Workload: e.cfg.Workload}
 	o.Adversary = e.adversaryFor(c)
 	return o, func() { _ = admin.Close(context.Background()) }, nil

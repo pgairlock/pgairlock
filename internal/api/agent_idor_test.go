@@ -252,17 +252,24 @@ func TestAgentToken_EveryRouteFromOpenAPI(t *testing.T) {
 		"PUT /projects/{id}/budgets/{invariant}":    scope,
 		"DELETE /projects/{id}/budgets/{invariant}": scope,
 		"GET /projects/{id}/changes":                {200, "", ownIDs},
-		"POST /projects/{id}/changes":               {201, "", ownIDs},
-		"GET /projects/{id}/connections":            scope,
-		"POST /projects/{id}/connections":           scope,
-		"POST /projects/{id}/tokens":                scope,
-		"GET /projects/{id}/audit":                  scope,
-		"GET /changes/{id}":                         {200, "", ownIDs},
-		"GET /changes/{id}/files":                   {200, "", ownIDs},
-		"GET /changes/{id}/proof":                   {200, "", rehearsed},
-		"PATCH /changes/{id}":                       {200, "", agentDraft},
-		"PUT /changes/{id}/files":                   {200, "", agentDraft},
-		"POST /changes/{id}/lint":                   {200, "", agentDraft},
+		// The schema allows files or a source, so the minimal schema body has neither: send a V file.
+		"POST /projects/{id}/changes": {201, "", func(*testing.T) (ids, any) {
+			return own, map[string]any{"title": "x", "files": []any{vFile}}
+		}},
+		"GET /projects/{id}/connections":  scope,
+		"POST /projects/{id}/connections": scope,
+		"POST /projects/{id}/tokens":      scope,
+		"GET /projects/{id}/audit":        scope,
+		"GET /changes/{id}":               {200, "", ownIDs},
+		"GET /changes/{id}/files":         {200, "", ownIDs},
+		"GET /changes/{id}/source":        {200, "", ownIDs},
+		"GET /changes/{id}/proof":         {200, "", rehearsed},
+		"PATCH /changes/{id}":             {200, "", agentDraft},
+		"PUT /changes/{id}/files": {200, "", func(t *testing.T) (ids, any) {
+			r, _ := agentDraft(t)
+			return r, map[string]any{"expected_version": 1, "files": []any{vFile}}
+		}},
+		"POST /changes/{id}/lint": {200, "", agentDraft},
 		"POST /changes/{id}/rehearse": {200, "", func(t *testing.T) (ids, any) {
 			r, _ := agentDraft(t)
 			linted := step(t, agent, "lint", changeOut{ID: r.change, Version: 1})

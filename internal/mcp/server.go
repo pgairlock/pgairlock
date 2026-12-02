@@ -24,7 +24,7 @@ const Instructions = `pgairlock MCP server (propose-only).
 Workflow for a schema change:
 1. describe_schema: read the project's schema (DDL only, never row data).
 2. lint_migration: lint each migration file; fix findings (each has a rule id, line and safe alternative).
-3. propose_change: submit the forward (V) file and, if possible, an undo (U) file. Mark files that must run outside a transaction (CREATE INDEX CONCURRENTLY) with the first line "-- pgairlock:no-transaction".
+3. propose_change: submit the forward (V) file and, if possible, an undo (U) file. Mark files that must run outside a transaction (CREATE INDEX CONCURRENTLY) with the first line "-- pgairlock:no-transaction". Migrations kept in a tool's layout (Flyway, Prisma Migrate, Drizzle Kit) are sent as {tool, files} with files as path → content; they are rehearsed the way that tool runs them.
 4. rehearse_change: run the change on a clone of the lab template under a synthetic workload and attacks.
 5. get_proof: read the Change Proof. Red or amber: read the reasons, change the migration, propose again and rehearse again.
 

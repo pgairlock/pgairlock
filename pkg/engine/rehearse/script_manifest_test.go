@@ -217,7 +217,7 @@ func TestSourceFacts_Invariants(t *testing.T) {
 				t.Fatalf("invariants %v, want %v", got, c.want)
 			}
 			// The invariants alone decide the color of an otherwise clean proof.
-			src, segs, sha, err := describeScript(res)
+			src, segs, sha, err := DescribeScript(res)
 			if err != nil {
 				t.Fatal(err)
 			}

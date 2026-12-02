@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,22 +12,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/pgairlock/pgairlock/internal/envelope"
+	"github.com/pgairlock/pgairlock/internal/migsource"
 	"github.com/pgairlock/pgairlock/pkg/engine/lint"
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
 	"github.com/pgairlock/pgairlock/pkg/engine/script"
 	"github.com/pgairlock/pgairlock/pkg/engine/source"
-	"github.com/pgairlock/pgairlock/pkg/engine/source/drizzle"
-	"github.com/pgairlock/pgairlock/pkg/engine/source/flyway"
-	"github.com/pgairlock/pgairlock/pkg/engine/source/prisma"
 )
 
-// sourceAdapters is the --from registry (migration sources spec): one entry
-// per supported migration tool, keyed by its --from name.
-var sourceAdapters = map[string]source.Adapter{
-	"drizzle": drizzle.Adapter{},
-	"flyway":  flyway.Adapter{},
-	"prisma":  prisma.Adapter{},
-}
+// sourceAdapters is the --from registry (migration sources spec): the shared
+// registry REST and MCP use (migsource), copied so tests can add a tool.
+var sourceAdapters = maps.Clone(migsource.Adapters)
 
 // sourceTools lists the supported --from names, sorted.
 func sourceTools() []string {
@@ -93,8 +88,9 @@ func (s *sourceFlags) selected(c *cobra.Command, singles string) (source.Adapter
 
 // load reads the pending migrations. A failure is an invalid-input envelope
 // naming the file (as a path under --dir) and line.
-func (s *sourceFlags) load(a source.Adapter, p source.Pending) (source.Result, *envelope.Envelope) {
-	res, err := a.Load(source.Options{Dir: s.dir, ToolVersion: s.toolVersion, Pending: p, PrismaParse: s.parse})
+// It reads through migsource, the loader REST and MCP use too (M-AC10).
+func (s *sourceFlags) load(a source.Adapter, _ source.Pending) (source.Result, *envelope.Envelope) {
+	res, err := migsource.LoadDir(a, migsource.Spec{Tool: s.from, ToolVersion: s.toolVersion, Pending: s.pending, PrismaParse: s.prismaParse}, s.dir)
 	if err == nil {
 		return res, nil
 	}

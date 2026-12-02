@@ -39,7 +39,7 @@ func (o Options) buildPlan(popts plan.Options) (plan.Plan, *plan.Plan, error) {
 	if err := o.Source.Script.Validate(); err != nil {
 		return plan.Plan{}, nil, fmt.Errorf("rehearse: %w", err)
 	}
-	_, _, sha, err := describeScript(*o.Source)
+	_, _, sha, err := DescribeScript(*o.Source)
 	if err != nil {
 		return plan.Plan{}, nil, err
 	}
@@ -48,9 +48,9 @@ func (o Options) buildPlan(popts plan.Options) (plan.Plan, *plan.Plan, error) {
 	return pl, nil, nil
 }
 
-// describeScript is the script's description in the v2 manifest and proof,
+// DescribeScript is the script's description in the v2 manifest and proof,
 // and its binding (proof.ScriptSHA). Statement numbers follow the plan's.
-func describeScript(res source.Result) (proof.Source, []proof.ScriptSegment, string, error) {
+func DescribeScript(res source.Result) (proof.Source, []proof.ScriptSegment, string, error) {
 	s := res.Source
 	src := proof.Source{Tool: s.Tool, ToolVersion: s.ToolVersion, VersionSource: s.VersionSource, Driver: s.Driver,
 		Config: map[string]string{}, Files: []proof.SourceFile{}, Pending: append([]string{}, s.Pending...), Facts: []proof.SourceFact{}}
@@ -99,7 +99,7 @@ func checkScript(m proof.Manifest, res *source.Result) error {
 	case m.Source == nil:
 		return errors.New("rehearse: the manifest has no script source")
 	}
-	src, _, sha, err := describeScript(*res)
+	src, _, sha, err := DescribeScript(*res)
 	if err != nil {
 		return err
 	}
