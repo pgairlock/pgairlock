@@ -12,7 +12,19 @@ import (
 )
 
 // config is the resolved Flyway configuration that affects semantics.
+// historyKeys change how Flyway validates the history table before migrating
+// (ignore patterns, validation, baselining). They are not modelled, so with
+// --pending history they are refused instead of assuming the defaults
+// (review of #305).
+var historyKeys = map[string]bool{
+	"ignoreMigrationPatterns": true, "validateOnMigrate": true, "validateMigrationNaming": true,
+	"baselineOnMigrate": true, "baselineVersion": true, "baselineDescription": true,
+	"ignoreMissingMigrations": true, "ignoreIgnoredMigrations": true, "ignorePendingMigrations": true,
+	"ignoreFutureMigrations": true, "cleanOnValidationError": true,
+}
+
 type config struct {
+	historySetting       error    // the first history-validation key set, refused with --pending history
 	locations            []string // slash-separated, relative to Dir
 	placeholders         map[string]string
 	rawPlaceholders      map[string]string // as written, for the record
@@ -82,6 +94,10 @@ func loadConfig(opts source.Options) (config, string, error) {
 		switch {
 		case unsupportedKeys[key]:
 			return c, "", bad("not supported by the pgairlock Flyway adapter")
+		case historyKeys[key]:
+			if c.historySetting == nil {
+				c.historySetting = bad("changes Flyway's history validation, which pgairlock does not model; --pending history is refused with it")
+			}
 		case strings.HasPrefix(key, "placeholders."):
 			name := strings.TrimPrefix(key, "placeholders.")
 			c.placeholders[strings.ToLower(name)] = v

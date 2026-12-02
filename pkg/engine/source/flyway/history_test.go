@@ -1,6 +1,8 @@
 package flyway
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -192,5 +194,20 @@ func TestFlywayHistoryTable(t *testing.T) {
 	ht, err := Adapter{}.HistoryTable(source.Options{Dir: dir, ToolVersion: "13.13.0"})
 	if err != nil || ht != (source.HistoryTable{Tool: "flyway", Schema: "public", Table: "my_history"}) {
 		t.Errorf("HistoryTable = %+v, %v", ht, err)
+	}
+}
+
+// Review of #305: settings that change Flyway's history validation are not
+// modelled; with --pending history they are refused instead of assumed default.
+func TestFlywayHistory_RefusesValidationSettings(t *testing.T) {
+	for _, line := range []string{"flyway.ignoreMigrationPatterns=", "flyway.validateOnMigrate=false", "flyway.baselineOnMigrate=true", "flyway.baselineVersion=3"} {
+		dir := historyDir(t, "id")
+		conf := filepath.Join(dir, "flyway.conf")
+		old, _ := os.ReadFile(conf)
+		if err := os.WriteFile(conf, append(old, []byte(line+"\n")...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := loadHistory(t, dir, applied(rowV1))
+		wantSemanticsError(t, err, "flyway.conf", "history validation")
 	}
 }

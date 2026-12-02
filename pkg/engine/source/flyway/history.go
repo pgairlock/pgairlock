@@ -54,6 +54,9 @@ func (c config) selectHistory(migs []migration, h *source.History) ([]migration,
 	if h == nil {
 		return nil, source.Errorf("", 0, "--pending history: the history was not read (internal error: no history supplied)")
 	}
+	if c.historySetting != nil {
+		return nil, c.historySetting
+	}
 	all, err := selectPending(migs, source.Pending{})
 	if err != nil {
 		return nil, err
