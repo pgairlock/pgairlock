@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "properties": {
+        "label": "evidence from this workload on this clone",
+        "verdict": "red"
+      },
+      "tool": {
+        "driver": {
+          "name": "pgairlock",
+          "informationUri": "https://pgairlock.dev",
+          "version": "dev",
+          "rules": [
+            {
+              "id": "tool_runner_completes",
+              "name": "tool_runner_completes",
+              "shortDescription": {
+                "text": "Invariant tool_runner_completes broken"
+              },
+              "helpUri": "https://pgairlock.dev/docs/invariants/tool_runner_completes",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "tool_runner_completes",
+          "ruleIndex": 0,
+          "level": "error",
+          "message": {
+            "text": "tool_runner_completes.flyway.postgresql.transactional.lock@2 broken: O-94 (statement 1): Flyway (postgresql.transactional.lock=true, the default) keeps its lock transaction open on a second connection while this non-transactional migration runs, and CREATE INDEX CONCURRENTLY waits for that transaction forever (verified with Flyway 13.13.0); set flyway.postgresql.transactional.lock=false. evidence from this workload on this clone."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "V2__idx.sql"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "pgairlockStatement/v1": "d701d6f95c24245e9dd2e64bc834eb65e64cea89acce40feeb1ed2eb05c73180"
+          }
+        }
+      ]
+    }
+  ]
+}

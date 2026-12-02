@@ -236,13 +236,25 @@ func TestSourceFacts_Invariants(t *testing.T) {
 	}
 }
 
-// Review of #297: the model adversary takes only a forward file; a migration
-// source with the adversary is refused instead of giving the model no SQL.
-func TestSourceWithAdversaryIsRefused(t *testing.T) {
+// #307: the model adversary takes only a forward file. A migration source with
+// the adversary on (a server with PGAIRLOCK_ADVERSARY) is rehearsed without it,
+// and the proof says so in not_checked; it is never refused.
+func TestSourceWithAdversaryIsSkipped(t *testing.T) {
 	res := loadFlyway(t, "cic", "")
-	o := Options{ChangeID: "CR-7", FixtureSeed: 42, Source: &res, Adversary: &AdversaryOptions{}}
+	o := Options{ChangeID: "CR-7", FixtureSeed: 42, Source: &res, Adversary: &AdversaryOptions{Label: "fake:openai/fake-1"}}
 	o.defaults()
-	if _, _, err := o.buildPlan(plan.Options{PublicSearchPath: true}); err == nil || !strings.Contains(err.Error(), "adversary") {
-		t.Fatalf("err = %v, want the adversary refused", err)
+	if _, _, err := o.buildPlan(plan.Options{PublicSearchPath: true}); err != nil {
+		t.Fatalf("source with the adversary on refused: %v", err)
+	}
+	if o.adversaryRuns() {
+		t.Fatal("the adversary would run on a migration source")
+	}
+	nc := o.adversaryNotChecked()
+	if nc == nil || !strings.Contains(nc.What, "adversary") || !strings.Contains(nc.Why, "migration source") {
+		t.Fatalf("not_checked %+v, want the skipped adversary explained", nc)
+	}
+	single := Options{Forward: File{Name: "V2__x.sql", SQL: "SELECT 1"}, Adversary: &AdversaryOptions{}}
+	if !single.adversaryRuns() || single.adversaryNotChecked() != nil {
+		t.Fatal("the adversary must still run on a single forward file")
 	}
 }

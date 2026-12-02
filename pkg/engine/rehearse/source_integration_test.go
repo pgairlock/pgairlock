@@ -131,3 +131,33 @@ func TestRehearseScript_BindingRefusesChangedScript(t *testing.T) {
 		t.Fatalf("changed script accepted: %v", err)
 	}
 }
+
+// #307: a server with the adversary on (PGAIRLOCK_ADVERSARY) rehearses a
+// migration source without it: no model call, the proof is written and its
+// not_checked says why; the adversary stays a manifest input.
+func TestRehearseScript_AdversarySkippedWithNotChecked(t *testing.T) {
+	model := &fakeModel{family: "openai", answer: `{"round":1,"runs":[],"rejected":[],"confidence":"low"}`}
+	o := scriptOptions(t, flywayScript(t, "cic", ""))
+	o.Adversary = &rehearse.AdversaryOptions{Model: model, Label: "fake:openai/fake-1"}
+	res, err := rehearse.Run(context.Background(), o)
+	if err != nil {
+		t.Fatalf("source rehearsal with the adversary on failed: %v", err)
+	}
+	if len(model.inputs) != 0 {
+		t.Fatal("the model was called for a migration source")
+	}
+	found := false
+	for _, nc := range res.Proof.NotChecked {
+		found = found || (strings.Contains(nc.What, "adversary") && strings.Contains(nc.Why, "migration source"))
+	}
+	if !found {
+		t.Fatalf("no not_checked entry for the skipped adversary: %+v", res.Proof.NotChecked)
+	}
+	inManifest := false
+	for _, r := range res.Manifest.Attacks {
+		inManifest = inManifest || r.ID == "adversary"
+	}
+	if !inManifest || res.Proof.Verdict != proof.VerdictRed {
+		t.Fatalf("adversary in manifest %v, verdict %s", inManifest, res.Proof.Verdict)
+	}
+}
