@@ -25,6 +25,11 @@ func (o Options) buildPlan(popts plan.Options) (plan.Plan, *plan.Plan, error) {
 		u := plan.BuildWith(parse.ParseFile(o.Undo.Name, o.Undo.SQL), popts)
 		return pl, &u, nil
 	}
+	if o.Adversary != nil {
+		// The adversary's input is built from the forward file only; until it
+		// takes a script with origins, the combination is refused (review of #297).
+		return plan.Plan{}, nil, errors.New("rehearse: the model adversary does not support a migration source yet; run without it")
+	}
 	if o.Forward != (File{}) || o.Undo != nil {
 		return plan.Plan{}, nil, errors.New("rehearse: a script (migration source) is rehearsed without a forward or undo file")
 	}

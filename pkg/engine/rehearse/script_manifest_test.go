@@ -235,3 +235,14 @@ func TestSourceFacts_Invariants(t *testing.T) {
 		})
 	}
 }
+
+// Review of #297: the model adversary takes only a forward file; a migration
+// source with the adversary is refused instead of giving the model no SQL.
+func TestSourceWithAdversaryIsRefused(t *testing.T) {
+	res := loadFlyway(t, "cic", "")
+	o := Options{ChangeID: "CR-7", FixtureSeed: 42, Source: &res, Adversary: &AdversaryOptions{}}
+	o.defaults()
+	if _, _, err := o.buildPlan(plan.Options{PublicSearchPath: true}); err == nil || !strings.Contains(err.Error(), "adversary") {
+		t.Fatalf("err = %v, want the adversary refused", err)
+	}
+}

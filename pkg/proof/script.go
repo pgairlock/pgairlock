@@ -261,5 +261,11 @@ func runnerCompletes(label string, ev []Observation) (red, amber []string) {
 		}
 		red = append(red, fmt.Sprintf("%s broken: %s (statement %s): %s", label, o.ID, o.Value, why))
 	}
-	return red, nil
+	// pgairlock never runs the tool's own runner, so completion is never
+	// observed: without a proven hang the invariant is unobserved, never held
+	// (review of #297).
+	if len(red) == 0 {
+		amber = append(amber, label+" unobserved: the tool's runner was not run, so its completion is not verified")
+	}
+	return red, amber
 }

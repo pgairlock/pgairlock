@@ -102,6 +102,17 @@ func TestRunnerHang_Red(t *testing.T) {
 	}
 }
 
+// Review of #297: tool_runner_completes without a hang observation is never held:
+// pgairlock does not run the tool's runner, so completion is never observed.
+func TestRunnerCompletesWithoutHangIsAmber(t *testing.T) {
+	f := SourceFact{Kind: FactUnreproduced, Name: "flyway.postgresql.transactional.lock", Migration: "2", Path: "V2__idx.sql", Detail: "lock"}
+	p := scriptProof()
+	addFact(&p, f, ObsSourceFact, InvToolRunnerCompletes, StatusHeld)
+	if v, reasons := Evaluate(p); v != VerdictAmber {
+		t.Errorf("held runner completion without evidence: %s %v, want amber", v, reasons)
+	}
+}
+
 // An unreproduced fact without a known outcome, and a fact of an unknown kind, are amber.
 func TestUnreproducedAndUnknownFacts_Amber(t *testing.T) {
 	for _, f := range []SourceFact{
