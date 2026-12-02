@@ -57,10 +57,10 @@ func TestManifest_DeclaredTransformations(t *testing.T) {
 	if len(m.ExpectedTransformations) != 1 || m.ExpectedTransformations[0] != decl[0] {
 		t.Fatalf("manifest declarations %+v, want %+v", m.ExpectedTransformations, decl)
 	}
-	if err := checkBinding(m, pl, nil, "g", decl, nil); err != nil {
+	if err := checkBinding(m, nil, pl, nil, "g", decl, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkBinding(m, pl, nil, "g", nil, nil); err == nil {
+	if err := checkBinding(m, nil, pl, nil, "g", nil, nil); err == nil {
 		t.Fatal("a bound manifest with other declarations must be refused")
 	}
 }
@@ -105,17 +105,17 @@ func TestManifest_DeclaredWorkload(t *testing.T) {
 		if mustSHA(t, buildManifest(Options{Workload: other}, pl, nil, "g", 170002, planned{})) == base {
 			t.Errorf("changing the workload %s did not change the manifest sha", name)
 		}
-		if err := checkBinding(m, pl, nil, "g", nil, other); err == nil {
+		if err := checkBinding(m, nil, pl, nil, "g", nil, other); err == nil {
 			t.Errorf("a bound manifest under another workload (%s) must be refused", name)
 		}
 	}
-	if err := checkBinding(m, pl, nil, "g", nil, wl); err != nil {
+	if err := checkBinding(m, nil, pl, nil, "g", nil, wl); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkBinding(m, pl, nil, "g", nil, nil); err == nil {
+	if err := checkBinding(m, nil, pl, nil, "g", nil, nil); err == nil {
 		t.Fatal("a bound manifest with a declared workload must be refused when none is configured")
 	}
-	if err := checkBinding(none, pl, nil, "g", nil, wl); err == nil {
+	if err := checkBinding(none, nil, pl, nil, "g", nil, wl); err == nil {
 		t.Fatal("a bound probes-only manifest must be refused when a workload is configured")
 	}
 }

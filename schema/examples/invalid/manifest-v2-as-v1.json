@@ -1,0 +1,146 @@
+{
+  "attack_params": {},
+  "attack_registry": [
+    {
+      "id": "ATK-001",
+      "version": "1"
+    },
+    {
+      "id": "ATK-003",
+      "version": "1"
+    },
+    {
+      "id": "ATK-004",
+      "version": "1"
+    },
+    {
+      "id": "ATK-005a",
+      "version": "1"
+    },
+    {
+      "id": "ATK-005b",
+      "version": "1"
+    }
+  ],
+  "attacks": [],
+  "budgets": {},
+  "concurrency": 1,
+  "engine_version": "0.2.0-dev",
+  "fixture_seed": 42,
+  "golden_schema_sha": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "qps": 200,
+  "rules": [
+    {
+      "id": "PGA001",
+      "version": "2"
+    },
+    {
+      "id": "PGA006",
+      "version": "2"
+    },
+    {
+      "id": "PGA007",
+      "version": "1"
+    },
+    {
+      "id": "PGA008",
+      "version": "1"
+    },
+    {
+      "id": "PGA009",
+      "version": "1"
+    },
+    {
+      "id": "PGA010",
+      "version": "1"
+    },
+    {
+      "id": "PGA011",
+      "version": "1"
+    }
+  ],
+  "schema": "pgairlock.manifest/v1",
+  "script_sha": "sha256:224e738daf20564829fd03a57349e018fdf814f172d759c82f590cf56eb159fd",
+  "segments": [
+    {
+      "batches": [
+        {
+          "issuer": "migration",
+          "sha": "sha256:4d95922c6bcd9502d26ff768d6c7c89b8c54509868686f4e257bf9c1ddfd1582",
+          "statements": [
+            {
+              "n": 1,
+              "origin": {
+                "line": 1,
+                "migration": "1",
+                "path": "V1__create_ledger.sql"
+              }
+            }
+          ]
+        }
+      ],
+      "savepoints": "none",
+      "tx": true
+    },
+    {
+      "batches": [
+        {
+          "issuer": "migration",
+          "sha": "sha256:d75b5cfa129a18452389163a0dc69bf973f840fd6912a499da5cbd43247a31ec",
+          "statements": [
+            {
+              "n": 2,
+              "origin": {
+                "line": 2,
+                "migration": "2",
+                "path": "V2__index_ledger.sql"
+              }
+            }
+          ]
+        }
+      ],
+      "savepoints": "none",
+      "tx": false
+    }
+  ],
+  "server_version_num": 170002,
+  "source": {
+    "config": {
+      "executeInTransaction": "true",
+      "group": "false",
+      "locations": "filesystem:.",
+      "mixed": "false",
+      "placeholderPrefix": "${",
+      "placeholderSuffix": "}",
+      "postgresql.transactional.lock": "true",
+      "table": "flyway_schema_history"
+    },
+    "facts": [
+      {
+        "detail": "Flyway holds pg_try_advisory_xact_lock in an open transaction on a second connection while this migration runs without a transaction; pgairlock does not reproduce that connection (statements that wait for older transactions, such as CREATE INDEX CONCURRENTLY, wait for it)",
+        "kind": "unreproduced",
+        "migration": "2",
+        "name": "flyway.postgresql.transactional.lock",
+        "path": "V2__index_ledger.sql"
+      }
+    ],
+    "files": [
+      {
+        "path": "V1__create_ledger.sql",
+        "sha": "sha256:04e84c8c5e23e84719891c92e949745343d530be1f51628747ad9a74326e20bb"
+      },
+      {
+        "path": "V2__index_ledger.sql",
+        "sha": "sha256:a3bbac735f7c635139a3f4ce2423f059c24bb3aa073fa7cee07a4547c86eb7e9"
+      }
+    ],
+    "pending": [
+      "1",
+      "2"
+    ],
+    "tool": "flyway",
+    "tool_version": "13.13.0",
+    "version_source": "flag"
+  },
+  "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+}

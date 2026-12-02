@@ -11,7 +11,7 @@ if [[ ! -f "$src/proof.v1.json" ]]; then
   exit 0
 fi
 mkdir -p "$here/src/schema" "$here/src/fixtures"
-for f in proof.v1.json observation.v1.json attack-params.v1.json change-request.v1.json envelope.v1.json manifest.v1.json; do
+for f in proof.v1.json observation.v1.json attack-params.v1.json change-request.v1.json envelope.v1.json manifest.v1.json proof.v2.json manifest.v2.json; do
   cp "$src/$f" "$here/src/schema/$f"
 done
 for v in red amber green; do

@@ -1,4 +1,4 @@
-// Package schema embeds the pgairlock v1 JSON Schemas and validates documents
+// Package schema embeds the pgairlock JSON Schemas (v1, and v2 of the manifest and proof) and validates documents
 // against them. The .json files in this directory are the public contract;
 // Go types in pkg/proof and internal/envelope mirror them.
 package schema
@@ -6,13 +6,14 @@ package schema
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-//go:embed *.v1.json
+//go:embed *.v1.json *.v2.json
 var files embed.FS
 
 //go:embed examples/*.json
@@ -34,9 +35,11 @@ var Names = []string{
 	"change-request.v1.json",
 	"envelope.v1.json",
 	"manifest.v1.json",
+	"manifest.v2.json",
 	"observation.v1.json",
 	"plan.v1.json",
 	"proof.v1.json",
+	"proof.v2.json",
 }
 
 var (
@@ -87,6 +90,20 @@ func Compile(name string) (*jsonschema.Schema, error) {
 		return nil, fmt.Errorf("schema: unknown schema %q", name)
 	}
 	return s, nil
+}
+
+// ProofSchemaFor returns the schema file of a proof document by its schema
+// constant: proof.v2.json for pgairlock.proof/v2 (an execution script read
+// from a migration tool), proof.v1.json otherwise (which then rejects any
+// other constant).
+func ProofSchemaFor(doc []byte) string {
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(doc, &head) == nil && head.Schema == "pgairlock.proof/v2" {
+		return "proof.v2.json"
+	}
+	return "proof.v1.json"
 }
 
 // Validate checks a JSON document against the named schema.

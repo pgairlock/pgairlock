@@ -83,7 +83,7 @@ func readProof(path string) (proof.Proof, error) {
 	if err != nil {
 		return proof.Proof{}, err
 	}
-	if err := schema.Validate("proof.v1.json", b); err != nil {
+	if err := schema.Validate(schema.ProofSchemaFor(b), b); err != nil {
 		return proof.Proof{}, fmt.Errorf("%s is not a valid proof: %v", path, err)
 	}
 	var p proof.Proof

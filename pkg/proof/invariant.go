@@ -46,6 +46,11 @@ var predicates = map[string]predicate{
 	// within the comparison model, and every touched table's data is restored.
 	"rollback_restores_schema": zeroCount("schema_diff_objects"),
 	"rollback_restores_data":   checksumsEqual(ObsRollbackChecksumReference, ObsRollbackChecksumRestored),
+	// Source facts of a script (script.go): declared and unreproduced facts are
+	// never verified by the rehearsal; a known runner hang is broken.
+	InvSourceDeclared:      unverifiedFact("declared by the user; the rehearsal does not verify it"),
+	InvSourceUnreproduced:  unverifiedFact("the tool does this and the rehearsal does not reproduce it"),
+	InvToolRunnerCompletes: runnerCompletes,
 }
 
 // dataPreserved holds when every table_checksum_before has the same sha as
@@ -93,6 +98,9 @@ var predicateTypes = map[string][]string{
 	"data_preserved":     {"table_checksum_before", "table_checksum_after"},
 	// Uncited rollback checksums of the subject count too, like data_preserved's.
 	"rollback_restores_data": {ObsRollbackChecksumReference, ObsRollbackChecksumRestored},
+	InvSourceDeclared:        {ObsSourceFact},
+	InvSourceUnreproduced:    {ObsSourceFact},
+	InvToolRunnerCompletes:   {ObsToolRunnerHang},
 }
 
 func ofType(ev []Observation, typ string) []Observation {

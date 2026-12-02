@@ -21,7 +21,19 @@ import (
 // struct, keyed "<Struct>.<json name>", with the reason as the value. An
 // entry that no longer matches a difference fails the test, so the list
 // cannot go stale. Keep it empty unless a difference is deliberate.
-var parityAllowlist = map[string]string{}
+var parityAllowlist = map[string]string{
+	// One Go type mirrors both versions of the proof and the manifest (v2: an
+	// execution script read from a migration tool); v1 writers leave the v2
+	// fields empty (omitempty) and v2 writers drop files (MarshalJSON).
+	"Change.files":        "v1 only: proof.v2 replaces change.files with the script",
+	"Change.script_sha":   "v2 only",
+	"Change.source":       "v2 only",
+	"Change.segments":     "v2 only",
+	"Manifest.files":      "v1 only: manifest.v2 replaces files with the script",
+	"Manifest.script_sha": "v2 only",
+	"Manifest.source":     "v2 only",
+	"Manifest.segments":   "v2 only",
+}
 
 // parityRoots maps each schema file to the Go type that mirrors its root.
 var parityRoots = []struct {
@@ -31,6 +43,8 @@ var parityRoots = []struct {
 	{"proof.v1.json", reflect.TypeFor[Proof]()},
 	{"observation.v1.json", reflect.TypeFor[Observation]()},
 	{"manifest.v1.json", reflect.TypeFor[Manifest]()},
+	{"proof.v2.json", reflect.TypeFor[Proof]()},
+	{"manifest.v2.json", reflect.TypeFor[Manifest]()},
 	{"change-request.v1.json", reflect.TypeFor[ChangeRequest]()},
 }
 

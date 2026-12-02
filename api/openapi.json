@@ -133,6 +133,21 @@
           "id": {
             "type": "string"
           },
+          "script_sha": {
+            "type": "string"
+          },
+          "segments": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptSegment"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
           "statements": {
             "items": {
               "$ref": "#/components/schemas/Statement"
@@ -1702,6 +1717,27 @@
         ],
         "type": "object"
       },
+      "Origin": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "migration": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "line",
+          "migration"
+        ],
+        "type": "object"
+      },
       "PatchChangeInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1985,6 +2021,75 @@
         ],
         "type": "object"
       },
+      "ScriptBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "statements": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptStatement"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "issuer",
+          "sha",
+          "statements"
+        ],
+        "type": "object"
+      },
+      "ScriptSegment": {
+        "additionalProperties": false,
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptBatch"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "savepoints": {
+            "type": "string"
+          },
+          "tx": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tx",
+          "savepoints",
+          "batches"
+        ],
+        "type": "object"
+      },
+      "ScriptStatement": {
+        "additionalProperties": false,
+        "properties": {
+          "n": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin"
+          }
+        },
+        "required": [
+          "n",
+          "origin"
+        ],
+        "type": "object"
+      },
       "SetBudgetInBody": {
         "additionalProperties": false,
         "properties": {
@@ -1996,6 +2101,108 @@
         },
         "required": [
           "budget_ms"
+        ],
+        "type": "object"
+      },
+      "Source": {
+        "additionalProperties": false,
+        "properties": {
+          "config": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "driver": {
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFact"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "pending": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "tool_version": {
+            "type": "string"
+          },
+          "version_source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "tool_version",
+          "version_source",
+          "config",
+          "files",
+          "pending",
+          "facts"
+        ],
+        "type": "object"
+      },
+      "SourceFact": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "migration": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "SourceFile": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "sha"
         ],
         "type": "object"
       },

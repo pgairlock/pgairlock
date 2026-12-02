@@ -1,0 +1,202 @@
+{
+  "schema": "pgairlock.proof/v2",
+  "proof_digest": "sha256:2a9ffede0be53f4afc1e052f99f448450ffcaa91d4b90fc8baa3ae9900303174",
+  "manifest_sha": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "label": "evidence from this workload on this clone",
+  "trials": [
+    {
+      "kind": "performance",
+      "clone": "pgairlock_clone_1",
+      "migration_completed": true,
+      "workload_sha": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "offered_qps": 200,
+      "completed_qps": 199,
+      "observation_ids": [
+        "O-1",
+        "O-2",
+        "O-91",
+        "O-92",
+        "O-93"
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-1",
+      "type": "probe_stall_ms",
+      "probe": "write",
+      "subject": "public.t",
+      "value": 40,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00Z",
+      "started_at": "2026-11-28T10:00:00.002Z",
+      "sha": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    {
+      "id": "O-2",
+      "type": "invalid_indexes_after_repair",
+      "subject": "public.t",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:05Z",
+      "started_at": "2026-11-28T10:00:05Z",
+      "sha": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    {
+      "id": "O-91",
+      "type": "migration_statements_planned",
+      "subject": "V2__idx.sql",
+      "value": 3,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:01Z",
+      "started_at": "2026-11-28T10:00:01Z",
+      "sha": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    {
+      "id": "O-92",
+      "type": "migration_statements_executed",
+      "subject": "V2__idx.sql",
+      "value": 3,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:01Z",
+      "started_at": "2026-11-28T10:00:01Z",
+      "sha": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    {
+      "id": "O-93",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 3,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:01Z",
+      "started_at": "2026-11-28T10:00:01Z",
+      "sha": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    {
+      "id": "O-94",
+      "type": "tool_runner_hang",
+      "subject": "flyway.postgresql.transactional.lock@2",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-11-28T10:00:00Z",
+      "started_at": "2026-11-28T10:00:00Z",
+      "sha": "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "write_stall_budget.public.t",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-1"
+      ]
+    },
+    {
+      "id": "tool_runner_completes.flyway.postgresql.transactional.lock@2",
+      "required": true,
+      "status": "broken",
+      "evidence": [
+        "O-94"
+      ]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "ATK-003",
+      "origin": "catalog",
+      "params": {
+        "cancel_after_ms": 50
+      },
+      "status": "held",
+      "invariant": "no_invalid_index.public.t",
+      "evidence": [
+        "O-2"
+      ],
+      "report": "Cancelled the build after 50 ms, expected an invalid index to be detected and repaired, got a valid index."
+    }
+  ],
+  "verdict": "red",
+  "warnings": [],
+  "not_checked": [],
+  "ai_notes": [],
+  "runs": [],
+  "change": {
+    "class": "expand",
+    "id": "CR-1",
+    "script_sha": "sha256:328e0487fb3b1d07c0ec2d3bffae8edb7abec4ee66374b15f5d13fc43999e1d7",
+    "source": {
+      "tool": "flyway",
+      "tool_version": "13.13.0",
+      "version_source": "flag",
+      "config": {
+        "postgresql.transactional.lock": "true"
+      },
+      "files": [
+        {
+          "path": "V2__idx.sql",
+          "sha": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "pending": [
+        "2"
+      ],
+      "facts": [
+        {
+          "kind": "unreproduced",
+          "name": "flyway.postgresql.transactional.lock",
+          "migration": "2",
+          "path": "V2__idx.sql",
+          "detail": "Flyway holds pg_try_advisory_xact_lock in an open transaction on a second connection while this migration runs without a transaction"
+        }
+      ]
+    },
+    "segments": [
+      {
+        "tx": false,
+        "savepoints": "none",
+        "batches": [
+          {
+            "issuer": "migration",
+            "sha": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "statements": [
+              {
+                "n": 1,
+                "origin": {
+                  "path": "V2__idx.sql",
+                  "line": 1,
+                  "migration": "2"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "statements": [
+      {
+        "one_way": false,
+        "file": "V2__idx.sql",
+        "n": 1,
+        "sql": "CREATE INDEX CONCURRENTLY i ON public.t (a)",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "operation": "create_index_concurrently",
+        "subjects": [
+          "public.t"
+        ],
+        "requires": [
+          "write_stall_budget",
+          "ATK-003"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "name": "V2__idx.sql",
+        "transactional": false,
+        "sha": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      }
+    ]
+  }
+}

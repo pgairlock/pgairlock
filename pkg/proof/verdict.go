@@ -174,15 +174,31 @@ func Evaluate(p Proof) (Verdict, []string) {
 			amber = append(amber, fmt.Sprintf("file name %s is not unique; statements naming it are ambiguous", name))
 		}
 	}
-	for _, st := range p.Change.Statements {
-		fs := files[st.File]
-		switch {
-		case st.File == "":
-			amber = append(amber, fmt.Sprintf("statement %d names no file", st.N))
-		case len(fs) == 0:
-			amber = append(amber, fmt.Sprintf("statement %d names unknown file %s", st.N, st.File))
+	// A script (v2) has no files: each statement is judged on the segment and
+	// batch it runs in, and every source fact must be covered by an invariant.
+	script := p.Change.Source != nil || p.Schema == SchemaProofV2
+	places := scriptPlaces(p.Change.Segments)
+	if script {
+		if p.Change.Source == nil {
+			amber = append(amber, "the proof of a script has no source")
 		}
-		r, a := concurrentGaps(st, fs)
+		amber = append(amber, factGaps(p.Change.Source, byID)...)
+	}
+	for _, st := range p.Change.Statements {
+		var r, a []string
+		if script {
+			r, a = scriptStatementGaps(st, places)
+		} else {
+			fs := files[st.File]
+			switch {
+			case st.File == "":
+				amber = append(amber, fmt.Sprintf("statement %d names no file", st.N))
+			case len(fs) == 0:
+				amber = append(amber, fmt.Sprintf("statement %d names unknown file %s", st.N, st.File))
+			}
+			tx := slices.ContainsFunc(fs, func(f ChangeFile) bool { return f.Transactional })
+			r, a = concurrentGaps(st, tx, "transactional file "+st.File)
+		}
 		red = append(red, r...)
 		amber = append(amber, a...)
 		amber = append(amber, lockCoverageGaps(mode, st, byID, p.Observations)...)
@@ -309,19 +325,18 @@ var concurrentForms = map[string]concurrentForm{
 	"refresh_materialized_view_concurrently": {"EXCLUSIVE", false},
 }
 
-// concurrentGaps checks a *_concurrently statement against its file and its
-// declared lock. A transactional file is red for every form that refuses a
-// transaction block, and for unknown forms (fail closed). A declared lock
-// that contradicts the form is red; UNKNOWN, or an unknown form whose lock
-// cannot be checked, is amber.
-func concurrentGaps(st Statement, fs []ChangeFile) (red, amber []string) {
+// concurrentGaps checks a *_concurrently statement against the transaction
+// it runs in (tx, described by where) and its declared lock. A transaction is
+// red for every form that refuses a transaction block, and for unknown forms
+// (fail closed). A declared lock that contradicts the form is red; UNKNOWN,
+// or an unknown form whose lock cannot be checked, is amber.
+func concurrentGaps(st Statement, tx bool, where string) (red, amber []string) {
 	if !strings.HasSuffix(st.Operation, "_concurrently") {
 		return nil, nil
 	}
 	form, known := concurrentForms[st.Operation]
-	tx := slices.ContainsFunc(fs, func(f ChangeFile) bool { return f.Transactional })
 	if tx && (!known || form.noTxBlock) {
-		red = append(red, fmt.Sprintf("statement %d: %s cannot run inside transactional file %s", st.N, st.Operation, st.File))
+		red = append(red, fmt.Sprintf("statement %d: %s cannot run inside %s", st.N, st.Operation, where))
 	}
 	switch {
 	case st.Lock == "UNKNOWN":
