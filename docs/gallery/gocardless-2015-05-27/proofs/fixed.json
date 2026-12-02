@@ -1,0 +1,724 @@
+{
+  "schema": "pgairlock.proof/v1",
+  "proof_digest": "sha256:d57f146d9c5593800fec22f58db80748e87f672e7c6a479300524ddf63667800",
+  "manifest_sha": "sha256:6cabd5254827d2c63bda2150e91f81d2fa22f14f5699868579d04941f0013365",
+  "label": "evidence from this workload on this clone",
+  "evaluation": "lock_wait/v1",
+  "change": {
+    "class": "one_way",
+    "id": "CR-1",
+    "files": [
+      {
+        "name": "V2__fixed.sql",
+        "transactional": false,
+        "sha": "sha256:e1cb92533b0496f53e3b4c01d6197e663ea050f007fff925716c0c524fcdddb4"
+      }
+    ],
+    "statements": [
+      {
+        "one_way": false,
+        "file": "V2__fixed.sql",
+        "n": 2,
+        "sql": "ALTER TABLE invoice_drafts DROP CONSTRAINT pro_invoices_customer_id_fkey",
+        "lock": "ACCESS EXCLUSIVE",
+        "operation": "drop_constraint",
+        "subjects": [
+          "public.invoice_drafts",
+          "public.customers"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "ATK-005a",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V2__fixed.sql",
+        "n": 3,
+        "sql": "ALTER TABLE invoice_drafts\n  ADD CONSTRAINT invoice_drafts_customer_id_fkey\n  FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID",
+        "lock": "SHARE ROW EXCLUSIVE",
+        "operation": "add_fk_not_valid",
+        "subjects": [
+          "public.invoice_drafts",
+          "public.customers"
+        ],
+        "requires": [
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      },
+      {
+        "one_way": false,
+        "file": "V2__fixed.sql",
+        "n": 4,
+        "sql": "ALTER TABLE invoice_drafts VALIDATE CONSTRAINT invoice_drafts_customer_id_fkey",
+        "lock": "SHARE UPDATE EXCLUSIVE",
+        "operation": "validate_constraint",
+        "subjects": [
+          "public.invoice_drafts",
+          "public.customers"
+        ],
+        "requires": [
+          "read_stall_budget",
+          "write_stall_budget",
+          "rows_preserved",
+          "data_preserved"
+        ]
+      }
+    ]
+  },
+  "trials": [
+    {
+      "kind": "performance",
+      "clone": "pgairlock_clone_cr1_perf_2",
+      "migration_completed": true,
+      "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380",
+      "offered_qps": 400,
+      "completed_qps": 403.66699168587286,
+      "observation_ids": [
+        "O-3",
+        "O-4",
+        "O-5",
+        "O-6",
+        "O-7",
+        "O-8",
+        "O-9",
+        "O-10",
+        "O-11",
+        "O-12",
+        "O-13",
+        "O-14",
+        "O-15",
+        "O-16",
+        "O-17",
+        "O-18",
+        "O-19"
+      ]
+    },
+    {
+      "kind": "correctness",
+      "clone": "pgairlock_clone_cr1_corr_3",
+      "migration_completed": true,
+      "fixture_seed": 0,
+      "observation_ids": [
+        "O-20",
+        "O-21",
+        "O-22",
+        "O-23",
+        "O-24",
+        "O-25",
+        "O-26",
+        "O-27",
+        "O-28",
+        "O-29",
+        "O-30",
+        "O-31",
+        "O-32"
+      ]
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-1",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr1_path_1",
+      "value": 35.467,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.401058Z",
+      "started_at": "2026-12-02T12:52:19.401058Z",
+      "sha": "sha256:9587247c9390604f47585bdef2b7e542c66ea0e16624207ab15b785247982626"
+    },
+    {
+      "id": "O-2",
+      "type": "search_path_schemas",
+      "subject": "{public}",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.425815Z",
+      "started_at": "2026-12-02T12:52:19.425815Z",
+      "sha": "sha256:1aa4e4078a74ec918eef4d54d4c9ca21c886c95e120017cee1a6bd30e1596247"
+    },
+    {
+      "id": "O-3",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr1_perf_2",
+      "value": 32.141,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.461899Z",
+      "started_at": "2026-12-02T12:52:19.461899Z",
+      "sha": "sha256:0e642880a889c5a5edff0c72564e1d9a3a614a509dd6a230ccd4eea8b7e59625"
+    },
+    {
+      "id": "O-4",
+      "type": "migration_statements_planned",
+      "subject": "V2__fixed.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.998723Z",
+      "started_at": "2026-12-02T12:52:19.998723Z",
+      "sha": "sha256:355c44c25c9f0524460ab16811f3f72ef0cc892b364204519ada09750871e430"
+    },
+    {
+      "id": "O-5",
+      "type": "migration_statements_executed",
+      "subject": "V2__fixed.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.998723Z",
+      "started_at": "2026-12-02T12:52:19.998723Z",
+      "sha": "sha256:25da5dde440d3aee381822431983fb22ea479ede6734bf258b5b4fcaa4d107f9"
+    },
+    {
+      "id": "O-6",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.998723Z",
+      "started_at": "2026-12-02T12:52:19.998723Z",
+      "sha": "sha256:18e6024f0475f03452bdbab2af3008a6c91f337af17b4db05b53b2e878a9845c"
+    },
+    {
+      "id": "O-7",
+      "type": "migration_ms",
+      "subject": "V2__fixed.sql",
+      "value": 3.485,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.998723Z",
+      "started_at": "2026-12-02T12:52:19.998723Z",
+      "sha": "sha256:e1cb92533b0496f53e3b4c01d6197e663ea050f007fff925716c0c524fcdddb4"
+    },
+    {
+      "id": "O-8",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.invoice_drafts",
+      "value": 0.725,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.002605Z",
+      "started_at": "2026-12-02T12:52:20.002844Z",
+      "sha": "sha256:e2fb53a9b3104afcd164ac19e940ba8d5bd6a3957121f2500e475577fcdf8cee"
+    },
+    {
+      "id": "O-9",
+      "type": "probe_lock_wait_ms",
+      "probe": "read",
+      "subject": "public.invoice_drafts",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.982707Z",
+      "started_at": "2026-12-02T12:52:19.982707Z",
+      "sha": "sha256:8eb64312dd2d9bc2c8514dacba53b1dab6a50cdd15df3a6b4efdd37a5476eff7",
+      "lower_bound_ms": 0,
+      "upper_bound_ms": 0.998,
+      "cumulative_ms": 0,
+      "poll_ms": {
+        "median": 5.017,
+        "max": 5.731
+      },
+      "coverage": "complete"
+    },
+    {
+      "id": "O-10",
+      "type": "probe_stall_ms",
+      "probe": "write",
+      "subject": "public.invoice_drafts",
+      "value": 0.729,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.002598Z",
+      "started_at": "2026-12-02T12:52:20.002839Z",
+      "sha": "sha256:6e24e7f0bdad1865e26ca6dfe61a53f32fd9e7916b845eb9fa3301f2b8d1dac5"
+    },
+    {
+      "id": "O-11",
+      "type": "probe_lock_wait_ms",
+      "probe": "write",
+      "subject": "public.invoice_drafts",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.982703Z",
+      "started_at": "2026-12-02T12:52:19.982703Z",
+      "sha": "sha256:dcede17b877089e3c319b0788b464f216a5b2f12c077a036aff8434a675e73b9",
+      "lower_bound_ms": 0,
+      "upper_bound_ms": 1.001,
+      "cumulative_ms": 0,
+      "poll_ms": {
+        "median": 5.017,
+        "max": 5.731
+      },
+      "coverage": "complete"
+    },
+    {
+      "id": "O-12",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.customers",
+      "value": 0.695,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.002634Z",
+      "started_at": "2026-12-02T12:52:20.002847Z",
+      "sha": "sha256:03277e06813aa667c8557cadaf5d49a1263226b8949911ca5d0b349ae2f4ed94"
+    },
+    {
+      "id": "O-13",
+      "type": "probe_lock_wait_ms",
+      "probe": "read",
+      "subject": "public.customers",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.982695Z",
+      "started_at": "2026-12-02T12:52:19.982695Z",
+      "sha": "sha256:7d43adcc2aa856e5a2d66d4ee8b415ae54c4b51fec5e71fcedf515a33ec6bc47",
+      "lower_bound_ms": 0,
+      "upper_bound_ms": 1.039,
+      "cumulative_ms": 0,
+      "poll_ms": {
+        "median": 5.017,
+        "max": 5.731
+      },
+      "coverage": "complete"
+    },
+    {
+      "id": "O-14",
+      "type": "probe_stall_ms",
+      "probe": "write",
+      "subject": "public.customers",
+      "value": 0.703,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.002629Z",
+      "started_at": "2026-12-02T12:52:20.002836Z",
+      "sha": "sha256:2e040ae91033e227c126e3b85fc5bb9c8eb8a84b1aaeab3b9934ef68baba3913"
+    },
+    {
+      "id": "O-15",
+      "type": "probe_lock_wait_ms",
+      "probe": "write",
+      "subject": "public.customers",
+      "value": 0,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.982691Z",
+      "started_at": "2026-12-02T12:52:19.982691Z",
+      "sha": "sha256:1fd8bbb12485798273511e17af85ca5e069059fcc1dc25a48b4ca993cd6e5d8b",
+      "lower_bound_ms": 0,
+      "upper_bound_ms": 1.008,
+      "cumulative_ms": 0,
+      "poll_ms": {
+        "median": 5.017,
+        "max": 5.731
+      },
+      "coverage": "complete"
+    },
+    {
+      "id": "O-16",
+      "type": "lab_noise_ms",
+      "subject": "lab",
+      "value": 0.968,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:19.492591Z",
+      "started_at": "2026-12-02T12:52:19.492591Z",
+      "sha": "sha256:48f1e05f865a7c11d35da12f2a7fc58c9592288ec38af5adb4281b0d14db903d"
+    },
+    {
+      "id": "O-17",
+      "type": "workload_kind",
+      "subject": "probes",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.499682Z",
+      "started_at": "2026-12-02T12:52:20.499682Z",
+      "sha": "sha256:67359a5579d6085eef958ad48f0b5faa572523d1c5675a05baedb0f6e336549f"
+    },
+    {
+      "id": "O-18",
+      "type": "probe_offered_qps",
+      "subject": "probes",
+      "value": 400,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.499682Z",
+      "started_at": "2026-12-02T12:52:20.499682Z",
+      "sha": "sha256:67359a5579d6085eef958ad48f0b5faa572523d1c5675a05baedb0f6e336549f"
+    },
+    {
+      "id": "O-19",
+      "type": "probe_completed_qps",
+      "subject": "probes",
+      "value": 403.66699168587286,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.499682Z",
+      "started_at": "2026-12-02T12:52:20.499682Z",
+      "sha": "sha256:67359a5579d6085eef958ad48f0b5faa572523d1c5675a05baedb0f6e336549f"
+    },
+    {
+      "id": "O-20",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr1_corr_3",
+      "value": 36.05,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.556161Z",
+      "started_at": "2026-12-02T12:52:20.556161Z",
+      "sha": "sha256:ca9441f0ea08a78844952eca4aedac2eac3349fbba06ff17e2c99458b18ae5cb"
+    },
+    {
+      "id": "O-21",
+      "type": "migration_statements_planned",
+      "subject": "V2__fixed.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.594739Z",
+      "started_at": "2026-12-02T12:52:20.594739Z",
+      "sha": "sha256:355c44c25c9f0524460ab16811f3f72ef0cc892b364204519ada09750871e430"
+    },
+    {
+      "id": "O-22",
+      "type": "migration_statements_executed",
+      "subject": "V2__fixed.sql",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.594739Z",
+      "started_at": "2026-12-02T12:52:20.594739Z",
+      "sha": "sha256:25da5dde440d3aee381822431983fb22ea479ede6734bf258b5b4fcaa4d107f9"
+    },
+    {
+      "id": "O-23",
+      "type": "migration_final_sqlstate",
+      "subject": "00000",
+      "value": 4,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.594739Z",
+      "started_at": "2026-12-02T12:52:20.594739Z",
+      "sha": "sha256:18e6024f0475f03452bdbab2af3008a6c91f337af17b4db05b53b2e878a9845c"
+    },
+    {
+      "id": "O-24",
+      "type": "migration_ms",
+      "subject": "V2__fixed.sql",
+      "value": 3.122,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.594739Z",
+      "started_at": "2026-12-02T12:52:20.594739Z",
+      "sha": "sha256:e1cb92533b0496f53e3b4c01d6197e663ea050f007fff925716c0c524fcdddb4"
+    },
+    {
+      "id": "O-25",
+      "type": "row_count_before",
+      "subject": "public.invoice_drafts",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.59476Z",
+      "started_at": "2026-12-02T12:52:20.59476Z",
+      "sha": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "id": "O-26",
+      "type": "row_count_after",
+      "subject": "public.invoice_drafts",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.59476Z",
+      "started_at": "2026-12-02T12:52:20.59476Z",
+      "sha": "sha256:6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "id": "O-27",
+      "type": "table_checksum_before",
+      "subject": "public.invoice_drafts",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.59476Z",
+      "started_at": "2026-12-02T12:52:20.59476Z",
+      "sha": "sha256:621177590344802cd1d2539fb6ffd104a05912b98643d641b6ee4ae1998382ef"
+    },
+    {
+      "id": "O-28",
+      "type": "table_checksum_after",
+      "subject": "public.invoice_drafts",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.59476Z",
+      "started_at": "2026-12-02T12:52:20.59476Z",
+      "sha": "sha256:621177590344802cd1d2539fb6ffd104a05912b98643d641b6ee4ae1998382ef"
+    },
+    {
+      "id": "O-29",
+      "type": "row_count_before",
+      "subject": "public.customers",
+      "value": 100001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.596559Z",
+      "started_at": "2026-12-02T12:52:20.596559Z",
+      "sha": "sha256:97c489b6c1231ecd9fac99df40e60cec000a70a057d5971fb520c578da8e8841"
+    },
+    {
+      "id": "O-30",
+      "type": "row_count_after",
+      "subject": "public.customers",
+      "value": 100001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.596559Z",
+      "started_at": "2026-12-02T12:52:20.596559Z",
+      "sha": "sha256:97c489b6c1231ecd9fac99df40e60cec000a70a057d5971fb520c578da8e8841"
+    },
+    {
+      "id": "O-31",
+      "type": "table_checksum_before",
+      "subject": "public.customers",
+      "value": 100001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.596559Z",
+      "started_at": "2026-12-02T12:52:20.596559Z",
+      "sha": "sha256:8c793422b86bb09c2c7e5ec0f639b5fcb5f37f2df5205f75812bcda0ad749497"
+    },
+    {
+      "id": "O-32",
+      "type": "table_checksum_after",
+      "subject": "public.customers",
+      "value": 100001,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:20.596559Z",
+      "started_at": "2026-12-02T12:52:20.596559Z",
+      "sha": "sha256:8c793422b86bb09c2c7e5ec0f639b5fcb5f37f2df5205f75812bcda0ad749497"
+    },
+    {
+      "id": "O-33",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr1_atk005a_4",
+      "value": 33.588,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:21.030045Z",
+      "started_at": "2026-12-02T12:52:21.030045Z",
+      "sha": "sha256:b05685c7b4087bda47d6063c99b5fd903e6e1403b63392b86e302960f610b0f2"
+    },
+    {
+      "id": "O-34",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.invoice_drafts",
+      "value": 44.102,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:21.057497Z",
+      "started_at": "2026-12-02T12:52:21.057629Z",
+      "sha": "sha256:2a483e26b65b67eaa2bc00df79f108783d5ebff69373abca3c1ad0a6d4aed266"
+    },
+    {
+      "id": "O-35",
+      "type": "probe_lock_wait_ms",
+      "probe": "read",
+      "subject": "public.invoice_drafts",
+      "value": 42.073,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:21.057629Z",
+      "started_at": "2026-12-02T12:52:21.057629Z",
+      "sha": "sha256:10466d3877088291b30bb9de336c25282209ac8c0045cfde69a9c66e4fc49dc1",
+      "lower_bound_ms": 42.073,
+      "upper_bound_ms": 43.918,
+      "cumulative_ms": 42.073,
+      "poll_ms": {
+        "median": 4.997,
+        "max": 7.211
+      },
+      "coverage": "complete",
+      "wait_event": "relation",
+      "blockers": [
+        44045
+      ]
+    },
+    {
+      "id": "O-36",
+      "type": "convoy_materialized",
+      "subject": "public.invoice_drafts",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:21.050048Z",
+      "started_at": "2026-12-02T12:52:21.050048Z",
+      "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
+    },
+    {
+      "id": "O-37",
+      "type": "clone_created_ms",
+      "subject": "pgairlock_clone_cr1_atk005a_5",
+      "value": 34.393,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:26.10799Z",
+      "started_at": "2026-12-02T12:52:26.10799Z",
+      "sha": "sha256:57f21473bc1b515b4c923a173ac4313a47a99deb50fb2b31137897f6e7c7331d"
+    },
+    {
+      "id": "O-38",
+      "type": "probe_stall_ms",
+      "probe": "read",
+      "subject": "public.customers",
+      "value": 45.061,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:26.13654Z",
+      "started_at": "2026-12-02T12:52:26.136558Z",
+      "sha": "sha256:894de86975620fd44a6c60802fe70c8c098cde181e1eeb33b9be89fce84e2b09"
+    },
+    {
+      "id": "O-39",
+      "type": "probe_lock_wait_ms",
+      "probe": "read",
+      "subject": "public.customers",
+      "value": 42.913,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:26.136558Z",
+      "started_at": "2026-12-02T12:52:26.136558Z",
+      "sha": "sha256:55edd842e7a3f3ecc55f8e746260a121d3974e6d4fef8b717a9b1bd582e36b04",
+      "lower_bound_ms": 42.913,
+      "upper_bound_ms": 44.932,
+      "cumulative_ms": 42.913,
+      "poll_ms": {
+        "median": 4.997,
+        "max": 5.873
+      },
+      "coverage": "complete",
+      "wait_event": "relation",
+      "blockers": [
+        44056
+      ]
+    },
+    {
+      "id": "O-40",
+      "type": "convoy_materialized",
+      "subject": "public.customers",
+      "value": 1,
+      "lower_bound": false,
+      "scheduled_at": "2026-12-02T12:52:26.130203Z",
+      "started_at": "2026-12-02T12:52:26.130203Z",
+      "sha": "sha256:d286ac375c7cac22e1fed0a2d6bd0f3ad031b4b0b6860254a9245a2218235a24"
+    }
+  ],
+  "invariants": [
+    {
+      "id": "read_stall_budget.public.invoice_drafts",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-8",
+        "O-9"
+      ]
+    },
+    {
+      "id": "read_stall_budget.public.customers",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-12",
+        "O-13"
+      ]
+    },
+    {
+      "id": "write_stall_budget.public.invoice_drafts",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-10",
+        "O-11"
+      ]
+    },
+    {
+      "id": "write_stall_budget.public.customers",
+      "required": true,
+      "budget_ms": 200,
+      "status": "held",
+      "evidence": [
+        "O-14",
+        "O-15"
+      ]
+    },
+    {
+      "id": "rows_preserved.public.invoice_drafts",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-25",
+        "O-26"
+      ]
+    },
+    {
+      "id": "rows_preserved.public.customers",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-29",
+        "O-30"
+      ]
+    },
+    {
+      "id": "data_preserved.public.invoice_drafts",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-27",
+        "O-28"
+      ]
+    },
+    {
+      "id": "data_preserved.public.customers",
+      "required": true,
+      "status": "held",
+      "evidence": [
+        "O-31",
+        "O-32"
+      ]
+    }
+  ],
+  "attacks": [
+    {
+      "id": "ATK-005a",
+      "origin": "catalog",
+      "params": {
+        "hold_ms": 5000,
+        "table": "public.invoice_drafts"
+      },
+      "status": "held",
+      "invariant": "read_stall_budget.public.invoice_drafts",
+      "evidence": [
+        "O-34",
+        "O-35",
+        "O-36"
+      ],
+      "report": "Tried a 5000 ms reader on public.invoice_drafts, expected reads to wait on locks at most 200 ms and the DDL to commit or give up with 55P03, got read stall 42 ms within the 200 ms budget (read lock wait ≥ 42 ms, judged held; total read latency 44 ms; DDL failed with 55P03)."
+    },
+    {
+      "id": "ATK-005a",
+      "origin": "catalog",
+      "params": {
+        "hold_ms": 5000,
+        "table": "public.customers"
+      },
+      "status": "held",
+      "invariant": "read_stall_budget.public.customers",
+      "evidence": [
+        "O-38",
+        "O-39",
+        "O-40"
+      ],
+      "report": "Tried a 5000 ms reader on public.customers, expected reads to wait on locks at most 200 ms and the DDL to commit or give up with 55P03, got read stall 43 ms within the 200 ms budget (read lock wait ≥ 43 ms, judged held; total read latency 45 ms; DDL failed with 55P03)."
+    }
+  ],
+  "verdict": "green",
+  "warnings": [],
+  "not_checked": [
+    {
+      "what": "application workload replay (not run in v0.1)",
+      "why": "the measured workload is the read and write probe series the stall budgets are defined over; informational, it does not change the verdict"
+    },
+    {
+      "what": "declared column_dropped transformations",
+      "why": "column_dropped declarations are not supported yet; every dropped column breaks data_preserved"
+    },
+    {
+      "what": "stall causes other than heavyweight-lock waits",
+      "why": "stall budgets judge the probe backends' observed heavyweight-lock waits (evaluation lock_wait/v1); LWLock waits, buffer pins, I/O, CPU, client and network delay show only in probe_stall_ms, and lock waits shorter than the sampler resolution are not seen"
+    }
+  ],
+  "ai_notes": [],
+  "runs": []
+}
