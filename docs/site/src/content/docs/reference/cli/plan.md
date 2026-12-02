@@ -17,7 +17,7 @@ transaction, or none), batches and each statement's file, line and migration.
 Usage:
 
 ```sh
-pgairlock plan (FILE | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V]) [flags]
+pgairlock plan (FILE | --from TOOL --dir DIR [--pending all|after:<id>|history] [--tool-version V]) [flags]
 ```
 
 Flags:
@@ -27,7 +27,10 @@ Flags:
 | `--dir` | `string` |  | with --from: the tool's migrations directory |
 | `--from` | `string` |  | read the migrations in this tool's layout from --dir instead of single files (supported: drizzle, flyway, prisma) |
 | `--json` | `bool` | `false` | print the JSON envelope |
-| `--pending` | `string` | `all` | with --from: the pending migrations: all, or after:&lt;id&gt; |
+| `--lab-dsn` | `string` |  | with --pending history: lab admin DSN, maintenance database postgres on 127.0.0.1/localhost (default $PGAIRLOCK_LAB_DSN); the history table is read from a disposable clone of the lab template, never from another database |
+| `--lab-port` | `int` | `0` | with --pending history: allowed lab port (default $PGAIRLOCK_LAB_PORT or 55432) |
+| `--pending` | `string` | `all` | with --from: the pending migrations: all, after:&lt;id&gt;, or history (those the tool's history table does not record as applied, read from a disposable clone of the lab template: needs the lab) |
 | `--prisma-parse` | `string` |  | with --from prisma: declare how Prisma's parser treats a file outside pgairlock's support boundary: split or whole (a declared fact: the proof is at best amber) |
+| `--template` | `string` |  | with --pending history: lab template whose history table is read (default $PGAIRLOCK_TEMPLATE or pgairlock_golden) |
 | `--tool-version` | `string` |  | with --from: the version of the tool that runs the migrations (for example 13.13.0; for drizzle, the drizzle-orm version) |
 

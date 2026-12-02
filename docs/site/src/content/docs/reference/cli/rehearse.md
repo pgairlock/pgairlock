@@ -14,7 +14,7 @@ Rehearse a migration on clones of the lab template and write the Change Proof
 Usage:
 
 ```sh
-pgairlock rehearse (--file V.sql [--undo U.sql] | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V]) [--workload workload.yaml] [--out proof.json] [flags]
+pgairlock rehearse (--file V.sql [--undo U.sql] | --from TOOL --dir DIR [--pending all|after:<id>|history] [--tool-version V]) [--workload workload.yaml] [--out proof.json] [flags]
 ```
 
 Flags:
@@ -32,7 +32,7 @@ Flags:
 | `--lab-dsn` | `string` |  | lab admin DSN: maintenance database postgres on 127.0.0.1/localhost (default $PGAIRLOCK_LAB_DSN) |
 | `--lab-port` | `int` | `0` | allowed lab port (default $PGAIRLOCK_LAB_PORT or 55432) |
 | `--out` | `string` |  | write the proof JSON to this file (default: stdout) |
-| `--pending` | `string` | `all` | with --from: the pending migrations: all, or after:&lt;id&gt; |
+| `--pending` | `string` | `all` | with --from: the pending migrations: all, after:&lt;id&gt;, or history (those the tool's history table does not record as applied, read from a disposable clone of the lab template: needs the lab) |
 | `--pg-version` | `int` | `0` | expected Postgres major version of the lab (0: any) |
 | `--prisma-parse` | `string` |  | with --from prisma: declare how Prisma's parser treats a file outside pgairlock's support boundary: split or whole (a declared fact: the proof is at best amber) |
 | `--queries` | `string` |  | previous-version query catalog directory for ATK-001 (default $PGAIRLOCK_QUERIES) |

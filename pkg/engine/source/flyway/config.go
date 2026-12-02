@@ -71,6 +71,7 @@ func loadConfig(opts source.Options) (config, string, error) {
 		return c, "", source.Errorf(rel, 0, "read: %v", err)
 	}
 	var schemas string
+	var schemasErr error // set when flyway.schemas is configured
 	for n, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' || line[0] == '!' {
@@ -131,10 +132,11 @@ func loadConfig(opts source.Options) (config, string, error) {
 			c.defaultSchema = v
 		case key == "schemas":
 			schemas = v
+			schemasErr = bad("lists a schema other than the default schema; Flyway's preflight checks it and pgairlock does not model that, so --pending history is refused with it")
 			if strings.Contains(v, ",") && c.historySetting == nil {
 				// Flyway's preflight checks every listed schema for a history table and
 				// emptiness; only one is modelled (review of #305).
-				c.historySetting = bad("several schemas are not modelled; --pending history is refused with them")
+				schemasErr = bad("several schemas are not modelled; --pending history is refused with them")
 			}
 		case key == "table":
 			c.table = v
@@ -142,6 +144,17 @@ func loadConfig(opts source.Options) (config, string, error) {
 	}
 	if c.prefix == "" || c.suffix == "" {
 		return c, "", source.Errorf(rel, 0, "empty placeholder prefix or suffix")
+	}
+	// Review of #305: Flyway checks every configured schema; only the default
+	// schema is read, so a schemas list that is not exactly it is refused for history.
+	if schemas != "" && c.historySetting == nil {
+		def := c.defaultSchema
+		if def == "" {
+			def = strings.TrimSpace(strings.Split(schemas, ",")[0])
+		}
+		if strings.Contains(schemas, ",") || strings.TrimSpace(schemas) != def {
+			c.historySetting = schemasErr
+		}
 	}
 	if c.defaultSchema == "" && schemas != "" { // ParsingContext.populate: defaultSchema, else schemas[0]
 		c.defaultSchema = strings.TrimSpace(strings.Split(schemas, ",")[0])

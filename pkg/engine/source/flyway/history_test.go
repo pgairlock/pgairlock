@@ -223,4 +223,13 @@ func TestFlywayHistory_RefusesValidationSettings(t *testing.T) {
 	}
 	_, err := loadHistory(t, dir, applied(rowV1))
 	wantSemanticsError(t, err, "flyway.conf", "several schemas")
+	// Review of #305: a configured schema other than the default schema is not checked either.
+	dir = historyDir(t, "id")
+	conf = filepath.Join(dir, "flyway.conf")
+	old, _ = os.ReadFile(conf)
+	if err := os.WriteFile(conf, append(old, []byte("flyway.defaultSchema=public\nflyway.schemas=tenant\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = loadHistory(t, dir, applied(rowV1))
+	wantSemanticsError(t, err, "flyway.conf", "schemas")
 }
