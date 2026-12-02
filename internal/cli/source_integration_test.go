@@ -49,12 +49,12 @@ func sourceLab(t *testing.T) (map[string]string, string) {
 // rehearseSource runs `pgairlock rehearse --from flyway … --json --out` through
 // the CLI entry, checks the exit code and returns the envelope data and the
 // written proof, which must be a schema-valid v2 proof.
-func rehearseSource(t *testing.T, env map[string]string, cfg, dir string, wantCode int) (map[string]any, proof.Proof) {
+func rehearseSource(t *testing.T, env map[string]string, cfg, dir string, wantCode int, extra ...string) (map[string]any, proof.Proof) {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "proof.json")
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), []string{"rehearse", "--from", "flyway", "--dir", dir, "--tool-version", "13.13.0", "--json",
-		"--out", out, "--lab-config", cfg, "--hold-ms", "1500"},
+	code := Run(context.Background(), append([]string{"rehearse", "--from", "flyway", "--dir", dir, "--tool-version", "13.13.0", "--json",
+		"--out", out, "--lab-config", cfg, "--hold-ms", "1500"}, extra...),
 		Deps{Stdout: &stdout, Stderr: &stderr, OSUser: "op", Getenv: func(k string) string { return env[k] }})
 	if code != wantCode {
 		t.Fatalf("exit %d, want %d\n%s\n%s", code, wantCode, stdout.String(), stderr.String())

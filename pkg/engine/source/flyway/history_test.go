@@ -1,0 +1,167 @@
+package flyway
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/pgairlock/pgairlock/pkg/engine/source"
+)
+
+// The checksums below were read from flyway_schema_history after
+// `flyway migrate` with Flyway 13.13.0 (flyway/flyway:13.13.0 image, lab
+// Postgres) on exactly these files, with placeholders.col=id.
+const (
+	v1SQL   = "CREATE TABLE t1 (id int);\n"
+	v2SQL   = "CREATE TABLE t2 (id int);\r\n-- comment ä\n"
+	viewSQL = "\uFEFFCREATE VIEW v1 AS\r\nSELECT ${col} AS c\r\n  FROM t1;\n\n"
+
+	v1Sum      int32 = -1030005526
+	v2Sum      int32 = 53680981
+	viewSum    int32 = -148026107 // after placeholder replacement (the checksum Flyway records)
+	viewRawSum int32 = 788172887  // the file as written (Flyway's "equivalent" checksum)
+)
+
+func TestFlywayChecksum_MatchesFlyway(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want int32
+	}{{v1SQL, v1Sum}, {v2SQL, v2Sum}, {viewSQL, viewRawSum}, {strings.ReplaceAll(viewSQL, "${col}", "id"), viewSum}} {
+		if got := checksum(c.text); got != c.want {
+			t.Errorf("checksum(%q) = %d, want %d (Flyway 13.13.0)", c.text, got, c.want)
+		}
+	}
+}
+
+// historyDir writes V1, V2 and R__view with flyway.placeholders.col=col.
+func historyDir(t *testing.T, col string, extra ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, dir, "flyway.conf", "flyway.locations=filesystem:sql\nflyway.placeholders.col="+col+"\n")
+	write(t, dir, "sql/V1__one.sql", v1SQL)
+	write(t, dir, "sql/V2__two.sql", v2SQL)
+	write(t, dir, "sql/R__view.sql", viewSQL)
+	for i := 0; i+1 < len(extra); i += 2 {
+		write(t, dir, extra[i], extra[i+1])
+	}
+	return dir
+}
+
+func sum(v int32) *int32 { return &v }
+
+func applied(rows ...source.FlywayApplied) *source.History {
+	for i := range rows {
+		rows[i].InstalledRank = i + 1
+		if rows[i].Type == "" {
+			rows[i].Type = "SQL"
+		}
+	}
+	return &source.History{Flyway: rows}
+}
+
+var (
+	rowV1   = source.FlywayApplied{Version: "1", Description: "one", Script: "V1__one.sql", Checksum: sum(v1Sum), Success: true}
+	rowV2   = source.FlywayApplied{Version: "2", Description: "two", Script: "V2__two.sql", Checksum: sum(v2Sum), Success: true}
+	rowView = source.FlywayApplied{Description: "view", Script: "R__view.sql", Checksum: sum(viewSum), Success: true}
+)
+
+func loadHistory(t *testing.T, dir string, h *source.History) (source.Result, error) {
+	t.Helper()
+	return Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0", Pending: source.Pending{History: true, Applied: h}})
+}
+
+func wantPending(t *testing.T, dir string, h *source.History, want ...string) source.Result {
+	t.Helper()
+	r, err := loadHistory(t, dir, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r.Source.Pending, want) && (len(want) > 0 || len(r.Source.Pending) > 0) {
+		t.Errorf("pending %v, want %v", r.Source.Pending, want)
+	}
+	return r
+}
+
+func TestFlywayHistory_OnlyNewerVersions(t *testing.T) {
+	dir := historyDir(t, "id")
+	r := wantPending(t, dir, applied(rowV1), "2", "R:view")
+	wantShape(t, r, "tx sql/V2__two.sql:1", "tx sql/R__view.sql:1")
+	if r.Source.Config["pending"] != "history" || r.Source.Config["history.table"] != "public.flyway_schema_history" {
+		t.Errorf("config %v", r.Source.Config)
+	}
+	wantPending(t, dir, applied(rowV1, rowV2, rowView))
+	// A missing history table: nothing is applied.
+	wantPending(t, dir, &source.History{Missing: true}, "1", "2", "R:view")
+}
+
+// Repeatables are pending when the latest applied row's checksum matches
+// neither the placeholder-replaced nor the raw checksum (verified with
+// Flyway 13.13.0 `info`: Outdated + Pending after a placeholder change).
+func TestFlywayHistory_RepeatableChecksum(t *testing.T) {
+	dir := historyDir(t, "id")
+	raw := rowView
+	raw.Checksum = sum(viewRawSum)
+	wantPending(t, dir, applied(rowV1, rowV2, raw))
+	stale := rowView
+	stale.Checksum = sum(1)
+	wantPending(t, dir, applied(rowV1, rowV2, rowView, stale), "R:view") // the latest row decides
+	wantPending(t, dir, applied(rowV1, rowV2, stale, rowView))
+	wantPending(t, historyDir(t, "1"), applied(rowV1, rowV2, rowView), "R:view")
+}
+
+// A failed row blocks, as Flyway's validation does ("Detected failed migration").
+func TestFlywayHistory_FailedRowBlocks(t *testing.T) {
+	dir := historyDir(t, "id")
+	failed := rowV2
+	failed.Success = false
+	_, err := loadHistory(t, dir, applied(rowV1, failed))
+	wantSemanticsError(t, err, "", "Detected failed migration to version 2")
+	failedR := rowView
+	failedR.Success = false
+	_, err = loadHistory(t, dir, applied(rowV1, rowV2, failedR))
+	wantSemanticsError(t, err, "", "Detected failed repeatable migration: view")
+}
+
+// Flyway's default validation refuses these (each verified with 13.13.0 migrate).
+func TestFlywayHistory_ValidationRejects(t *testing.T) {
+	older := historyDir(t, "id", "sql/V1_5__mid.sql", "CREATE TABLE t15 (id int);\n")
+	_, err := loadHistory(t, older, applied(rowV1, rowV2))
+	wantSemanticsError(t, err, "sql/V1_5__mid.sql", "Detected resolved migration not applied to database: 1.5")
+
+	changed := rowV1
+	changed.Checksum = sum(7)
+	_, err = loadHistory(t, historyDir(t, "id"), applied(changed))
+	wantSemanticsError(t, err, "sql/V1__one.sql", "Migration checksum mismatch for migration version 1")
+
+	gone := source.FlywayApplied{Version: "0.5", Description: "gone", Script: "V0_5__gone.sql", Checksum: sum(1), Success: true}
+	_, err = loadHistory(t, historyDir(t, "id"), applied(gone, rowV1))
+	wantSemanticsError(t, err, "", "Detected applied migration not resolved locally: 0.5")
+
+	goneR := source.FlywayApplied{Description: "gone", Script: "R__gone.sql", Checksum: sum(1), Success: true}
+	_, err = loadHistory(t, historyDir(t, "id"), applied(rowV1, goneR))
+	wantSemanticsError(t, err, "", "Detected applied migration not resolved locally: repeatable gone")
+
+	undo := source.FlywayApplied{Version: "2", Description: "two", Type: "UNDO_SQL", Success: true}
+	_, err = loadHistory(t, historyDir(t, "id"), applied(rowV1, undo))
+	wantSemanticsError(t, err, "", "history row 2 has type UNDO_SQL")
+
+	_, err = loadHistory(t, historyDir(t, "id"), nil)
+	wantSemanticsError(t, err, "", "history was not read")
+}
+
+// A baseline marks versions at or below it as applied (Flyway info:
+// "Below Baseline", "Ignored (Baseline)"); they are neither pending nor an error.
+func TestFlywayHistory_Baseline(t *testing.T) {
+	dir := historyDir(t, "id", "sql/V1_5__mid.sql", "CREATE TABLE t15 (id int);\n")
+	base := source.FlywayApplied{Version: "1.5", Description: "<< Flyway Baseline >>", Type: "BASELINE", Script: "<< Flyway Baseline >>", Success: true}
+	wantPending(t, dir, applied(base), "2", "R:view")
+}
+
+func TestFlywayHistoryTable(t *testing.T) {
+	dir := historyDir(t, "id")
+	write(t, dir, "flyway.conf", "flyway.locations=filesystem:sql\nflyway.table=my_history\n")
+	ht, err := Adapter{}.HistoryTable(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+	if err != nil || ht != (source.HistoryTable{Tool: "flyway", Schema: "public", Table: "my_history"}) {
+		t.Errorf("HistoryTable = %+v, %v", ht, err)
+	}
+}

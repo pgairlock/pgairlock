@@ -53,7 +53,7 @@ func TestSourceFlags_Validation(t *testing.T) {
 		{"--tool-version without --from", []string{"rehearse", "--json", "--tool-version", "13.13.0", "--file", greenFixture}, "--tool-version needs --from"},
 		{"--prisma-parse without --from prisma", []string{"lint", "--json", "--from", "flyway", "--dir", dir, "--prisma-parse", "split"}, "--prisma-parse needs --from prisma"},
 		{"bad --prisma-parse", []string{"lint", "--json", "--from", "prisma", "--dir", dir, "--prisma-parse", "maybe"}, "--prisma-parse"},
-		{"bad --pending", []string{"lint", "--json", "--from", "flyway", "--dir", dir, "--pending", "latest"}, "want all or after:<id>"},
+		{"bad --pending", []string{"lint", "--json", "--from", "flyway", "--dir", dir, "--pending", "latest"}, "want all, after:<id> or history"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -67,7 +67,7 @@ func TestSpec_Validation(t *testing.T) {
 	}{
 		{Spec{}, "tool is required"},
 		{Spec{Tool: "liquibase"}, `unknown migration tool "liquibase" (supported: drizzle, flyway, prisma)`},
-		{Spec{Tool: "flyway", Pending: "latest"}, "want all or after:<id>"},
+		{Spec{Tool: "flyway", Pending: "latest"}, "want all, after:<id> or history"},
 		{Spec{Tool: "flyway", PrismaParse: "split"}, "prisma_parse needs tool prisma"},
 		{Spec{Tool: "prisma", PrismaParse: "maybe"}, "want split or whole"},
 		{Spec{Tool: "flyway", Dir: "../x"}, "dir"},

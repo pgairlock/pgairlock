@@ -20,8 +20,9 @@ func lintCommand(d *Deps) *cobra.Command {
 	var format string
 	var asJSON bool
 	var src sourceFlags
+	var lo labOptions
 	c := &cobra.Command{
-		Use:   "lint (FILE... | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V])",
+		Use:   "lint (FILE... | --from TOOL --dir DIR [--pending all|after:<id>|history] [--tool-version V])",
 		Short: "Lint migration files for locking hazards (exit 1 on error findings)",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if src.from != "" || src.dir != "" {
@@ -31,6 +32,7 @@ func lintCommand(d *Deps) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, files []string) error {
 			start := d.Now()
+			lo.resolve(d)
 			if format != "text" && format != "json" && format != "sarif" {
 				return emit(d, asJSON, start, failEnv(envelope.CodeUsage, "--format must be text, json or sarif", "Use --format text|json|sarif."), 0, nil)
 			}
@@ -49,7 +51,7 @@ func lintCommand(d *Deps) *cobra.Command {
 			var all []lint.Finding
 			var located []render.Finding
 			if adapter != nil {
-				res, fail := src.load(adapter, pending)
+				res, fail := src.load(cmd.Context(), adapter, pending)
 				if fail != nil {
 					return emit(d, format == "json", start, *fail, 0, nil)
 				}
@@ -126,5 +128,6 @@ func lintCommand(d *Deps) *cobra.Command {
 	c.Flags().StringVar(&format, "format", "text", "output format: text, json (envelope) or sarif")
 	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope (same as --format json)")
 	src.register(c)
+	src.registerHistoryLab(c, &lo)
 	return c
 }

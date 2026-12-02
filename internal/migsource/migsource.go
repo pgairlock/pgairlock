@@ -99,11 +99,18 @@ func (s Spec) options() (source.Options, error) {
 // LoadDir reads the migrations under dir (the CLI and the Action) with the
 // adapter a, which the caller selected for s.Tool.
 func LoadDir(a source.Adapter, s Spec, dir string) (source.Result, error) {
+	return LoadDirApplied(a, s, dir, nil)
+}
+
+// LoadDirApplied is LoadDir with the tool's history already read (pending
+// "history"): the applied set the adapter selects against.
+func LoadDirApplied(a source.Adapter, s Spec, dir string, applied *source.History) (source.Result, error) {
 	opts, err := s.options()
 	if err != nil {
 		return source.Result{}, err
 	}
 	opts.Dir = dir
+	opts.Pending.Applied = applied
 	return a.Load(opts)
 }
 

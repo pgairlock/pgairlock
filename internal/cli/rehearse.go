@@ -38,7 +38,7 @@ func rehearseCommand(d *Deps) *cobra.Command {
 	var asJSON bool
 	var src sourceFlags
 	c := &cobra.Command{
-		Use:   "rehearse (--file V.sql [--undo U.sql] | --from TOOL --dir DIR [--pending all|after:<id>] [--tool-version V]) [--workload workload.yaml] [--out proof.json]",
+		Use:   "rehearse (--file V.sql [--undo U.sql] | --from TOOL --dir DIR [--pending all|after:<id>|history] [--tool-version V]) [--workload workload.yaml] [--out proof.json]",
 		Short: "Rehearse a migration on clones of the lab template and write the Change Proof",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,7 +60,7 @@ func rehearseCommand(d *Deps) *cobra.Command {
 			}
 			var res rehearse.Result
 			if adapter != nil {
-				script, fail := src.load(adapter, pending)
+				script, fail := src.load(cmd.Context(), adapter, pending)
 				if fail != nil {
 					return emit(d, asJSON, start, *fail, 0, nil)
 				}
@@ -129,5 +129,6 @@ func rehearseCommand(d *Deps) *cobra.Command {
 	c.Flags().StringVar(&lo.workload, "workload", "", "declared synthetic workload (e.g. lab/workload.yaml): recorded in the manifest and the proof and replayed during the performance trial (default: none, probes only)")
 	c.Flags().BoolVar(&asJSON, "json", false, "print the JSON envelope")
 	src.register(c)
+	src.lab = &lo
 	return c
 }
