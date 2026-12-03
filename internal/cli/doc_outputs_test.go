@@ -26,7 +26,8 @@ import (
 // quote is marked by an HTML comment on the line before it (invisible on
 // GitHub and the site); stacked markers apply to the same quote. The quote is
 // the fenced block that follows, or else the paragraph (lines up to a blank
-// line or the next marker; indent a marker between list items).
+// line or the next marker) or the one list item it starts; indent a marker
+// between list items.
 //
 //	<!-- output: pgairlock <args> -->      offline output, run in a unit test
 //	<!-- output-lab: pgairlock <args> -->  lab output, run under -tags integration
@@ -53,6 +54,8 @@ import (
 // exit-codes: each pair matches the exit constants of internal/envelope, and
 // a command that yields that code offline is run and must exit with it.
 var docMarker = regexp.MustCompile(`^<!-- (output|output-lab|proof|exit-codes)(?:: (.+?))? -->$`)
+
+var docListItem = regexp.MustCompile(`^\s*(?:[-*]|\d+\.) `)
 
 type docQuote struct {
 	Where  string // file:line of the marker
@@ -84,7 +87,11 @@ func docQuotes(name, text string) ([]docQuote, error) {
 				return nil, fmt.Errorf("%s: unterminated fenced block", pending[0].Where)
 			}
 		} else {
+			item := docListItem.MatchString(lines[i])
 			for ; i < len(lines) && strings.TrimSpace(lines[i]) != "" && !docMarker.MatchString(strings.TrimSpace(lines[i])); i++ {
+				if item && len(block) > 0 && docListItem.MatchString(lines[i]) {
+					break
+				}
 				block = append(block, lines[i])
 			}
 			i-- // the line that ended the paragraph may be the next marker
