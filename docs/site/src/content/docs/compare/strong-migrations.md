@@ -6,7 +6,7 @@ sidebar:
   order: 2
 ---
 
-Statements about strong_migrations link to its own documentation, checked 2026-12-03. Statements about pgairlock describe the `main` branch on that date.
+Statements about strong_migrations link to its own documentation, checked 2026-12-03. Statements about pgairlock describe v0.3.0.
 
 ## What strong_migrations does
 

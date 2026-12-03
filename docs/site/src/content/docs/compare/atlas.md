@@ -6,7 +6,7 @@ sidebar:
   order: 3
 ---
 
-Statements about Atlas link to its own documentation, checked 2026-12-03 (Atlas v1.4). Statements about pgairlock describe the `main` branch on that date.
+Statements about Atlas link to its own documentation, checked 2026-12-03 (Atlas v1.4). Statements about pgairlock describe v0.3.0.
 
 ## What Atlas does
 

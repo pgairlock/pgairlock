@@ -24,14 +24,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **ci, clone:** Integration tests on PostgreSQL 14 to 18; clones work on 14 (#313)
 - **gallery:** GoCardless case: foreign key recreation queued behind a long read (#314)
 - **docs:** Generated CLI, MCP, rule, attack and migration-source reference; docs tests (#315)
-- **attack:** ATK-006 holds an autovacuum-style lock while the migration runs (#318)
-- **packaging:** npm packages, Python wheels and a Homebrew formula built from the release archives (#320, #327)
+- **attack:** ATK-006 holds an autovacuum-style lock while the migration runs (#318) (breaking)
+- **packaging:** npm packages, Python wheels and a Homebrew formula can be built from the release archives; none is published yet (#320, #327)
 - **console:** Lock-wait bounds for `lock_wait/v1` proofs (#325)
 - **gallery:** GitLab case: migration blocked by a wraparound prevention vacuum (#329)
 - **source:** Flyway default schema other than `public` (#330)
 - **docs:** Comparison pages with dated, sourced claims (#332)
 - **docs:** Contributor guide, issue forms and support page (#333)
-- **lint:** PGA012 flags a foreign key added without `NOT VALID` (#337)
+- **lint:** PGA012 flags a foreign key added without `NOT VALID` (#337) (breaking)
 - **source:** `--pending history` for Prisma and Drizzle (#338)
 - **lint:** Ignore comments and tool-specific fixes for migration sources (#339)
 - **source:** Warn in the proof about a migration Drizzle skips (#340)
@@ -45,6 +45,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **proof:** Manifest and proof v2 for execution scripts, source facts in the verdict (#297)
 - **attack:** ATK-005b judges the write budget on lock waits (#324) (breaking)
 - **rehearse:** Load existing constraints so dropping a foreign key is modelled (#310)
+- **engine:** Engine version 0.3.0, PGA001 and PGA006 version 3; existing approvals go stale (#331)
 
 ### Fixed
 
@@ -81,7 +82,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **ci:** Pass the Claude review to the ai-review gate as an artifact (#279)
 - **spec:** Lock-attributed stalls: budgets judge lock waits, latency stays an observation (#281)
 - **guard:** Protect `lab/gallery`: new case directories creatable, existing cases sealed (#290)
-- **first-proof:** A clean machine reaches the first proof in under 5 minutes (#316)
+- **first-proof:** A clean machine reaches the first proof in under 5 minutes (#316, #319)
+- **readme:** Lead with the problem, a real proof and a runnable demo (#317)
+- **docs:** Compare quoted outputs with real output (#323)
+- **spec:** ATK-005b judges the write budget on lock waits (#326)
+- **clone:** A slow server no longer expires the lease in the ownership test (#341)
 
 ## [0.2.0] - 2026-11-30
 

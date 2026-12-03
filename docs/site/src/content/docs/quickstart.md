@@ -7,7 +7,7 @@ sidebar:
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/pgairlock/pgairlock/releases) and check it against `checksums.txt` (the [README](https://github.com/pgairlock/pgairlock/blob/main/README.md#install) has the commands), use the container image `ghcr.io/pgairlock/pgairlock:<version>`, or build from source with Go 1.27+: `go build -o bin/pgairlock ./cmd/pgairlock`. The latest release is v0.2.0; `pgairlock doctor` and migration sources (`--from`) are on `main` and ship in v0.3.0.
+Download the archive for your platform from the [releases page](https://github.com/pgairlock/pgairlock/releases) and check it against `checksums.txt` (the [README](https://github.com/pgairlock/pgairlock/blob/main/README.md#install) has the commands), use the container image `ghcr.io/pgairlock/pgairlock:<version>`, or build from source with Go 1.27+: `go build -o bin/pgairlock ./cmd/pgairlock`. The latest release is v0.3.0.
 
 ## First proof
 
@@ -39,7 +39,7 @@ What each step does:
 
 <!-- exit-codes -->
 1. **The lab.** pgairlock only ever connects to a local lab Postgres: host `127.0.0.1` or `localhost`, the lab port, the maintenance database `postgres`. Anything else is refused with exit code 4. The lab may run PostgreSQL 14 to 18. If port 55432 is taken, publish another port and `export PGAIRLOCK_LAB_PORT=55433 PGAIRLOCK_LAB_DSN='postgres://postgres:lab@127.0.0.1:55433/postgres?sslmode=disable'`.
-2. **`pgairlock lab init`** builds the demo template `pgairlock_golden` (2,000,000 rows in `customer_interactions`) and creates the roles migrations and probes run as; migrations never run as the admin. Their passwords go to a local `0600` config file. If the template already exists, lab init refuses; add `--force` to rebuild it.
+2. **`pgairlock lab init`** builds the demo template `pgairlock_golden` (2,000,000 rows in `customer_interactions`) and creates the roles migrations and probes run as; migrations never run as the admin. Their passwords go to a local `0600` config file. If a complete template already exists, lab init keeps it and repairs only the roles and the config; add `--force` to rebuild it.
 3. **`pgairlock doctor`** checks the lab read-only and prints a fix for each failed check. Run it again whenever a later step fails with exit code 5.
    <!-- output: pgairlock lint docs/demo/V7__customer_idx.sql -->
 4. **A plain index build** is flagged by lint (PGA001, PGA006). `plan` shows each statement's operation, lock and the invariants and attacks it requires. On a table large enough for the build to overlap the probes, the rehearsal is red: writers wait for the whole build.

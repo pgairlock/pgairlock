@@ -15,7 +15,7 @@ The component lives in [`gitlab/`](https://github.com/pgairlock/pgairlock/tree/m
 include:
   - component: $CI_SERVER_FQDN/ci/pgairlock/pgairlock@<tag>   # your mirror of gitlab/, pinned
     inputs:
-      version: v0.2.0                  # release binary, verified against checksums.txt
+      version: v0.3.0                  # release binary, verified against checksums.txt
       pg_version: "17"                 # 15 to 18; the job image is postgres:<pg_version>
       migrations: "migrations/**/*.sql"
       template: myapp_tpl
@@ -32,7 +32,7 @@ Without a mirror, include the template file at a pinned commit instead; the inpu
 include:
   - remote: https://raw.githubusercontent.com/pgairlock/pgairlock/<commit-sha>/gitlab/templates/pgairlock.yml
     inputs:
-      version: v0.2.0
+      version: v0.3.0
 ```
 
 The job runs only in merge request pipelines (`$CI_PIPELINE_SOURCE == "merge_request_event"`) whose changes match `migrations`. It checks the files matching `migrations` that the merge request adds or modifies, compared with `CI_MERGE_REQUEST_DIFF_BASE_SHA`. A merge request that only deletes migrations selects nothing, which is a usage error: nothing was proven.
@@ -64,7 +64,7 @@ Anyone who can push a branch and edit `.gitlab-ci.yml` can read an unprotected v
 |---|---|---|
 | `version` | — | Release tag to download (Linux amd64 or arm64); the archive is verified against the release `checksums.txt`. |
 | `binary_path` | — | A pgairlock binary already in the job; takes precedence over `version`. |
-| `pg_version` | `17` | Postgres major version (15 to 18) of the job image and the lab; clones use `CREATE DATABASE … STRATEGY`, which Postgres 14 lacks. |
+| `pg_version` | `17` | Postgres major version (15 to 18) of the job image and the lab. |
 | `image_prefix` | — | Registry prefix for the `postgres` image, for example a mirror (`registry.example.com/dockerhub/`). |
 | `migrations` | `migrations/**/*.sql` | Glob of migration files: runs the job and selects the changed files. |
 | `files` | — | Files to check, separated by spaces or newlines (no glob expansion); overrides the diff. |

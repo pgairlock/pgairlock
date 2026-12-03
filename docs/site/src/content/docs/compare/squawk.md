@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-Statements about Squawk link to its own documentation, checked 2026-12-03 (Squawk v2.74.0). Statements about pgairlock describe the `main` branch on that date.
+Statements about Squawk link to its own documentation, checked 2026-12-03 (Squawk v2.74.0). Statements about pgairlock describe v0.3.0.
 
 ## What Squawk does
 

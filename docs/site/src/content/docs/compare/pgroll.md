@@ -6,7 +6,7 @@ sidebar:
   order: 4
 ---
 
-Statements about pgroll link to its own documentation, checked 2026-12-03 (pgroll v0.16.3). Statements about pgairlock describe the `main` branch on that date.
+Statements about pgroll link to its own documentation, checked 2026-12-03 (pgroll v0.16.3). Statements about pgairlock describe v0.3.0.
 
 ## What pgroll does
 

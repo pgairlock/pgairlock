@@ -42,9 +42,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
-          gh release download v0.1.1 -R pgairlock/pgairlock -p pgairlock_0.1.1_linux_amd64.tar.gz -p checksums.txt
+          gh release download v0.3.0 -R pgairlock/pgairlock -p pgairlock_0.3.0_linux_amd64.tar.gz -p checksums.txt
           sha256sum --check --ignore-missing checksums.txt
-          tar -xzf pgairlock_0.1.1_linux_amd64.tar.gz pgairlock
+          tar -xzf pgairlock_0.3.0_linux_amd64.tar.gz pgairlock
       - name: Lab roles on the service
         run: '"$RUNNER_TEMP/bin/pgairlock" lab init --rows 100000'
       - name: Your template
@@ -68,7 +68,7 @@ jobs:
 | Input | Default | Meaning |
 |---|---|---|
 | `binary-path` | — | Executable built earlier in the job; takes precedence over `version`. |
-| `version` | — | Release tag (for example `v0.1.1`) to download for the runner (Linux or macOS, amd64 or arm64); the archive is verified against `checksums.txt`. |
+| `version` | — | Release tag (for example `v0.3.0`) to download for the runner (Linux or macOS, amd64 or arm64); the archive is verified against `checksums.txt`. |
 | `files` | — | Changed migration files (no glob expansion). |
 | `pattern` | `migrations/**/*.sql` | Bash globstar pattern when `files` is empty. |
 | `from` | — | Migration tool: `flyway`, `prisma` or `drizzle`. With `dir`, rehearse the tool's pending migrations as the tool runs them (see below). Exclusive with `files`. |
@@ -87,7 +87,7 @@ Outputs: `exit-code`, `verdict`, `out-dir`, `skipped`.
 
 Set `binary-path` or `version`; with neither, the action fails. `pgairlock lab init` creates the least-privilege lab roles and must run before the action, so the example installs the release binary in a step and passes `binary-path`. Use `version` when the lab roles and their config file are prepared another way.
 
-v0.1 rehearses one forward migration per run (plus its `U…` undo file). Fork pull requests get the analysis and artifacts, but no comment and no SARIF upload (read-only token). All inputs reach the action's scripts through environment variables.
+With `files`, the action rehearses one forward migration per run (plus its `U…` undo file). Fork pull requests get the analysis and artifacts, but no comment and no SARIF upload (read-only token). All inputs reach the action's scripts through environment variables.
 
 ## Migration sources: Flyway, Prisma, Drizzle
 
