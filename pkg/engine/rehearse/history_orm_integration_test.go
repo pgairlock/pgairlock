@@ -36,7 +36,8 @@ func TestPendingHistory_PrismaDrizzle(t *testing.T) {
 INSERT INTO _prisma_migrations (id, checksum, migration_name, started_at, finished_at, rolled_back_at) VALUES
   ('b', '', '2_b', '2026-01-02', NULL, now()), ('a', '', '1_a', '2026-01-01', now(), NULL), ('c', '', '3_c', '2026-01-03', NULL, NULL);
 CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations`+drizzleDDL+`
-INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('x', 1764662400000), ('y', NULL);`)
+INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('x', 1764662400000), ('y', NULL);
+CREATE TABLE marker (); -- no columns: not a history table, and no reason to fail`)
 	ms := int64(1764662400000)
 	if h, want := read(tpl, prisma), (source.History{Table: prisma, Prisma: []source.PrismaApplied{
 		{Name: "1_a", Finished: true}, {Name: "2_b", RolledBack: true}, {Name: "3_c"}}}); !reflect.DeepEqual(h, want) {
