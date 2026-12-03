@@ -82,6 +82,7 @@ Each changed forward file is rehearsed on its own fresh clone of the template, a
 
 ## Exit policy
 
+<!-- exit-codes -->
 The job records pgairlock's exit code in `pgairlock/exit-code` (0 green, 1 red or lint errors, 2 usage, 3 amber, 4 policy, 5 environment) and decides like the GitHub Action. A rehearsal whose proof is missing, malformed or contradicts its exit code is an environment error: no note is posted and the job fails whatever `fail_on` says.
 
 ## Tests
