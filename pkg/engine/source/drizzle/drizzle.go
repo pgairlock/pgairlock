@@ -26,10 +26,11 @@
 // The migrator follows the journal in array order, reads `<tag>.sql`, and
 // splits it on `--> statement-breakpoint` with no other parsing.
 // `--pending after:<tag>` selects the entries after that tag; the default is
-// all of them. With history (#242) a migration is pending only when its journal
-// "when" is greater than the largest applied created_at; an unapplied
-// migration with an older "when" is silently skipped by Drizzle (M-AC7). That
-// rule needs the history table and is not applied by this adapter.
+// all of them.
+//
+// `--pending history` reads `drizzle.__drizzle_migrations` and selects as the
+// migrator does: the entries whose journal "when" is greater than the largest
+// applied created_at.
 //
 // # Transactions
 //
@@ -51,6 +52,10 @@
 //   - no `package.json`, no PostgreSQL driver in its dependencies, more than
 //     one database driver, or a driver other than `pg` and `postgres` (for
 //     example neon, vercel-postgres, pglite, aws-data-api).
+//   - with `--pending history`: an unapplied entry that Drizzle would silently
+//     skip because its "when" is not newer than the last applied migration, a
+//     history row without created_at, and another table that looks like
+//     Drizzle's history (a custom migrations table or schema).
 package drizzle
 
 // The package comment above is the generated docs page for --from drizzle
@@ -160,15 +165,22 @@ func (Adapter) Load(opts source.Options) (source.Result, error) {
 		}
 		first = i + 1
 	}
+	pending := tags[first:]
+	if opts.Pending.History {
+		if pending, err = selectHistory(j, opts.Pending.Applied); err != nil {
+			return source.Result{}, err
+		}
+		src.Config["pending"], src.Config["history.table"] = "history", opts.Pending.Applied.Table.String()
+	}
 	seg := script.Segment{Tx: true}
-	for i, tag := range tags {
+	for _, tag := range tags {
 		rel := tag + ".sql"
 		b, err := os.ReadFile(filepath.Join(opts.Dir, rel))
 		if err != nil {
 			return source.Result{}, source.Errorf(rel, 0, "read: %v", err)
 		}
 		src.Files = append(src.Files, file(rel, b))
-		if i < first {
+		if !slices.Contains(pending, tag) {
 			continue
 		}
 		src.Pending = append(src.Pending, tag)
