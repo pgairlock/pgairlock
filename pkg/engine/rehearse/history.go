@@ -27,7 +27,8 @@ const HistoryClonePrefix = clone.Prefix + "history_"
 // tune may adjust the lease (tests).
 func ReadHistory(ctx context.Context, admin *pgx.Conn, template string, table source.HistoryTable, tune func(*clone.Config)) (source.History, error) {
 	h := source.History{Table: table}
-	if table.Tool != "flyway" {
+	read, ok := historyReaders[table.Tool]
+	if !ok {
 		return h, fmt.Errorf("rehearse: reading the %s history table is not supported", table.Tool)
 	}
 	cfg := labLease(admin, fmt.Sprintf("history-%d", time.Now().UnixNano()))
@@ -52,7 +53,7 @@ func ReadHistory(ctx context.Context, admin *pgx.Conn, template string, table so
 				return err
 			}
 			defer c.Close(context.Background())
-			return readFlyway(ctx, c, &h)
+			return read(ctx, c, &h)
 		})
 	})
 	if err != nil {

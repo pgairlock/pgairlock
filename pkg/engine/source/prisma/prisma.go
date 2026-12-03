@@ -22,6 +22,10 @@
 // `--pending after:<dir>` selects the migrations after that directory; the
 // default is all of them.
 //
+// `--pending history` reads `public._prisma_migrations` and selects as
+// `prisma migrate deploy` does: every directory without a row that is not
+// rolled back, also one older than the last applied migration.
+//
 // # Transactions
 //
 // Prisma sends no BEGIN. From 7.4.0 the schema engine splits a file with the
@@ -54,6 +58,9 @@
 //   - from 7.4.0, a file outside the support boundary without
 //     `--prisma-parse`, and a declared split of a statement pgairlock cannot
 //     parse.
+//   - with `--pending history`: a failed migration that is not resolved
+//     (P3009), tables in the database but no `_prisma_migrations` (P3005), and
+//     a `_prisma_migrations` table in another schema.
 package prisma
 
 // The package comment above is the generated docs page for --from prisma
@@ -117,6 +124,12 @@ func (Adapter) Load(opts source.Options) (source.Result, error) {
 			return source.Result{}, source.Errorf("", 0, "pending after:%s: no migration directory with that name", a)
 		}
 		pending = dirs[i+1:]
+	}
+	if opts.Pending.History {
+		if pending, err = selectHistory(dirs, opts.Pending.Applied); err != nil {
+			return source.Result{}, err
+		}
+		src.Config["pending"], src.Config["history.table"] = "history", opts.Pending.Applied.Table.String()
 	}
 	var segs []script.Segment
 	for _, d := range dirs {

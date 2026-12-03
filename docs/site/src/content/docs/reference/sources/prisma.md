@@ -19,6 +19,8 @@ Prisma 7.0 to 7.10 releases. The version comes from the nearest lockfile at or a
 
 `--dir` is the migrations directory (usually `prisma/migrations`). It holds `migration_lock.toml` with `provider = "postgresql"` and one directory per migration with its `migration.sql`. Migrations run in directory-name order. `--pending after:<dir>` selects the migrations after that directory; the default is all of them.
 
+`--pending history` reads `public._prisma_migrations` and selects as `prisma migrate deploy` does: every directory without a row that is not rolled back, also one older than the last applied migration.
+
 ## Transactions
 
 Prisma sends no BEGIN. From 7.4.0 the schema engine splits a file with the sqlparser crate and sends each statement as its own simple query, so each one autocommits (prisma-engines PR #5767); before 7.4.0, and whenever sqlparser fails, the whole file is one simple query, one implicit transaction, so `CREATE INDEX CONCURRENTLY` fails there unless it is alone in the file.
@@ -34,6 +36,7 @@ pgairlock cannot run sqlparser, so from 7.4.0 a file is accepted only inside a s
 - directory names with characters other than lowercase ASCII letters, digits and `_`, and adjacent names that do not first differ in a digit: Prisma orders directories with JavaScript's localeCompare, which pgairlock does not reproduce.
 - a `migration.sql` that is not valid UTF-8.
 - from 7.4.0, a file outside the support boundary without `--prisma-parse`, and a declared split of a statement pgairlock cannot parse.
+- with `--pending history`: a failed migration that is not resolved (P3009), tables in the database but no `_prisma_migrations` (P3005), and a `_prisma_migrations` table in another schema.
 
 ## Flags
 

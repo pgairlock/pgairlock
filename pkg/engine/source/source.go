@@ -105,6 +105,30 @@ type History struct {
 	// objects (Flyway refuses such a database unless it is baselined).
 	NonEmptySchema bool
 	Flyway         []FlywayApplied
+	// Others are other tables that look like the tool's history table, as
+	// schema.table (Prisma and Drizzle let the project move theirs, where
+	// pgairlock cannot read it): the adapter refuses rather than pick one.
+	Others  []string
+	Prisma  []PrismaApplied
+	Drizzle []*int64 // created_at of every row (nil: null)
+}
+
+// PrismaApplied is one row of _prisma_migrations.
+type PrismaApplied struct {
+	Name                 string
+	Finished, RolledBack bool // finished_at, rolled_back_at are set
+}
+
+// CheckHistory refuses a history that was not read or is ambiguous.
+func CheckHistory(h *History) error {
+	if h == nil {
+		return Errorf("", 0, "--pending history: the history was not read (internal error: no history supplied)")
+	}
+	if len(h.Others) > 0 {
+		return Errorf("", 0, "--pending history reads %s, but the database also has %s, which looks like this tool's history table; "+
+			"pgairlock cannot tell which one this project uses: select with all or after:<id>", h.Table, strings.Join(h.Others, ", "))
+	}
+	return nil
 }
 
 // FlywayApplied is one row of flyway_schema_history.
