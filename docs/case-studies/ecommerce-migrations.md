@@ -118,11 +118,13 @@ What each part locks or breaks:
 
 For ATK-001, the rehearsals used three previous-version queries written for this study: [`ecommerce-migrations/queries/`](ecommerce-migrations/queries/). `q003` reads `id, name, code, product_type, is_active` from `catalog_products`.
 
-What `pgairlock lint` reports:
+What `pgairlock lint` reported when this study was recorded ([`lint.txt`](ecommerce-migrations/lint.txt)):
 - PGA009 on both renames.
 - PGA006 on the `DROP CONSTRAINT`, the `ADD COLUMN` and both renames.
 - PGA001 and PGA006 on the index of the newly created table.
-- Nothing on the foreign key or on the two `ADD CONSTRAINT … UNIQUE` statements. The plan lists the unique constraints as not modeled.
+- Nothing on the foreign key or on the two `ADD CONSTRAINT … UNIQUE` statements. The plan listed the unique constraints as not modeled.
+
+Current versions report PGA012 on the foreign key and PGA001 on both unique constraints of `catalog_products`, PGA006 on all three, and nothing on the index of the new table.
 
 Rehearsal of V5 ([`V5.md`](ecommerce-migrations/proofs/V5.md)): **red**. Migration 860.595 ms; read stall 848.804 ms, write stall 848.809 ms. ATK-001 broke with `q003: 42703 column "name" does not exist`. ATK-005a broke with a 6122 ms read stall.
 

@@ -79,3 +79,28 @@ func TestMessageNamesHeldLock(t *testing.T) {
 		}
 	}
 }
+
+// The plan decides which tables are new, also for unqualified names (#321).
+func TestUnqualifiedNewTable(t *testing.T) {
+	const create = `CREATE TABLE "orders" ("id" int, "customerId" int);`
+	for _, tc := range []struct {
+		name, between string
+		want          bool
+	}{
+		{"prisma", `CREATE UNIQUE INDEX "k" ON "orders"("customerId");`, false},
+		{"search_path changed", "SET search_path = app;", true},
+		// CASCADE may remove relations the plan cannot name, such as partitions,
+		// so it ends every new-table exemption: the rule keeps reporting.
+		{"other table dropped with CASCADE", "DROP TABLE old CASCADE;", true},
+		{"other table dropped", "DROP TABLE old;", false},
+	} {
+		sql := create + tc.between + `ALTER TABLE "orders" ADD CONSTRAINT "f" FOREIGN KEY ("customerId") REFERENCES "customers"("id");`
+		got := false
+		for _, f := range lint.Run(plan.Build(parse.ParseFile("test.sql", sql)), lint.Rules()) {
+			got = got || f.Rule == "PGA012"
+		}
+		if got != tc.want {
+			t.Errorf("%s: flagged %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
