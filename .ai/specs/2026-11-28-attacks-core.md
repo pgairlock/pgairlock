@@ -91,10 +91,11 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - **A-AC3** (negative) Given a migration that never requests a conflicting lock, When ATK-005a runs, Then status is `inconclusive` and the required invariant is `amber`, never `held`.
 - **A-AC3b** (negative) Given a materialized convoy with a probe gap and no stall over budget, When ATK-005a runs, Then status is `inconclusive` (`incomplete_probe_coverage`), never `held`; given a materialized convoy where the DDL fails with a SQLSTATE other than `55P03` (for example `40P01`), Then status is `broke`.
 - **A-AC4** Given a plain `CREATE INDEX` on the large fixture table, When ATK-005b runs, Then the build window overlaps write slots, a write probe is observed blocked by the migration, and status is `broke`.
-- **A-AC4b** Given the `good` fixture (`CREATE INDEX CONCURRENTLY`, no-transaction file, same large table), When ATK-005b runs, Then an overlap of the build window with write slots is observed with complete coverage, the write stall is within budget, and status is `held`.
+- **A-AC4b** Given the `good` fixture (`CREATE INDEX CONCURRENTLY`, no-transaction file, same large table), When ATK-005b runs, Then an overlap of the build window with write slots is observed with complete coverage, every write's lock wait is within budget, and status is `held`.
 - **A-AC5** (negative) Given a table so small that no build phase is observed overlapping a write slot, When ATK-005b runs (plain or concurrent), Then status is `inconclusive`, never `held`.
 - **A-AC5b** (negative) Given an observed overlap but a probe gap inside the build window and no stall over budget, When ATK-005b runs, Then status is `inconclusive` (`incomplete_probe_coverage`).
 - **A-AC5c** Given a write-probe sample over budget that lies entirely before `w_start` (out-of-window), and complete in-window coverage within budget, When ATK-005b runs, Then status is `held`, the out-of-window sample is reported as an observation, and the rehearsal's `write_stall_budget` invariant judges it separately.
+- **A-AC5d** (negative) Given an in-window write over budget whose lock wait cannot be proven to be over or within budget, When ATK-005b runs, Then status is `inconclusive`, never `held`.
 - **A-AC6** Given `RENAME COLUMN email TO email_address` and a v1 query selecting `email`, When ATK-001 runs, Then status is `broke` and the report names the query id and `42703`.
 - **A-AC7** Given a new `tenant_id int DEFAULT 0` column followed by `SET NOT NULL` and `DROP DEFAULT`, When the migration succeeds on the populated lab and ATK-001 runs the v1 INSERT `q003` that omits it, Then status is `broke` and the report names `q003`, `23502` and `tenant_id`; retaining the constant default is `held`. Per the maintainer decision on #22, `inconclusive` is acceptable where the lab cannot reproduce the NOT NULL break (for example, the migration itself fails before the old INSERT can run); the test must explain the limitation and must not claim `held`. Keep a reproducible successful-migration / broken-INSERT case whenever the lab supports one.
 - **A-AC8** Given V adds a column and U drops it, When ATK-004 runs, Then the comparison plan is empty, data equal, status `held`.
@@ -132,7 +133,7 @@ RED first: each `bad` fixture test must fail against a stub attack that always r
 Attacks show that one known failure mode does or does not occur on this clone with these parameters. They do not cover failure modes outside the catalog, real concurrency patterns or production data shapes.
 
 ## Changelog
-- 2026-12-03: ATK-005b is judged on lock-wait bounds, not total latency (#289).
+- 2026-12-03: ATK-005b is judged on lock-wait bounds, not total latency (#289, `needs-human`; code in #324).
 - 2026-11-29: #22 NOT NULL criterion permits explained lab non-reproduction; add DEFAULT → SET NOT NULL → DROP DEFAULT as the reproducible old-INSERT case.
 - 2026-11-28: first draft.
 - 2026-11-28: review round 6 (#54): `pgairlock_rehearse` privileges pinned; `COPY … TO PROGRAM` canary (A-AC18).

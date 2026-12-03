@@ -7,6 +7,10 @@
       "ATK-005a.public.customers": {
         "hold_ms": 5000,
         "table": "public.customers"
+      },
+      "ATK-006.public.customers": {
+        "hold_ms": 5000,
+        "table": "public.customers"
       }
     },
     "attack_registry": [
@@ -29,6 +33,10 @@
       {
         "id": "ATK-005b",
         "version": "1"
+      },
+      {
+        "id": "ATK-006",
+        "version": "1"
       }
     ],
     "attacks": [
@@ -38,6 +46,10 @@
       },
       {
         "id": "ATK-005a",
+        "version": "1"
+      },
+      {
+        "id": "ATK-006",
         "version": "1"
       }
     ],
@@ -92,5 +104,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:d1d430cb8c9fd0d3b213cded71036b4abcfd73d95b71cb074c2c60c75cbbadf5"
+  "manifest_sha": "sha256:b47a350bb4ca8f4fef36d96bfb75d1e2567735023d631273142ae19732e8b34c"
 }

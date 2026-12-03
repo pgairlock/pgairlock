@@ -63,6 +63,7 @@ const (
 	ATK004        = "ATK-004"
 	ATK005a       = "ATK-005a"
 	ATK005b       = "ATK-005b"
+	ATK006        = "ATK-006"
 	// Understood is required by every statement the plan does not understand
 	// (Statement.Proof). No evidence can satisfy it: undeclared it is
 	// unchecked, declared its kind cannot be verified by code. Either way the
@@ -77,25 +78,25 @@ type rule struct {
 }
 
 var table = map[Operation]rule{
-	CreateIndex:               {LockShare, []string{WriteStall, ATK005b}},
+	CreateIndex:               {LockShare, []string{WriteStall, ATK005b, ATK006}},
 	CreateIndexConcurrently:   {LockShareUpdateExclusive, []string{WriteStall, ATK003}},
-	AddColumnOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
-	AddColumnNotNullNoDefault: {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
-	SetNotNullOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001}},
-	AddCheckOp:                {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
-	AddCheckNotValid:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
-	AddUniqueOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
-	AddUniqueUsingIndexOp:     {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
-	AddFK:                     {LockShareRowExclusive, []string{WriteStall}},
-	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall}},
+	AddColumnOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
+	AddColumnNotNullNoDefault: {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK006}},
+	SetNotNullOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK006}},
+	AddCheckOp:                {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
+	AddCheckNotValid:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
+	AddUniqueOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
+	AddUniqueUsingIndexOp:     {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
+	AddFK:                     {LockShareRowExclusive, []string{WriteStall, ATK006}},
+	AddFKNotValid:             {LockShareRowExclusive, []string{WriteStall, ATK006}},
 	ValidateConstraintOp:      {LockShareUpdateExclusive, []string{ReadStall, WriteStall}},
-	RenameOp:                  {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
-	DropColumnOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
-	DropTableOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
-	AlterTypeOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004}},
-	DropIndexOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	RenameOp:                  {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004, ATK006}},
+	DropColumnOp:              {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004, ATK006}},
+	DropTableOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004, ATK006}},
+	AlterTypeOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK001, ATK004, ATK006}},
+	DropIndexOp:               {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
 	DropIndexConcurrentlyOp:   {LockShareUpdateExclusive, []string{WriteStall}},
-	DropConstraintOp:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a}},
+	DropConstraintOp:          {LockAccessExclusive, []string{ReadStall, WriteStall, ATK005a, ATK006}},
 }
 
 // Statement is a classified statement.
