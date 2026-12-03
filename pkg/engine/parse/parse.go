@@ -38,6 +38,8 @@ const (
 
 // File is a parsed migration file.
 type File struct {
+	schema string // what an unqualified name is written with (ParseFileIn)
+
 	Name          string
 	Text          string
 	NoTransaction bool
@@ -54,6 +56,8 @@ type Comment struct {
 // Statement is one statement. SQL is a byte-identical slice of the file
 // without leading comments and without the terminating semicolon.
 type Statement struct {
+	schema string // File.schema
+
 	N       int // 1-based position in the file
 	Line    int // first line of SQL
 	EndLine int // last line of SQL
@@ -186,8 +190,12 @@ func NoTransaction(text string) bool {
 
 // ParseFile parses a migration file. It never panics and never fails: a
 // statement the parser does not understand is returned with Err set.
-func ParseFile(name, text string) (f File) {
-	f = File{Name: name, Text: strings.TrimPrefix(text, "\ufeff"), NoTransaction: NoTransaction(text)}
+func ParseFile(name, text string) File { return ParseFileIn(name, text, "public") }
+
+// ParseFileIn is ParseFile for a session whose first search path schema is
+// schema: an unqualified name is written schema.<name>. It stays Unqualified.
+func ParseFileIn(name, text, schema string) (f File) {
+	f = File{schema: schema, Name: name, Text: strings.TrimPrefix(text, "\ufeff"), NoTransaction: NoTransaction(text)}
 	text = f.Text
 	defer func() {
 		if r := recover(); r != nil { // the parser is foreign code: contain it
@@ -245,7 +253,7 @@ func (f *File) add(start, end int, node *pg.Node, perr string) {
 	if sql == "" {
 		return
 	}
-	s := Statement{N: len(f.Statements) + 1, Line: lineOf(f.Text, start), EndLine: lineOf(f.Text, start+len(sql)), SQL: sql}
+	s := Statement{schema: f.schema, N: len(f.Statements) + 1, Line: lineOf(f.Text, start), EndLine: lineOf(f.Text, start+len(sql)), SQL: sql}
 	if perr != "" || node == nil {
 		s.Kind, s.Err = KindUnknown, perr
 		if s.Err == "" {
@@ -347,7 +355,7 @@ func lineOf(text string, off int) int {
 	return strings.Count(text[:off], "\n") + 1
 }
 
-// qualify returns schema.relname, defaulting the schema to public. A name
+// qualify returns schema.relname, defaulting the schema to the file's (public). A name
 // that cannot be written unambiguously as schema.relname (a component with a
 // dot, or a catalog name) is recorded in s.Ambiguous; an unqualified name sets
 // s.Unqualified (it is public only while search_path is unchanged).
@@ -374,7 +382,10 @@ func (s *Statement) qualifyParts(parts []string) string {
 	switch len(parts) {
 	case 1:
 		s.Unqualified = true
-		return "public." + parts[0]
+		if strings.Contains(s.schema, ".") && s.Ambiguous == "" {
+			s.Ambiguous = fmt.Sprintf("default schema %q contains a dot", s.schema)
+		}
+		return s.schema + "." + parts[0]
 	case 2:
 	default:
 		if s.Ambiguous == "" {

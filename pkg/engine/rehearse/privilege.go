@@ -9,16 +9,17 @@ import (
 )
 
 // prepareClone hands a fresh clone to the least-privilege roles, as the admin:
-//   - the rehearse role owns the database, the public schema and every
+//   - the rehearse role owns the database, the public schema, the migration
+//     source's default schema (schema, when not empty; it must exist) and every
 //     relation of the user schemas (it can change the schema of this clone and
 //     nothing else; it is not a superuser and has no dangerous predefined role);
 //   - CONNECT on the clone is revoked from PUBLIC and granted to the probe role;
-//   - the probe role gets USAGE on public and SELECT(id), UPDATE(id) on the hot
+//   - the probe role gets USAGE on those schemas and SELECT(id), UPDATE(id) on the hot
 //     tables only: enough to read and touch the sentinel row, nothing else.
 //
 // Objects other than schemas and relations (functions, types) keep their
 // template owner; the lab template has none.
-func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles, hot []string, statementLog func(string)) error {
+func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles, schema string, hot []string, statementLog func(string)) error {
 	db := pgx.Identifier{name}.Sanitize()
 	reh := pgx.Identifier{roles.Rehearse.User}.Sanitize()
 	prb := pgx.Identifier{roles.Probe.User}.Sanitize()
@@ -58,6 +59,17 @@ func prepareClone(ctx context.Context, admin *pgx.Conn, name string, roles Roles
   END LOOP;
 END $$`, owner),
 		"GRANT USAGE ON SCHEMA public TO " + prb,
+	}
+	if schema != "" {
+		var exists bool
+		if err := c.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1)", schema).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists { // the search path would skip it and unqualified names would mean public
+			return fmt.Errorf("the migration tool's default schema %q does not exist in the lab template; create it there first", schema)
+		}
+		s := pgx.Identifier{schema}.Sanitize()
+		stmts = append(stmts, "ALTER SCHEMA "+s+" OWNER TO "+reh, "GRANT USAGE ON SCHEMA "+s+" TO "+prb)
 	}
 	for _, sql := range stmts {
 		if _, err := c.Exec(ctx, sql); err != nil {
