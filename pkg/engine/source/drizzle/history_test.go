@@ -2,6 +2,7 @@ package drizzle
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/source"
@@ -43,16 +44,28 @@ func TestDrizzleHistory_Selects(t *testing.T) {
 	}
 }
 
-// Drizzle skips an unapplied migration whose "when" is not newer than the last
-// applied one without a word. Until the proof can carry that warning (M-AC7),
-// the state is refused instead of dropping the migration silently.
+// M-AC7: Drizzle skips an unapplied migration whose "when" is not newer than
+// the last applied one; it is not rehearsed and the source carries a warning.
+func TestDrizzle_SkippedByWhen(t *testing.T) {
+	r, err := loadHistory(t, at(100, 250))
+	if err != nil || !reflect.DeepEqual(r.Source.Pending, []string{"b"}) {
+		t.Fatalf("pending %v, %v; want [b]", r.Source.Pending, err)
+	}
+	if w := r.Source.Warnings; len(w) != 1 || !strings.HasPrefix(w[0], "Drizzle will skip c:") {
+		t.Errorf("warnings %q, want one for c", w)
+	}
+	if r, err := loadHistory(t, at(100)); err != nil || len(r.Source.Warnings) != 0 {
+		t.Errorf("nothing skipped: warnings %q, %v", r.Source.Warnings, err)
+	}
+}
+
+// States that are not modelled stay refused.
 func TestDrizzleHistory_Refuses(t *testing.T) {
 	for reason, c := range map[string]struct {
 		path string
 		h    *source.History
 	}{
 		"not read":                     {"", nil},
-		"Drizzle will skip c":          {journalPath, at(100, 300)},
 		"null created_at":              {"", &source.History{Drizzle: []*int64{nil}}},
 		"also has app.my_drizzle_hist": {"", &source.History{Missing: true, Others: []string{"app.my_drizzle_hist"}}},
 	} {
