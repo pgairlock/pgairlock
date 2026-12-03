@@ -135,6 +135,7 @@ type SampleLockWait struct {
 	Reason       string // why coverage is incomplete
 	WaitEvent    string
 	Blockers     []int32
+	SamplerErr   error // the sampler was dropped: only Lower is proven
 }
 
 // LockWait is the lock-wait estimate of one probe series.
@@ -177,6 +178,7 @@ func EstimateLockWait(samples []Sample, polls []Poll, interval time.Duration, sa
 	longest := time.Duration(-1)
 	for i, s := range samples {
 		r := estimateSample(s, polls, interval, lo, hi, mapped)
+		r.SamplerErr = samplerErr
 		lw.Samples = append(lw.Samples, r)
 		lw.Upper, lw.Cumulative = max(lw.Upper, r.Upper), max(lw.Cumulative, r.Cumulative)
 		if r.Lower > longest {
@@ -187,6 +189,17 @@ func EstimateLockWait(samples []Sample, polls []Poll, interval time.Duration, sa
 		}
 	}
 	return lw
+}
+
+// WithLockWaits returns a copy of samples, each with its lock-wait estimate
+// (see EstimateLockWait), for a decision that looks at single samples.
+func WithLockWaits(samples []Sample, polls []Poll, interval time.Duration, samplerErr error) []Sample {
+	out := slices.Clone(samples)
+	lw := EstimateLockWait(samples, polls, interval, samplerErr)
+	for i := range out {
+		out[i].Lock = &lw.Samples[i]
+	}
+	return out
 }
 
 // Judge applies the spec's verdict rules to a series' lock-wait estimate: a

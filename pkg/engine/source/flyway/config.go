@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
+	"github.com/pgairlock/pgairlock/pkg/engine/script"
 	"github.com/pgairlock/pgairlock/pkg/engine/source"
 )
 
@@ -159,18 +161,32 @@ func loadConfig(opts source.Options) (config, string, error) {
 	if c.defaultSchema == "" && schemas != "" { // ParsingContext.populate: defaultSchema, else schemas[0]
 		c.defaultSchema = strings.TrimSpace(strings.Split(schemas, ",")[0])
 	}
-	// Flyway makes the default schema the migration connection's schema (search
-	// path). Until that session setup is reproduced as tool-issued SQL, any other
-	// default schema than public is rejected (review of #291).
-	if c.defaultSchema != "" && c.defaultSchema != "public" {
-		return c, "", source.Errorf(rel, 0, "default schema %q: Flyway sets it as the connection's schema, which pgairlock does not reproduce yet; only public is supported", c.defaultSchema)
-	}
 	for name, v := range c.placeholders {
 		if strings.Contains(v, "\n") {
 			return c, "", source.Errorf(rel, 0, "placeholder %s spans lines; statement origins would shift", name)
 		}
 	}
 	return c, file, nil
+}
+
+// schema is the default schema, where the history table and unqualified names live.
+func (c config) schema() string {
+	if c.defaultSchema == "" {
+		return "public"
+	}
+	return c.defaultSchema
+}
+
+// sessionSchema is the batch Flyway 13.13.0 sends on the migration connection
+// before each migration (DbMigrate.doMigrateGroup,
+// PostgreSQLConnection.changeCurrentSchemaTo): the default schema in front of
+// the search path the connection started with, taken here as PostgreSQL's
+// default. The plan reads it as the SET search_path it is.
+func (c config) sessionSchema(m migration) script.Batch {
+	path := `"` + strings.ReplaceAll(c.schema(), `"`, `""`) + `","$user", public`
+	b := script.Parse(script.IssuerTool, "", m.id(), 1, "SELECT set_config('search_path', '"+strings.ReplaceAll(path, "'", "''")+"', false)")
+	b.Statements[0].Kind, b.Statements[0].Set = parse.KindSet, &parse.Set{Name: "search_path", Value: path}
+	return b
 }
 
 // record is the resolved configuration written to the source metadata.

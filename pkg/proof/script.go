@@ -50,7 +50,7 @@ const FlywayTransactionalLock = "flyway.postgresql.transactional.lock"
 // runnerHangs explains, per fact name, why the runner never finishes and how to fix it.
 var runnerHangs = map[string]string{
 	FlywayTransactionalLock: "Flyway (postgresql.transactional.lock=true, the default) keeps its lock transaction open on a second " +
-		"connection while this non-transactional migration runs, and CREATE INDEX CONCURRENTLY waits for that transaction " +
+		"connection while this non-transactional migration runs, and CREATE INDEX CONCURRENTLY or REINDEX CONCURRENTLY waits for that transaction " +
 		"forever (verified with Flyway 13.13.0); set flyway.postgresql.transactional.lock=false",
 }
 

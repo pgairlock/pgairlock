@@ -38,7 +38,7 @@ func (rule) Fixtures() lint.Fixtures {
 func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
 	for _, s := range p.Statements {
-		if s.NewTable {
+		if s.OnlyNewTables() {
 			continue
 		}
 		if s.Operation == plan.CreateIndex {

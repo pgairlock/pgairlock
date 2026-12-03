@@ -18,6 +18,7 @@ A migration that passes code review and linting can still stall production: a pl
 
 Railway's [incident of 2025-10-28](https://pgairlock.github.io/pgairlock/gallery/railway-2025-10-28/) added a column with an index built without `CONCURRENTLY`. The [failure gallery](lab/gallery/railway-2025-10-28/) reproduces it on 1,000,000 synthetic rows; both proofs are committed:
 
+<!-- proof: docs/gallery/railway-2025-10-28/proofs/incident.json docs/gallery/railway-2025-10-28/proofs/fixed.json -->
 | | [`V1__incident.sql`](lab/gallery/railway-2025-10-28/V1__incident.sql): plain `CREATE INDEX` | [`V2__fixed.sql`](lab/gallery/railway-2025-10-28/V2__fixed.sql): `CREATE INDEX CONCURRENTLY`, `lock_timeout = '50ms'` |
 |---|---|---|
 | Verdict | **red: do not approve** | **green: evidence holds** |
@@ -64,6 +65,7 @@ pgairlock prove --proof proof.json --format md
 pgairlock rehearse --file docs/demo/V8__customer_idx.sql --out green.json
 ```
 
+<!-- exit-codes -->
 `lint`, `rehearse` and `prove` exit with the verdict: 0 green, 1 red or lint errors, 3 amber (2 usage, 4 refused, 5 environment). Stall values depend on the machine. If a step fails, `pgairlock doctor` checks the lab read-only and prints a fix for each problem. If port 55432 is taken, publish another port and `export PGAIRLOCK_LAB_PORT=55433 PGAIRLOCK_LAB_DSN='postgres://postgres:lab@127.0.0.1:55433/postgres?sslmode=disable'`. `docker rm -f -v pgairlock-lab` removes the lab.
 
 The [quickstart](https://pgairlock.github.io/pgairlock/quickstart/) continues with your own schema as the template.
@@ -76,7 +78,7 @@ The [quickstart](https://pgairlock.github.io/pgairlock/quickstart/) continues wi
 4. **Prove**: numbered observations, invariants, attacks as "tried, expected, got", and a list of what was not checked, bound to a manifest of the inputs. The verdict is computed by code; a model may add notes that cite observations, never the verdict.
 5. **Approve**: in the console or REST API, by a DBA who is not the author. Editing the SQL makes the proof stale.
 
-More: [how it works](https://pgairlock.github.io/pgairlock/how-it-works/) (what it catches, components, how it compares), [lint rules](https://pgairlock.github.io/pgairlock/reference/rules/pga001/), [attacks](https://pgairlock.github.io/pgairlock/reference/attacks/atk-001/), [CLI reference](https://pgairlock.github.io/pgairlock/reference/cli/).
+More: [how it works](https://pgairlock.github.io/pgairlock/how-it-works/) (what it catches, components), [how it compares](https://pgairlock.github.io/pgairlock/how-it-works/#how-it-compares) to Squawk, strong_migrations, Atlas, pgroll and Database Lab Engine, [lint rules](https://pgairlock.github.io/pgairlock/reference/rules/pga001/), [attacks](https://pgairlock.github.io/pgairlock/reference/attacks/atk-001/), [CLI reference](https://pgairlock.github.io/pgairlock/reference/cli/).
 
 ## Migration sources, CI and agents
 

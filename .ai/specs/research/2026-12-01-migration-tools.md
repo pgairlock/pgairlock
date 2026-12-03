@@ -77,7 +77,22 @@ PostgreSQL rule that several tools depend on: when one simple-protocol Query mes
   - A separate **migration** connection runs the user SQL (`DbMigrate.java#L82,L408`).
   - So the history row is not committed in the same transaction as the migration's DDL.
 - **Advisory lock:** by default `flyway.postgresql.transactional.lock=true`, which uses `pg_try_advisory_xact_lock` inside a transaction on the main connection. With `false` it uses session-level `pg_try_advisory_lock` (`F/flyway-database/flyway-database-postgresql/src/main/java/org/flywaydb/database/postgresql/PostgreSQLAdvisoryLockTemplate.java#L57-L110`). Docs: "This should be set to `false` for statements such as `CREATE INDEX CONCURRENTLY`" (`F/documentation/Reference/Configuration/Flyway Namespace/Flyway PostgreSQL Namespace/Flyway PostgreSQL Transactional Lock Setting.md`).
+- **Default schema** (`defaultSchema`, else `schemas[0]`, else the connection's current schema): before each migration Flyway puts it first in the migration connection's search path (`DbMigrate.java` `doMigrateGroup`, `F/flyway-database/flyway-database-postgresql/src/main/java/org/flywaydb/database/postgresql/PostgreSQLConnection.java` `changeCurrentSchemaTo`). Checked on 2026-12-03 with `flyway/flyway:13.13.0` on PostgreSQL 17, server log of scratch databases:
+  - It sends `SELECT set_config('search_path', $1, false)` with `"app","$user", public`: the path the connection started with is kept behind the schema. It is sent inside the migration's transaction, again for every migration (also inside one `group=true` transaction), so a `SET search_path` in a migration does not reach the next one.
+  - It sends nothing when the starting path is the schema or begins with `app,`. The starting path is restored once, when the connection closes.
+  - A missing schema is created first on the main connection (`CREATE SCHEMA "app"`). With `createSchemas=false` the run fails with SQLSTATE 3F000.
+  - `public` is treated the same way (`"public","$user", public`).
 - **Failure:** if a migration fails without a transaction, Flyway inserts a history row with `success=false` and logs "Please restore backups…" (`DbMigrate.java#L341-L357`).
+
+#### Concurrent statements under the default lock (checked 2026-12-03, #296)
+flyway/flyway:13.13.0 against PostgreSQL 17.12, one scratch database per run: V1 creates `ledger` and an index, V2 is the one statement, `statement_timeout` 20 s. The REINDEX cases set `executeInTransaction=false` in the script's `.sql.conf`.
+
+| V2 | Default `postgresql.transactional.lock=true` | `=false` |
+|---|---|---|
+| `CREATE INDEX CONCURRENTLY` | waits (`Lock/virtualxid`, blocked by the main connection) until the timeout (57014); leaves an invalid index | applied |
+| `REINDEX INDEX CONCURRENTLY`, `REINDEX TABLE CONCURRENTLY` | the same wait until the timeout; leaves an invalid `_ccnew` index | applied |
+| `REINDEX SCHEMA CONCURRENTLY`, `REINDEX DATABASE CONCURRENTLY` | the same wait until the timeout | applied |
+| `DROP INDEX CONCURRENTLY` | applied, no wait | applied |
 
 ### 1.4 History
 - **Table:** `flyway_schema_history` by default (setting `flyway.table`), placed in the default schema (`Flyway Table Setting.md`).

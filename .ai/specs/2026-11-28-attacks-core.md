@@ -133,7 +133,7 @@ RED first: each `bad` fixture test must fail against a stub attack that always r
 Attacks show that one known failure mode does or does not occur on this clone with these parameters. They do not cover failure modes outside the catalog, real concurrency patterns or production data shapes.
 
 ## Changelog
-- 2026-12-03: ATK-005b is judged on lock-wait bounds, not total latency (#289, `needs-human`). The code follows in its own PR: until it merges, `decide.go` still judges total latency.
+- 2026-12-03: ATK-005b is judged on lock-wait bounds, not total latency (#289, `needs-human`; code in #324).
 - 2026-11-29: #22 NOT NULL criterion permits explained lab non-reproduction; add DEFAULT → SET NOT NULL → DROP DEFAULT as the reproducible old-INSERT case.
 - 2026-11-28: first draft.
 - 2026-11-28: review round 6 (#54): `pgairlock_rehearse` privileges pinned; `COPY … TO PROGRAM` canary (A-AC18).

@@ -1,0 +1,38 @@
+name: Gallery case proposal
+description: A public Postgres migration incident that pgairlock should reproduce
+labels: ["type:test", "area:engine", "status:spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [failure gallery](https://pgairlock.github.io/pgairlock/gallery/) reproduces incidents that their owners described in public. Use only facts from that report. Do not add private details or guess at causes.
+  - type: input
+    id: source
+    attributes:
+      label: Link to the incident report
+      description: The report by the team that had the incident, not an article about it.
+    validations:
+      required: true
+  - type: input
+    id: date
+    attributes:
+      label: Date of the incident
+      placeholder: YYYY-MM-DD
+    validations:
+      required: true
+  - type: textarea
+    id: failure
+    attributes:
+      label: Which migration failed, and how?
+      description: The type of statement and its effect, as the report states them.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: What would a safe migration look like?
+  - type: textarea
+    id: limits
+    attributes:
+      label: What can a single local Postgres not reproduce?
+      description: For example replicas, connection pools or production traffic.

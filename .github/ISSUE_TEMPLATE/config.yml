@@ -1,0 +1,10 @@
+blank_issues_enabled: true # questions use a blank issue while Discussions are off (SUPPORT.md)
+contact_links:
+  # When Discussions are enabled, change this url to https://github.com/pgairlock/pgairlock/discussions
+  # and update the question row in SUPPORT.md.
+  - name: Question
+    url: https://github.com/pgairlock/pgairlock/blob/main/SUPPORT.md
+    about: Where to ask and what to check first.
+  - name: Security problem
+    url: https://github.com/pgairlock/pgairlock/blob/main/SECURITY.md
+    about: Do not open a public issue. Report it privately.

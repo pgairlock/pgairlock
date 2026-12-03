@@ -2,6 +2,7 @@ package rehearse
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,8 +186,8 @@ func TestSourceFacts_Invariants(t *testing.T) {
 	}{
 		// CREATE INDEX CONCURRENTLY under Flyway's default lock: the runner never finishes.
 		{name: "cic lock default", dir: "cic", want: []string{"tool_runner_completes.flyway.postgresql.transactional.lock@2 broken"}, verdict: proof.VerdictRed},
-		// A non-transactional migration without such a statement (not verified against Flyway): not reproduced, amber.
-		{name: "reindex lock default", dir: "reindex_conf", want: []string{"source_semantics_unreproduced.flyway.postgresql.transactional.lock@2 unobserved"}, verdict: proof.VerdictAmber},
+		// REINDEX CONCURRENTLY made non-transactional by its script config waits the same way (#296).
+		{name: "reindex lock default", dir: "reindex_conf", want: []string{"tool_runner_completes.flyway.postgresql.transactional.lock@2 broken"}, verdict: proof.VerdictRed},
 		// A declared fact is never verified.
 		{name: "declared", dir: "reindex", fact: &source.Fact{Kind: source.FactDeclared, Name: "tx.scope", Detail: "--tx-scope=run"},
 			want: []string{"source_semantics_declared.tx.scope unobserved"}, verdict: proof.VerdictAmber},
@@ -231,6 +232,53 @@ func TestSourceFacts_Invariants(t *testing.T) {
 				if !strings.Contains(strings.Join(reasons, "\n"), "set flyway.postgresql.transactional.lock=false") {
 					t.Errorf("no fix in %v", reasons)
 				}
+			}
+		})
+	}
+}
+
+// #296: under Flyway's default lock only the statements seen to hang with Flyway
+// 13.13.0 are red (.ai/specs/research/2026-12-01-migration-tools.md, 1.3). DROP INDEX
+// CONCURRENTLY was seen to finish; the others were not run or do not wait.
+func TestSourceFacts_FlywayLockHangs(t *testing.T) {
+	const completes, unreproduced = "tool_runner_completes", "source_semantics_unreproduced"
+	for sql, want := range map[string]string{
+		"CREATE INDEX CONCURRENTLY i2 ON ledger (id)": completes,
+		"REINDEX INDEX CONCURRENTLY i":                completes,
+		"REINDEX TABLE CONCURRENTLY ledger":           completes,
+		"REINDEX SCHEMA CONCURRENTLY public":          completes,
+		"REINDEX DATABASE CONCURRENTLY":               completes,
+		"REINDEX (VERBOSE, CONCURRENTLY) INDEX i":     completes,
+		"REINDEX (CONCURRENTLY on) INDEX i":           completes,
+		"REINDEX (CONCURRENTLY 1) INDEX i":            completes,
+		"DROP INDEX CONCURRENTLY i":                   unreproduced,
+		"REINDEX INDEX i":                             unreproduced,
+		"REINDEX (CONCURRENTLY false) INDEX i":        unreproduced,
+		"REINDEX (CONCURRENTLY 0) INDEX i":            unreproduced,
+		"REINDEX SYSTEM CONCURRENTLY":                 unreproduced, // PostgreSQL rejects it
+		"VACUUM ledger":                               unreproduced,
+	} {
+		t.Run(sql, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range map[string]string{
+				"V1__t.sql": "CREATE TABLE ledger (id int); CREATE INDEX i ON ledger (id);", "V2__c.sql": sql + ";", "V2__c.sql.conf": "executeInTransaction=false\n",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := flyway.Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := Options{Source: &res}
+			pl, _, err := o.buildPlan(plan.Options{PublicSearchPath: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			invs := (&run{o: o, plan: pl, b: &book{}}).sourceFacts()
+			if len(invs) != 1 || invs[0].ID != want+".flyway.postgresql.transactional.lock@2" {
+				t.Fatalf("invariants %+v, want one %s", invs, want)
 			}
 		})
 	}
