@@ -132,7 +132,7 @@ type AlterCmd struct {
 	NotNull      bool   // add_column: NOT NULL
 	HasDefault   bool   // add_column: DEFAULT given
 	DefaultConst bool   // add_column: DEFAULT is a constant
-	Filled       bool   `json:"-"` // add_column: existing rows get a value (DEFAULT, generated, identity or serial)
+	Filled       bool   `json:"-"` // add_column: PostgreSQL validates the column's foreign keys (DEFAULT, generated or serial; not identity, seen on 17.12)
 	NotValid     bool   // add_check / add_fk: NOT VALID
 	RefTable     string // add_fk: referenced table (qualified)
 	RefBare      bool   // add_fk: the referenced table is written without a schema
@@ -591,7 +591,7 @@ func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 				inline = append(inline, AlterCmd{Op: AddForeignKey, Name: k.GetConname(), NotValid: k.GetSkipValidation(),
 					RefTable: s.qualify(k.GetPktable()), RefBare: bare(k.GetPktable()), Inline: true})
 			default: // UNIQUE, PRIMARY KEY, GENERATED, IDENTITY, …: not modeled
-				out.Filled = out.Filled || k.GetContype() == pg.ConstrType_CONSTR_GENERATED || k.GetContype() == pg.ConstrType_CONSTR_IDENTITY
+				out.Filled = out.Filled || k.GetContype() == pg.ConstrType_CONSTR_GENERATED
 				inline = append(inline, AlterCmd{Op: OtherAlter, Name: strings.ToLower(strings.TrimPrefix(k.GetContype().String(), "CONSTR_")), Inline: true})
 			}
 		}
