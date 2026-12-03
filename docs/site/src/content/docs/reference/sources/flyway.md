@@ -38,7 +38,7 @@ Every statement is its own batch (Flyway executes each one separately over JDBC)
 
 A migration is non-transactional when one of its statements matches Flyway's PostgreSQL list: `CREATE`/`DROP DATABASE`, `TABLESPACE` or `SUBSCRIPTION`, `ALTER SYSTEM`, `CREATE`/`DROP [UNIQUE] INDEX CONCURRENTLY`, `REINDEX SCHEMA`, `DATABASE` or `SYSTEM`, `VACUUM` and `DISCARD ALL`. `REINDEX … CONCURRENTLY` on an index or table and `DETACH PARTITION … CONCURRENTLY` are not on the list, so Flyway runs them in a transaction, where PostgreSQL rejects them. `executeInTransaction=false` (in `flyway.conf` or the script's `.sql.conf`) runs a migration without a transaction; a script's `.sql.conf` overrides the detection.
 
-With `postgresql.transactional.lock=true` (Flyway's default), Flyway holds an advisory lock in an open transaction on a second connection while a non-transactional migration runs. pgairlock does not reproduce that connection: it records the unreproduced fact `flyway.postgresql.transactional.lock`, so the proof is at best amber.
+With `postgresql.transactional.lock=true` (Flyway's default), Flyway holds an advisory lock in an open transaction on a second connection while a non-transactional migration runs. pgairlock does not reproduce that connection: it records the unreproduced fact `flyway.postgresql.transactional.lock`, so the proof is at best amber. It is red when the migration contains `CREATE INDEX CONCURRENTLY` or `REINDEX … CONCURRENTLY`, which wait for that transaction forever.
 
 ## Refused
 
