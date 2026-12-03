@@ -3,6 +3,7 @@
 # separated by spaces) when it is set.
 #   prove --json --out DIR ... -- FILE...  copies fixture outputs for FAKE_VERDICT (red|amber|green|none)
 #                                          into DIR and exits like the real CLI. FAKE_EXIT overrides the code.
+#                                          FAKE_LINT_LEVEL adds a SARIF finding (FAKE_RULE defaults to PGA001).
 #   lint --from=T --dir=D ... --format sarif  prints a lint SARIF log with one PGA001 result in D when
 #                                          FAKE_LINT_EXIT=1; exits FAKE_LINT_EXIT (default 0).
 #   rehearse --json --from=T --dir=D ... --out FILE  writes a pgairlock.proof/v2 proof with verdict
@@ -79,6 +80,12 @@ case "$cmd" in
       cp "$root/schema/examples/proof-$v.json" "$out/proof.json"
       cp "$root/pkg/proof/render/testdata/proof-$v.md" "$out/proof.md"
       cp "$root/pkg/proof/render/testdata/proof-$v.sarif.json" "$out/pgairlock.sarif"
+      if [[ -n "${FAKE_LINT_LEVEL:-}" ]]; then
+        jq --arg level "$FAKE_LINT_LEVEL" --arg rule "${FAKE_RULE:-PGA001}" \
+          '.runs[0].results += [{ruleId: $rule, level: $level, message: {text: "finding"}}]' \
+          "$out/pgairlock.sarif" > "$out/with-lint.sarif"
+        mv "$out/with-lint.sarif" "$out/pgairlock.sarif"
+      fi
     fi
     # FAKE_PROOF breaks proof.json: garbage, empty, invalid (JSON, not a proof), trailing (valid proof
     # followed by garbage) or twodocs (two proof documents).

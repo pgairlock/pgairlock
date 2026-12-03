@@ -139,8 +139,27 @@ func TestDoctorConnectErrorSuggestsStartingTheLab(t *testing.T) {
 	})
 	wantStatus(t, got, map[string]string{"lab_endpoint": "pass", "lab_connect": "fail", "server_version": "skip",
 		"lab_roles": "skip", "template": "skip", "disk": "skip"})
-	if !strings.Contains(got["lab_connect"].Fix, "docker compose -f lab/compose.yaml up -d") {
-		t.Errorf("fix = %q", got["lab_connect"].Fix)
+	// The same lab start as the README and the quickstart (#260), on the inspected port.
+	for _, want := range []string{"docker start pgairlock-lab",
+		fmt.Sprintf("docker run -d --name pgairlock-lab -p 127.0.0.1:%d:5432 -e POSTGRES_PASSWORD=lab postgres:17", fakeLabPort)} {
+		if !strings.Contains(got["lab_connect"].Fix, want) {
+			t.Errorf("fix = %q, want %q", got["lab_connect"].Fix, want)
+		}
+	}
+}
+
+// Issue #260: one documented way to run the lab; no fix names the removed compose file.
+func TestDoctorFixesUseTheDocumentedLabContainer(t *testing.T) {
+	lab := healthyLab()
+	lab.version = 130010 // warn: the version fix names the lab image
+	got := doctorWith(t, lab, nil)
+	for _, c := range got {
+		if strings.Contains(c.Fix, "compose") {
+			t.Errorf("%s fix = %q names docker compose", c.Name, c.Fix)
+		}
+	}
+	if want := "docker exec pgairlock-lab df -h"; !strings.Contains(got["disk"].Fix, want) {
+		t.Errorf("disk fix = %q, want %q", got["disk"].Fix, want)
 	}
 }
 

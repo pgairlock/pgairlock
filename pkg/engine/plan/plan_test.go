@@ -32,34 +32,34 @@ func TestPlan_OperationTable(t *testing.T) {
 		requires string
 	}{
 		{"CREATE INDEX ON customer_interactions (kind)", CreateIndex, LockShare, ci,
-			"write_stall_budget,ATK-005b,rows_preserved,data_preserved"},
+			"write_stall_budget,ATK-005b,ATK-006,rows_preserved,data_preserved"},
 		{"CREATE INDEX CONCURRENTLY ON customer_interactions (kind)", CreateIndexConcurrently, LockShareUpdateExclusive, ci,
 			"write_stall_budget,ATK-003,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD COLUMN note text", AddColumnOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD COLUMN n int NOT NULL DEFAULT 0", AddColumnOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD COLUMN n int NOT NULL", AddColumnNotNullNoDefault, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ALTER COLUMN body SET NOT NULL", SetNotNullOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD CONSTRAINT k CHECK (kind <> '')", AddCheckOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD CONSTRAINT k CHECK (kind <> '') NOT VALID", AddCheckNotValid, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD CONSTRAINT f FOREIGN KEY (customer_id) REFERENCES customers(id)", AddFK, LockShareRowExclusive,
-			ci + ",public.customers", "write_stall_budget,rows_preserved,data_preserved"},
+			ci + ",public.customers", "write_stall_budget,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ADD CONSTRAINT f FOREIGN KEY (customer_id) REFERENCES customers(id) NOT VALID", AddFKNotValid, LockShareRowExclusive,
-			ci + ",public.customers", "write_stall_budget,rows_preserved,data_preserved"},
+			ci + ",public.customers", "write_stall_budget,ATK-006,rows_preserved,data_preserved"},
 		// validate_constraint: TestPlan_ValidateConstraintResolvesItsKind (it needs the ADD CONSTRAINT before it).
 		{"ALTER TABLE customers RENAME COLUMN name TO full_name", RenameOp, LockAccessExclusive, "public.customers",
-			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions DROP COLUMN body", DropColumnOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,ATK-006,rows_preserved,data_preserved"},
 		{"DROP TABLE customer_interactions", DropTableOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,ATK-006,rows_preserved,data_preserved"},
 		{"ALTER TABLE customer_interactions ALTER COLUMN kind TYPE varchar(20)", AlterTypeOp, LockAccessExclusive, ci,
-			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,rows_preserved,data_preserved"},
+			"read_stall_budget,write_stall_budget,ATK-005a,ATK-001,ATK-004,ATK-006,rows_preserved,data_preserved"},
 		// DELETE and UPDATE: measured by the correctness trial, still unknown
 		// (cascades and triggers are not modeled), so never green.
 		{"UPDATE customers SET name = upper(name)", Unknown, LockNone, "public.customers", "rows_preserved,data_preserved"},
@@ -105,7 +105,7 @@ func TestPlan_MultipleSubcommandsUnion(t *testing.T) {
 	if s.Operation != "add_column+set_not_null" || s.Lock != LockAccessExclusive {
 		t.Fatalf("op=%s lock=%s", s.Operation, s.Lock)
 	}
-	if strings.Join(s.Requires, ",") != "read_stall_budget,write_stall_budget,ATK-005a,ATK-001,rows_preserved,data_preserved" {
+	if strings.Join(s.Requires, ",") != "read_stall_budget,write_stall_budget,ATK-005a,ATK-006,ATK-001,rows_preserved,data_preserved" {
 		t.Fatalf("requires = %v", s.Requires)
 	}
 }
