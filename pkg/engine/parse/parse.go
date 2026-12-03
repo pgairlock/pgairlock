@@ -88,6 +88,9 @@ type Statement struct {
 	Txn    string // begin | commit | rollback | savepoint | release | rollback_to | other
 	Chain  bool   // COMMIT AND CHAIN / ROLLBACK AND CHAIN: a new transaction starts
 	Create *CreateTable
+	// ReindexConcurrently: REINDEX … CONCURRENTLY, except SYSTEM, which
+	// PostgreSQL rejects.
+	ReindexConcurrently bool `json:"-"`
 }
 
 // CreateTable describes CREATE TABLE.
@@ -544,6 +547,16 @@ func facts(s *Statement, n *pg.Node) {
 		s.Kind, s.Table = KindDML, s.qualify(n.GetDeleteStmt().GetRelation())
 	case n.GetUpdateStmt() != nil:
 		s.Kind, s.Table = KindDML, s.qualify(n.GetUpdateStmt().GetRelation())
+	case n.GetReindexStmt() != nil:
+		x := n.GetReindexStmt()
+		s.Kind = KindOther
+		for _, p := range x.GetParams() {
+			if d := p.GetDefElem(); d.GetDefname() == "concurrently" { // the last one wins, as in PostgreSQL
+				v := strings.ToLower(d.GetArg().GetString_().GetSval())
+				s.ReindexConcurrently = x.GetKind() != pg.ReindexObjectType_REINDEX_OBJECT_SYSTEM &&
+					(d.GetArg() == nil || v == "true" || v == "on" || d.GetArg().GetInteger().GetIval() == 1)
+			}
+		}
 	default:
 		s.Kind = KindOther
 		sch := n.GetCreateSchemaStmt()
