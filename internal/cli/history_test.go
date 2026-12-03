@@ -51,12 +51,17 @@ func TestPendingHistory_LabFlagsNeedHistory(t *testing.T) {
 	}
 }
 
-// Tools whose adapter does not read history yet refuse it as invalid input.
-func TestPendingHistory_PrismaDrizzleNotYet(t *testing.T) {
-	for _, tool := range []string{"prisma", "drizzle"} {
-		out, _, code := runCLI(t, nil, "lint", "--json", "--from", tool, "--dir", t.TempDir(), "--pending", "history")
+// Prisma and Drizzle read their history only from the lab too (M-AC8).
+func TestPendingHistory_PrismaDrizzleLabOnly(t *testing.T) {
+	td := filepath.Join("..", "..", "pkg", "engine", "source")
+	for tool, args := range map[string][]string{
+		"prisma":  {"--dir", filepath.Join(td, "prisma", "testdata", "cic_mixed"), "--tool-version", "7.10.1"},
+		"drizzle": {"--dir", filepath.Join(td, "drizzle", "testdata", "cic", "drizzle")},
+	} {
+		out, _, code := runCLI(t, nil, append([]string{"lint", "--json", "--from", tool, "--pending", "history",
+			"--lab-dsn", "postgres://app:secret@db.example.com:5432/postgres"}, args...)...)
 		env := parseEnvelope(t, out)
-		if code == 0 || env.Error.Code != envelope.CodeInvalidInput || !strings.Contains(env.Error.Message, "--pending history is not supported for --from "+tool) {
+		if code == 0 || env.Error.Code != envelope.CodePolicyRefused || !strings.Contains(env.Error.Message, "not a lab target") {
 			t.Errorf("%s: exit %d\n%s", tool, code, out)
 		}
 	}

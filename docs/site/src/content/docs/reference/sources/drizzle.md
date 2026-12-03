@@ -19,7 +19,9 @@ drizzle-orm 0.45 releases (the migrator) with drizzle-kit 0.31, PostgreSQL diale
 
 `--dir` is the migrations folder (the drizzle config's `out`). It holds `meta/_journal.json` (journal version 7, dialect `postgresql`) and one `<tag>.sql` per journal entry. The driver is read from the dependencies in the nearest `package.json` at or above `--dir`.
 
-The migrator follows the journal in array order, reads `<tag>.sql`, and splits it on `--> statement-breakpoint` with no other parsing. `--pending after:<tag>` selects the entries after that tag; the default is all of them. With history (#242) a migration is pending only when its journal "when" is greater than the largest applied created_at; an unapplied migration with an older "when" is silently skipped by Drizzle (M-AC7). That rule needs the history table and is not applied by this adapter.
+The migrator follows the journal in array order, reads `<tag>.sql`, and splits it on `--> statement-breakpoint` with no other parsing. `--pending after:<tag>` selects the entries after that tag; the default is all of them.
+
+`--pending history` reads `drizzle.__drizzle_migrations` and selects as the migrator does: the entries whose journal "when" is greater than the largest applied created_at.
 
 ## Transactions
 
@@ -32,6 +34,7 @@ Every chunk of every pending migration runs as one call inside one transaction f
 - the Drizzle v1 layout (`<timestamp>_<name>/migration.sql`, no journal), and a missing `meta/_journal.json`.
 - a journal with another dialect or version, a tag that is not a file name in the folder, or a tag that appears twice.
 - no `package.json`, no PostgreSQL driver in its dependencies, more than one database driver, or a driver other than `pg` and `postgres` (for example neon, vercel-postgres, pglite, aws-data-api).
+- with `--pending history`: an unapplied entry that Drizzle would silently skip because its "when" is not newer than the last applied migration, a history row without created_at, and another table that looks like Drizzle's history (a custom migrations table or schema).
 
 ## Flags
 
