@@ -7,4 +7,5 @@ import (
 	_ "github.com/pgairlock/pgairlock/pkg/engine/attack/atk004"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/attack/atk005a"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/attack/atk005b"
+	_ "github.com/pgairlock/pgairlock/pkg/engine/attack/atk006"
 )

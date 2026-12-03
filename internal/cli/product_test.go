@@ -401,7 +401,7 @@ func TestDiffJSONGolden(t *testing.T) {
 func TestDiffPlansAndLintsTheDerivedStatements(t *testing.T) {
 	out, _, _ := runCLI(t, nil, "diff", diffOld, diffNew)
 	for _, want := range []string{
-		"DROP INDEX public.customers_email_idx;\n--   drop_index  ACCESS EXCLUSIVE  requires read_stall_budget, write_stall_budget, ATK-005a, rows_preserved, data_preserved\n",
+		"DROP INDEX public.customers_email_idx;\n--   drop_index  ACCESS EXCLUSIVE  requires read_stall_budget, write_stall_budget, ATK-005a, ATK-006, rows_preserved, data_preserved\n",
 		"--   drop_constraint  ACCESS EXCLUSIVE  requires read_stall_budget",
 		"-- PGA010 warning: ADD COLUMN created_at and DROP COLUMN legacy_code on public.customers",
 		"-- PGA010 warning: CREATE TABLE public.refunds and DROP TABLE public.audit_log",

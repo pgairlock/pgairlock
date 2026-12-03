@@ -14,7 +14,7 @@ import (
 // Every attack has doc, bad and good fixtures; the bad fixture is a plan the
 // attack applies to (it is required by the operation table).
 func TestRegistry_EveryAttackHasBadAndGood(t *testing.T) {
-	want := []string{"ATK-001", "ATK-003", "ATK-004", "ATK-005a", "ATK-005b"}
+	want := []string{"ATK-001", "ATK-003", "ATK-004", "ATK-005a", "ATK-005b", "ATK-006"}
 	var got []string
 	for _, a := range attack.All() {
 		got = append(got, a.ID())

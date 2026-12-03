@@ -154,22 +154,31 @@ else
 fi
 
 # A verdict exit code (0 green, 1 red, 3 amber) is trusted only with a proof that has the
-# shape of the expected schema (v1 for files, v2 for a migration source) and the same verdict.
+# shape of the expected schema (v1 for files, v2 for a migration source) and the expected exit.
+# In files mode, prove --out lets lint errors override the proof's verdict exit with 1.
 # Missing, empty, malformed or contradictory evidence fails closed as an environment error (5):
 # no verdict, no Markdown, no SARIF, so no comment and no success are published. Other codes
 # (2, 4, 5) pass through unchanged.
 verdict=""
 case "$code" in
   0 | 1 | 3)
-    want=""
-    case "$code" in 0) want=green ;; 1) want=red ;; 3) want=amber ;; esac
     got=""
     [[ -s "$dir/proof.json" ]] && got="$(proof_verdict "$dir/proof.json" "$schema")"
+    want=""
+    case "$got" in green) want=0 ;; red) want=1 ;; amber) want=3 ;; esac
+    # SARIF contains lint and proof findings; only PGA lint errors override the exit.
+    # Ignored lint findings are omitted by the CLI's SARIF renderer.
+    if [[ "$source_mode" == false ]] && jq -e -s '
+      length == 1 and any(.[0].runs[].results[];
+        .level == "error" and (.ruleId | type == "string" and test("^PGA[0-9]+$")))
+      ' "$dir/pgairlock.sarif" > /dev/null 2>&1; then
+      want=1
+    fi
     if [[ -z "$got" ]]; then
       echo "::error::pgairlock exited $code but wrote no valid proof ($dir/proof.json missing, empty or not a $schema document)" >&2
       code=5
-    elif [[ "$got" != "$want" ]]; then
-      echo "::error::pgairlock exited $code but the proof says $got; refusing contradictory evidence" >&2
+    elif [[ "$code" != "$want" ]]; then
+      echo "::error::pgairlock exited $code but the proof says $got and the findings imply exit $want; refusing contradictory evidence" >&2
       code=5
     else
       verdict="$got"

@@ -71,6 +71,7 @@ func RenderPage(c *Case, d *Docs) (string, error) {
 		pv.Lab.Machine, pv.Lab.ServerVersion, groupDigits(pv.Template.Rows), pv.Generated)
 
 	w("\n## What we reproduced\n\n")
+	w("What the case stages of the incident, in the source's terms. What pgairlock measures on it, and how it judges that, is pgairlock's own finding and is under the verdicts below.\n\n")
 	for _, s := range c.Reproduced {
 		w("- %s\n", s)
 	}
@@ -100,7 +101,7 @@ func RenderPage(c *Case, d *Docs) (string, error) {
 	if len(c.Incident.Expect.Lint) > 0 {
 		w("`pgairlock lint` must report %s on it.\n\n", codeList(c.Incident.Expect.Lint))
 	}
-	w("Rehearsal verdict: **%s**. The case requires:\n\n", inc.Verdict)
+	w("pgairlock's verdict, from our proof and not from the source: **%s**. The case requires:\n\n", inc.Verdict)
 	for _, br := range c.Incident.Expect.Broke {
 		w("- %s to break with a %s on `%s` of at least %s × the %d ms budget.\n", br.Attack, strings.ReplaceAll(br.Evidence.Kind, "_", " "), evidenceSubject(br.Evidence), strconv.FormatFloat(br.Evidence.MinMargin, 'f', -1, 64), c.BudgetMS)
 	}
@@ -115,7 +116,7 @@ func RenderPage(c *Case, d *Docs) (string, error) {
 		return "", err
 	}
 	w("%s\n", sqlBlock(string(sql)))
-	w("Rehearsal verdict: **%s**.\n\n", fix.Verdict)
+	w("pgairlock's verdict, from our proof: **%s**.\n\n", fix.Verdict)
 	writeProofTables(&b, fix, c.BudgetMS)
 	w("\nFull proof: [`docs/gallery/%s/proofs/fixed.json`](%sdocs/gallery/%s/proofs/fixed.json) ([rendered](%sdocs/gallery/%s/proofs/fixed.md)).\n",
 		c.ID, RepoBlob, c.ID, RepoBlob, c.ID)
