@@ -382,6 +382,15 @@
         "line": 11,
         "message": "SHARE ROW EXCLUSIVE lock on public.orders, public.customers without a lock_timeout in force",
         "fix": "add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03"
+      },
+      {
+        "rule": "PGA012",
+        "severity": "error",
+        "file": "derived.sql",
+        "statement": 11,
+        "line": 11,
+        "message": "FOREIGN KEY from public.orders to public.customers without NOT VALID checks every row while holding SHARE ROW EXCLUSIVE on public.orders and SHARE ROW EXCLUSIVE on public.customers: writes to both tables wait for the whole scan",
+        "fix": "ADD CONSTRAINT … FOREIGN KEY … NOT VALID (for a new column: add it without REFERENCES first), then VALIDATE CONSTRAINT in a separate transaction; a partitioned table accepts NOT VALID only on PG 18+: before that, add and validate the key on each partition, then add it on the partitioned table"
       }
     ],
     "unknown": [
