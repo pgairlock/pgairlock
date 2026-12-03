@@ -30,6 +30,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **gallery:** GitLab case: migration blocked by a wraparound prevention vacuum (#329)
 - **source:** Flyway default schema other than `public` (#330)
 - **docs:** Comparison pages with dated, sourced claims (#332)
+- **docs:** Contributor guide, issue forms and support page (#333)
+- **lint:** PGA012 flags a foreign key added without `NOT VALID` (#337)
+- **source:** `--pending history` for Prisma and Drizzle (#338)
+- **lint:** Ignore comments and tool-specific fixes for migration sources (#339)
+- **source:** Warn in the proof about a migration Drizzle skips (#340)
 - **case-study:** ATK-003 breaks V2 and V7 on the re-run; V10 drops first and is green (#218)
 
 ### Changed
@@ -46,6 +51,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - **plan:** Model `DROP INDEX IF EXISTS` of an index the file creates later (#217)
 - **rehearse:** Report a failed clone drop in the proof (#222)
 - **action:** Report lint errors with a green proof as a lint failure (#322)
+- **cli:** `lab init` repairs roles and config beside a valid template (#335)
+- **source:** `REINDEX … CONCURRENTLY` hangs under the Flyway transactional lock and is red (#336)
 - **lint:** PGA001 and PGA006 skip tables the same file created under unqualified names (#328)
 
 ### Security
