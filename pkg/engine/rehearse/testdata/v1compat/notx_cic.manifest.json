@@ -26,6 +26,10 @@
       {
         "id": "ATK-005b",
         "version": "1"
+      },
+      {
+        "id": "ATK-006",
+        "version": "1"
       }
     ],
     "attacks": [
@@ -84,5 +88,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:b74f7b98eddcfb60e7d03137479f8b21f1847e3532459c6cada059d56ccb11d5"
+  "manifest_sha": "sha256:0844ed147c8441b30216b6ebdb131dcc2e75f6e3ee3a4b5f08641f7e795e1f52"
 }

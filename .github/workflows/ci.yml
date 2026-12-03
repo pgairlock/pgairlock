@@ -56,7 +56,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -tags integration -count=1 -p 1 ./...
+      # The limit is per package; pkg/engine/rehearse takes 7 to 10 minutes, so the 10 minute default is too short.
+      - run: go test -tags integration -count=1 -p 1 -timeout 20m ./...
 
   integration-all:
     # The single required check for the matrix: green only when every version passed.
@@ -115,7 +116,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck -x action/scripts/*.sh action/test/run-tests.sh action/test/fake-pgairlock action/test/bin/gh scripts/first-proof.sh scripts/test-first-proof.sh
+      - run: shellcheck -x action/scripts/*.sh action/test/run-tests.sh action/test/fake-pgairlock action/test/bin/gh scripts/first-proof.sh scripts/test-first-proof.sh packaging/*.sh packaging/homebrew-tap/*.sh
       - run: bash action/test/run-tests.sh
 
   gitlab:

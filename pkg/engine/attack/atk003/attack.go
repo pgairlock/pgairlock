@@ -138,6 +138,11 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		if err := exec(ctx, mig, s.SQL); err != nil {
 			return report("got a failure in statement %d before it: %v.", s.N, err)
 		}
+		if s.Tool && s.Set != nil { // the repair session has the tool's session settings too
+			if err := exec(ctx, ctl, s.SQL); err != nil {
+				return report("got a failure in statement %d before it: %v.", s.N, err)
+			}
+		}
 	}
 
 	pid := mig.PgConn().PID()

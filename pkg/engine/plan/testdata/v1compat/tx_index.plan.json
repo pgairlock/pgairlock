@@ -26,6 +26,7 @@
         "Requires": [
           "write_stall_budget",
           "ATK-005b",
+          "ATK-006",
           "rows_preserved",
           "data_preserved"
         ],
@@ -46,6 +47,7 @@
           "requires": [
             "write_stall_budget",
             "ATK-005b",
+            "ATK-006",
             "rows_preserved",
             "data_preserved",
             "statement_understood"
@@ -88,6 +90,7 @@
         "Requires": [
           "write_stall_budget",
           "ATK-005b",
+          "ATK-006",
           "rows_preserved",
           "data_preserved"
         ],
@@ -108,6 +111,7 @@
           "requires": [
             "write_stall_budget",
             "ATK-005b",
+            "ATK-006",
             "rows_preserved",
             "data_preserved"
           ]

@@ -23,6 +23,9 @@ type Sample struct {
 	ExecStart, ExecEnd time.Time
 	// Reconnected is true when this sample replaced a broken connection first.
 	Reconnected bool
+	// Lock is the sample's lock-wait estimate, set by WithLockWaits; nil means
+	// unknown, never zero. Not part of the JSON form.
+	Lock *SampleLockWait
 }
 
 // Gap is a sample that started more than two intervals after it was scheduled.

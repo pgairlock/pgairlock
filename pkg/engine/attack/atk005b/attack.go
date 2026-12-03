@@ -54,9 +54,8 @@ func contains(xs []string, x string) bool {
 }
 
 // Run: write probes on the table while the migration runs; the build window is
-// observed in pg_stat_progress_create_index. Broke: any write stall over
-// budget. Held: the window overlapped write slots with complete coverage and
-// the stall stayed within budget. Otherwise inconclusive.
+// observed in pg_stat_progress_create_index. Decide judges the in-window
+// samples on their heavyweight-lock wait bounds (lock_wait/v1).
 func (atk) Params(_ attack.Env, table string) proof.AttackParams {
 	return proof.AttackParams{"table": table}
 }
@@ -132,6 +131,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 	for _, sr := range series {
 		samples, target = append(samples, sr.Samples...), sr.Target
 	}
+	samples = probe.WithLockWaits(samples, lp.Polls, lp.Interval, lp.Err)
 	dec, why := Decide(samples, win, budgetMS, env.Probe.Interval)
 	// In-window samples are the attack's evidence, with their lock waits;
 	// out-of-window ones are reported only. The status stays Decide's.
@@ -148,7 +148,7 @@ func (a atk) Run(ctx context.Context, env attack.Env, table string) proof.Attack
 		ScheduledAt: attack.Ts(start), StartedAt: attack.Ts(start), SHA: attack.SHA(dec.OutOfWindow)})
 	res.Evidence = append(ids.Evidence(), w, out)
 	res.Status, why = decideRun(runFacts{migrationCompleted: m.Completed, sqlState: m.SQLState}, dec, why)
-	res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d slots inside), expected in-window write stalls at most %d ms, got %s; out-of-window max %.0f ms (reported only).",
+	res.Report = fmt.Sprintf("Tried writes on %s during a %.0f ms index build (%d slots inside), expected in-window writes to wait on locks at most %d ms, got %s; out-of-window max latency %.0f ms (reported only).",
 		table, windowMS, dec.SlotsInWindow, budgetMS, why, dec.OutOfWindowMaxMS)
 	return res
 }

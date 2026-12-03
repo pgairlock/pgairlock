@@ -1,0 +1,49 @@
+{
+  "proof": "proof-lock-wait.json",
+  "invariant": "write_stall_budget.public.customer_interactions",
+  "note": "Stall budgets judge the longest heavyweight-lock wait of a probe (lock_wait/v1); total latency is shown, not budgeted.",
+  "cases": [
+    {
+      "name": "example as published",
+      "status": "held",
+      "set": {},
+      "measured": "lock wait 0–9.2 ms (O-3), total 350 ms (O-1)",
+      "concern": ""
+    },
+    {
+      "name": "broken, decimals and thousands as written",
+      "status": "broken",
+      "set": { "O-3": { "lower_bound_ms": 1250.1234, "upper_bound_ms": 1260 }, "O-1": { "value": 1580, "lower_bound": true } },
+      "measured": "lock wait 1,250.1234–1,260 ms (O-3), total ≥ 1,580 ms (O-1)",
+      "concern": "write lock wait 1,250.1234–1,260 ms vs budget 200 ms (O-3); total ≥ 1,580 ms (O-1)"
+    },
+    {
+      "name": "bounds straddle the budget",
+      "status": "unobserved",
+      "set": { "O-3": { "lower_bound_ms": 150, "upper_bound_ms": 230 } },
+      "measured": "lock wait 150–230 ms (O-3), total 350 ms (O-1)",
+      "concern": "write lock wait 150–230 ms vs budget 200 ms (O-3); total 350 ms (O-1)"
+    },
+    {
+      "name": "incomplete coverage",
+      "status": "unobserved",
+      "set": { "O-3": { "lower_bound_ms": 1, "upper_bound_ms": 350, "coverage": "incomplete", "coverage_reason": "probe reconnected" } },
+      "measured": "lock wait 1–350 ms (O-3), total 350 ms (O-1)",
+      "concern": "write lock wait 1–350 ms vs budget 200 ms, coverage incomplete: probe reconnected (O-3); total 350 ms (O-1)"
+    },
+    {
+      "name": "sampler error after a proven break",
+      "status": "broken",
+      "set": { "O-3": { "lower_bound_ms": 250, "upper_bound_ms": 260, "error": "sampler connection lost" } },
+      "measured": "total 350 ms (O-1)",
+      "concern": "write lock wait 250–260 ms vs budget 200 ms, lock sampler error: sampler connection lost (O-3); total 350 ms (O-1)"
+    },
+    {
+      "name": "sampler error without a break",
+      "status": "unobserved",
+      "set": { "O-3": { "error": "sampler connection lost" } },
+      "measured": "total 350 ms (O-1)",
+      "concern": "write lock sampler error: sampler connection lost (O-3)"
+    }
+  ]
+}

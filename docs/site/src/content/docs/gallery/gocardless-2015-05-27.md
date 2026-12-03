@@ -17,6 +17,8 @@ Numbers about pgairlock on this page come from our proofs: one rehearsal per mig
 
 ## What we reproduced
 
+What the case stages of the incident, in the source's terms. What pgairlock measures on it, and how it judges that, is pgairlock's own finding and is under the verdicts below.
+
 - the ALTER TABLE that drops and recreates the foreign key queued behind a long-running read on the referenced table
 - reads of the referenced table piling up behind the queued ALTER TABLE
 
@@ -54,7 +56,7 @@ ALTER TABLE invoice_drafts
 
 `pgairlock lint` must report `PGA006` on it.
 
-Rehearsal verdict: **red**. The case requires:
+pgairlock's verdict, from our proof and not from the source: **red**. The case requires:
 
 - ATK-005a to break with a read stall on `public.customers` of at least 2 × the 200 ms budget.
 
@@ -94,7 +96,7 @@ ALTER TABLE invoice_drafts
 ALTER TABLE invoice_drafts VALIDATE CONSTRAINT invoice_drafts_customer_id_fkey;
 ```
 
-Rehearsal verdict: **green**.
+pgairlock's verdict, from our proof: **green**.
 
 | Attack | Status | Invariant | Lock waits it cites (budget 200 ms) |
 |---|---|---|---|

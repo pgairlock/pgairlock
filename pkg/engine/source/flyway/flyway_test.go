@@ -195,15 +195,6 @@ func TestAdapterFlyway_Placeholders(t *testing.T) {
 	if err != nil || r.Script.Statements()[0].SQL != "CREATE TABLE public.t (id int)" {
 		t.Errorf("defaultSchema from schemas: %v %+v", err, r.Script.Statements())
 	}
-	// Review of #291: Flyway makes another default schema the connection's search
-	// path; until that session setup is reproduced, such a config is rejected.
-	for name, conf := range map[string]string{"defaultSchema": "flyway.defaultSchema=app\n", "schemas": "flyway.schemas=app,other\n"} {
-		dir := t.TempDir()
-		write(t, dir, "V1__x.sql", "ALTER TABLE ledger ADD COLUMN x int;\n")
-		write(t, dir, "flyway.conf", conf)
-		_, err := Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
-		t.Run("non-public "+name, func(t *testing.T) { wantSemanticsError(t, err, "flyway.conf", "default schema") })
-	}
 	// Review of #291: an unreadable .sql.conf is an error, never "no configuration".
 	dir = t.TempDir()
 	write(t, dir, "V1__x.sql", "REINDEX INDEX CONCURRENTLY i;\n")
@@ -322,5 +313,65 @@ func write(t *testing.T, dir, name, text string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// #292: Flyway sends its default schema before every migration, inside the
+// migration's transaction, in front of the connection's own search path
+// (checked with Flyway 13.13.0, research section 1.3).
+func TestAdapterFlyway_DefaultSchema(t *testing.T) {
+	const app = `SELECT set_config('search_path', '"app","$user", public', false)`
+	loadConf := func(t *testing.T, conf string) source.Result {
+		t.Helper()
+		dir := t.TempDir()
+		write(t, dir, "V1__t.sql", "CREATE TABLE app.t (id int);\n")
+		write(t, dir, "V2__i.sql", "CREATE INDEX CONCURRENTLY i ON app.t (id);\n")
+		write(t, dir, "V3__empty.sql", "-- nothing\n")
+		write(t, dir, "flyway.conf", conf)
+		r, err := Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for name, c := range map[string]struct{ conf, set string }{
+		"defaultSchema": {"flyway.defaultSchema=app\n", app},
+		"schemas":       {"flyway.schemas=app,other\n", app},
+		"quoted":        {"flyway.defaultSchema=it's \"x\"\n", `SELECT set_config('search_path', '"it''s ""x""","$user", public', false)`},
+		"group":         {"flyway.defaultSchema=app\nflyway.group=true\nflyway.mixed=true\n", app},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := loadConf(t, c.conf)
+			var got []string
+			for _, seg := range r.Script.Segments {
+				for _, b := range seg.Batches {
+					got = append(got, string(b.Issuer)+" "+b.SQL)
+				}
+			}
+			want := []string{"tool " + c.set, "migration CREATE TABLE app.t (id int)", "tool " + c.set, "migration CREATE INDEX CONCURRENTLY i ON app.t (id)"}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("batches:\n got %q\nwant %q", got, want)
+			}
+		})
+	}
+	// The plan knows the path changed: a qualified name stays modelled (the new
+	// table carries across the COMMIT), an unqualified one is never public.
+	p := plan.BuildScript(loadConf(t, "flyway.defaultSchema=app\n").Script, plan.Options{PublicSearchPath: true})
+	if p.Unknown() || !p.Statements[3].NewTable {
+		t.Errorf("qualified statements are not modelled: %+v", p.Statements)
+	}
+	dir := t.TempDir()
+	write(t, dir, "V1__t.sql", "ALTER TABLE ledger ADD COLUMN x int;\n")
+	write(t, dir, "flyway.conf", "flyway.defaultSchema=app\n")
+	r, err := Adapter{}.Load(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := plan.BuildScript(r.Script, plan.Options{PublicSearchPath: true}); !p.Statements[1].Unknown {
+		t.Error("an unqualified name under default schema app resolved to public")
+	}
+	// public (the default) sends nothing: {public} is confirmed by the rehearsal.
+	if r := loadConf(t, "flyway.defaultSchema=public\n"); len(r.Script.Statements()) != 2 {
+		t.Errorf("default schema public: %+v", r.Script.Statements())
 	}
 }

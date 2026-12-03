@@ -46,7 +46,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 	var t timeouts
 	for _, s := range p.Statements {
 		t.apply(s)
-		if len(s.Subjects) == 0 || s.NewTable || !blocking(s.Lock) || t.inForce() {
+		if len(s.Subjects) == 0 || s.OnlyNewTables() || !blocking(s.Lock) || t.inForce() {
 			continue
 		}
 		out = append(out, lint.At(ID, lint.Error, s, string(s.Lock)+" lock on "+strings.Join(s.Subjects, ", ")+" without a lock_timeout in force").WithFix(Fix))
