@@ -1,0 +1,27 @@
+name: Feature
+description: Something new that pgairlock should do
+labels: ["type:feat", "status:spec"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you have?
+      description: Who has it, when, and what you do about it today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should be possible afterwards?
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Optional. A maintainer can write these with you. Mark negative cases.
+      placeholder: "- Given … When … Then …"
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of scope, and issues this depends on

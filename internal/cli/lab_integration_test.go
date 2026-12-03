@@ -151,3 +151,82 @@ func TestLabInitRefusesWithoutForceAndPreservesTemplate(t *testing.T) {
 		t.Fatalf("refusal changed template: OID %d -> %d, digest %s -> %s", oid, afterOID, digest, afterDigest)
 	}
 }
+
+// Issue #277: plain lab init repairs the roles and the config beside a sealed template and leaves the
+// template alone; an unsealed (incomplete) one is refused before anything changes.
+func TestLabInitRepairsRolesOnlyBesideSealedTemplate(t *testing.T) {
+	ctx := context.Background()
+	dsn := labtest.DSN(t)
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	t.Setenv(golden.LabPortEnv, fmt.Sprint(admin.Config().Port))
+	const db = "pgairlock_golden_cli_repair"
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := admin.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Never replace a pre-existing database during test setup.
+	if _, err := golden.Generate(ctx, admin, golden.Options{Database: db, Customers: 10, Interactions: 100, Seed: 42}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		exec("ALTER DATABASE " + db + " IS_TEMPLATE false")
+		exec("DROP DATABASE " + db)
+	}()
+	for _, tc := range []struct {
+		name, alter string
+		repaired    bool
+	}{
+		{"sealed", "IS_TEMPLATE true ALLOW_CONNECTIONS false", true},
+		{"not a template", "IS_TEMPLATE false ALLOW_CONNECTIONS false", false},
+		{"accepts connections", "IS_TEMPLATE true ALLOW_CONNECTIONS true", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec("ALTER DATABASE " + db + " " + tc.alter)
+			want, cfg := labtest.Roles(t, admin)
+			exec("ALTER ROLE " + pgx.Identifier{want.Rehearse.User}.Sanitize() + " CREATEDB PASSWORD 'other'")
+			if err := os.Chmod(cfg, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// xmin changes with every ALTER DATABASE, the OID with a rebuild.
+			state := func() (s string) {
+				t.Helper()
+				if err := admin.QueryRow(ctx, "SELECT oid::text || '/' || xmin::text FROM pg_database WHERE datname = $1", db).Scan(&s); err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			before := state()
+			var out, errb bytes.Buffer
+			code := Run(ctx, []string{"lab", "init", "--dsn", dsn, "--template", db, "--lab-config", cfg},
+				Deps{Stdout: &out, Stderr: &errb, OSUser: "op", Getenv: func(string) string { return "" }})
+			if after := state(); after != before {
+				t.Errorf("template changed: %s -> %s", before, after)
+			}
+			if tc.repaired != (code == 0) {
+				t.Fatalf("exit %d, want repaired=%v: %s%s", code, tc.repaired, out.String(), errb.String())
+			}
+			if !tc.repaired && !strings.Contains(errb.String(), golden.ErrExists.Error()) {
+				t.Errorf("stderr %q, want the refusal to name --force", errb.String())
+			}
+			if lc, err := golden.LoadLabConfig(cfg); err != nil || lc != want {
+				t.Errorf("config = %+v (%v), want its roles and passwords kept", lc, err)
+			}
+			st, err := os.Stat(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Mode().Perm() == 0o600; got != tc.repaired {
+				t.Errorf("config mode %v, want repaired=%v", st.Mode().Perm(), tc.repaired)
+			}
+			if p := roleProblem(ctx, pgxLab{admin}, want.Rehearse); (p == "") != tc.repaired {
+				t.Errorf("role problem = %q, want repaired=%v", p, tc.repaired)
+			}
+		})
+	}
+}

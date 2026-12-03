@@ -1,0 +1,33 @@
+name: Adapter request
+description: Read the migrations of another migration tool or ORM
+labels: ["type:feat", "area:engine", "status:spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An adapter runs migrations the way the tool does. Flyway, Prisma Migrate and Drizzle Kit [already have one](https://pgairlock.github.io/pgairlock/reference/sources/flyway/).
+  - type: input
+    id: tool
+    attributes:
+      label: Tool and version
+    validations:
+      required: true
+  - type: textarea
+    id: layout
+    attributes:
+      label: What does a migrations directory look like?
+      description: File names and one small example migration, without private schema details. Say whether the files are SQL or code, and which command prints the SQL if they are code.
+    validations:
+      required: true
+  - type: textarea
+    id: execution
+    attributes:
+      label: How does the tool run them?
+      description: What you know about transactions, statement splitting, and how it records which migrations are applied. Links to its documentation or source help most.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test the adapter on a real project
+        - label: I would like to write it

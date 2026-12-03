@@ -1,0 +1,44 @@
+id: gitlab-2026-08-05
+title: Migration blocked by a wraparound prevention vacuum
+source:
+  url: https://gitlab.com/gitlab-com/gl-infra/production/-/issues/22642
+  published: 2026-08-05
+  checked: 2026-12-02
+summary: >-
+  According to GitLab's incident issue, a wraparound prevention vacuum on the deployments table
+  of the main database prevented a post-deployment migration from running, so the production
+  post-deployment migration pipeline failed repeatedly from 03:17 UTC and blocked deployments; a
+  note in the issue says vacuum on this table may take up to 3.5 hours. The issue states that
+  after the vacuum ended, retries failed with lock timeouts, the log showing the migration retry
+  LOCK TABLE projects, deployments IN ACCESS EXCLUSIVE MODE with a 2000 ms lock timeout until
+  its attempts were exhausted. The team marked the migration as complete, the retried pipeline
+  passed, and the migration is to be reintroduced for a low-traffic window.
+reproduced:
+  - the migration's DDL kept from running by a wraparound prevention vacuum's lock (staged as a SHARE UPDATE EXCLUSIVE holder)
+  - the DDL failing to get its lock within its 2 s lock_timeout (55P03)
+not_reproduced:
+  - a real vacuum (an open transaction holding LOCK TABLE ... IN SHARE UPDATE EXCLUSIVE MODE stands in for its lock)
+  - a vacuum running for hours (our blocker holds the lock for 5 seconds)
+  - the explicit LOCK TABLE (pgairlock does not model it; the drops take the same ACCESS EXCLUSIVE locks)
+  - the lock retry loop and the lock timeouts on busy tables after the vacuum ended
+  - an effect on application queries (the issue describes none; the write stall in the red proof is pgairlock's finding)
+  - the failed pipeline, blocked deployments and marking the migration as complete
+  - production table sizes and traffic
+template: {name: gallery_gitlab, rows: 20000}
+budget_ms: 200
+files: [case.yaml, template.sql, V1__incident.sql, V2__fixed.sql]
+incident:
+  file: V1__incident.sql
+  undo: null
+  queries: null
+  expect:
+    verdict: red
+    broke:
+      - attack: ATK-006
+        evidence: {kind: write_stall, table: public.releases, min_margin: 5.0}
+fixed:
+  file: V2__fixed.sql
+  undo: null
+  queries: null
+  expect: {verdict: green}
+reproducible: true

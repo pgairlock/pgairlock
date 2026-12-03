@@ -35,16 +35,16 @@ func TestNewTableExempt(t *testing.T) {
 	}
 }
 
-// pgairlock lint plans without a confirmed search_path: unqualified names
-// are unresolved and cannot receive a new-table exemption.
-func TestNewTableUnconfirmedSearchPathWarns(t *testing.T) {
-	p := plan.Build(parse.ParseFile("V1__t.sql", "CREATE TABLE notes (id bigint primary key, body text);\nCREATE INDEX ON notes (body);"))
-	if f := (rule{}).Check(p); len(f) != 1 {
-		t.Fatalf("unresolved index: want one finding, got %+v", f)
-	}
-	p = plan.Build(parse.ParseFile("V1__t.sql", "CREATE INDEX ON notes (body);"))
-	if f := (rule{}).Check(p); len(f) != 1 {
-		t.Fatalf("index on an existing table: want one finding, got %+v", f)
+// pgairlock lint plans without a confirmed search_path: an unqualified name is
+// exempt only while it still means the table the file created (#321).
+// This test used to require a finding on such an index: the false positive
+// that made typical Prisma migrations fail lint.
+func TestNewTableUnconfirmedSearchPath(t *testing.T) {
+	const create, index = "CREATE TABLE notes (id bigint primary key, body text);\n", "CREATE INDEX ON notes (body);"
+	for sql, want := range map[string]int{create + index: 0, create + "SET search_path = app;\n" + index: 1, index: 1} {
+		if f := (rule{}).Check(plan.Build(parse.ParseFile("V1__t.sql", sql))); len(f) != want {
+			t.Errorf("%q: want %d findings, got %+v", sql, want, f)
+		}
 	}
 }
 

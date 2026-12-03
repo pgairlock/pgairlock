@@ -43,6 +43,15 @@ func (o Options) buildPlan(popts plan.Options) (plan.Plan, *plan.Plan, error) {
 	return pl, nil, nil
 }
 
+// sessionSchema is the schema Flyway puts first in the migration session's
+// search path when it is not public, or "".
+func (o Options) sessionSchema() string {
+	if o.Source == nil || o.Source.Source.Tool != "flyway" || o.Source.Source.Config["defaultSchema"] == "public" {
+		return ""
+	}
+	return o.Source.Source.Config["defaultSchema"]
+}
+
 // adversaryRuns reports whether the model adversary runs in this rehearsal.
 // Its input is built from the forward file only, so a migration source is
 // rehearsed without it (#307): a server with PGAIRLOCK_ADVERSARY set still

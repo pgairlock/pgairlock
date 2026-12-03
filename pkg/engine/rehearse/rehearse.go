@@ -806,7 +806,7 @@ func (r *run) newClone(ctx context.Context, purpose string) (*pgx.ConnConfig, fu
 	r.b.add(proof.Observation{Type: "clone_created_ms", Subject: name, Value: attack.Num(float64(c.Duration.Microseconds()) / 1000),
 		ScheduledAt: attack.Ts(now), StartedAt: attack.Ts(now), SHA: attack.SHA([]any{name, c.OID})})
 	if err := r.lease.Step(ctx, func(ctx context.Context, lab *pgx.Conn) error {
-		return prepareClone(ctx, lab, name, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)
+		return prepareClone(ctx, lab, name, *r.o.Roles, r.o.sessionSchema(), r.plan.Subjects(), r.o.StatementLog)
 	}); err != nil {
 		return nil, nil, "", errors.Join(fmt.Errorf("rehearse: prepare clone %s: %w", name, err), drop())
 	}
@@ -866,7 +866,7 @@ func (r *run) twin(ctx context.Context, purpose string) (*pgx.ConnConfig, *pgx.C
 		if _, err := lab.Exec(ctx, clone.CreateDatabaseSQL(lab, workName, name)); err != nil {
 			return fmt.Errorf("rehearse: twin %s: %w", workName, err)
 		}
-		return prepareClone(ctx, lab, workName, *r.o.Roles, r.plan.Subjects(), r.o.StatementLog)
+		return prepareClone(ctx, lab, workName, *r.o.Roles, r.o.sessionSchema(), r.plan.Subjects(), r.o.StatementLog)
 	}); err != nil {
 		return nil, nil, nil, errors.Join(err, drop())
 	}

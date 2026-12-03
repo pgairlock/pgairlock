@@ -34,6 +34,21 @@
 // `${flyway:table}` are supported, and `${flyway:defaultSchema}` when
 // `flyway.defaultSchema` or `flyway.schemas` sets it.
 //
+// # Default schema
+//
+// With a default schema other than `public` (`flyway.defaultSchema`, else the
+// first of `flyway.schemas`), Flyway puts that schema in front of the
+// connection's search path before every migration, inside the migration's
+// transaction. The adapter sends the same call as a tool-issued batch:
+// `SELECT set_config('search_path', '"app","$user", public', false)`. It assumes
+// the migration user's own search path is PostgreSQL's default.
+//
+//   - Schema-qualified names are planned as usual. Unqualified names are
+//     taken to be in the default schema and measured there, but the plan does not
+//     confirm it, so the proof is at best amber.
+//   - The schema must exist in the lab template. Flyway would create a missing
+//     one; pgairlock refuses the rehearsal.
+//
 // # Transactions
 //
 // Every statement is its own batch (Flyway executes each one separately over
@@ -72,7 +87,6 @@
 //     the config file.
 //   - locations that are not `filesystem:`, or not a plain directory inside
 //     `--dir`.
-//   - a default schema other than `public`.
 //   - SQL files that are not versioned, undo or repeatable migrations
 //     (callbacks and other SQL files), two migrations with the same version or
 //     description, and script configuration keys other than
@@ -165,7 +179,7 @@ func (a Adapter) Load(opts source.Options) (source.Result, error) {
 	if opts.Pending.History {
 		pending, err = cfg.selectHistory(migs, opts.Pending.Applied)
 		src.Config["pending"] = "history"
-		src.Config["history.table"] = source.HistoryTable{Schema: "public", Table: cfg.table}.String()
+		src.Config["history.table"] = source.HistoryTable{Schema: cfg.schema(), Table: cfg.table}.String()
 	} else {
 		pending, err = selectPending(migs, opts.Pending)
 	}
@@ -229,7 +243,7 @@ func (c config) segment(m migration) (script.Segment, error) {
 	if err != nil {
 		return script.Segment{}, err
 	}
-	f := parse.ParseFile(m.path, text)
+	f := parse.ParseFileIn(m.path, text, c.schema())
 	var seg script.Segment
 	hasTx, hasNonTx := false, false
 	for _, s := range f.Statements {
@@ -251,6 +265,9 @@ func (c config) segment(m migration) (script.Segment, error) {
 		seg.Batches = append(seg.Batches, script.Batch{Issuer: script.IssuerMigration, SQL: s.SQL, Statements: []script.Statement{{
 			Statement: s, Origin: script.Origin{Path: m.path, Line: s.Line, Migration: m.id()},
 		}}})
+	}
+	if c.schema() != "public" && len(seg.Batches) > 0 {
+		seg.Batches = slices.Insert(seg.Batches, 0, c.sessionSchema(m))
 	}
 	seg.Tx = !hasNonTx && c.executeInTransaction
 	if m.conf != nil {

@@ -26,7 +26,11 @@ Subcommands:
 ## `pgairlock lab init`
 
 ```text
-Build the lab template and the lab roles
+Build the lab template, create the least-privilege lab roles and write the lab config.
+
+When the template already exists and is complete, it is kept as it is and only the roles and the
+config are repaired. An incomplete template, or --rows, --customers or --seed with an existing
+template, is refused without --force.
 ```
 
 Usage:

@@ -199,6 +199,22 @@ func TestFlywayHistoryTable(t *testing.T) {
 	if err != nil || ht != (source.HistoryTable{Tool: "flyway", Schema: "public", Table: "my_history"}) {
 		t.Errorf("HistoryTable = %+v, %v", ht, err)
 	}
+	// #292: the table is in the default schema, and so is the recorded name.
+	write(t, dir, "flyway.conf", "flyway.locations=filesystem:sql\nflyway.placeholders.col=id\nflyway.schemas=app\n")
+	ht, err = Adapter{}.HistoryTable(source.Options{Dir: dir, ToolVersion: "13.13.0"})
+	if err != nil || ht != (source.HistoryTable{Tool: "flyway", Schema: "app", Table: "flyway_schema_history"}) {
+		t.Errorf("HistoryTable = %+v, %v", ht, err)
+	}
+	r, err := loadHistory(t, dir, &source.History{Table: ht, Missing: true})
+	if err != nil || r.Source.Config["history.table"] != "app.flyway_schema_history" {
+		t.Errorf("history.table = %q, %v", r.Source.Config["history.table"], err)
+	}
+	// Schemas other than the default one stay refused (review of #305).
+	for _, conf := range []string{"flyway.schemas=app,other\n", "flyway.defaultSchema=app\nflyway.schemas=public\n"} {
+		write(t, dir, "flyway.conf", "flyway.locations=filesystem:sql\n"+conf)
+		_, err = loadHistory(t, dir, &source.History{Table: ht, Missing: true})
+		wantSemanticsError(t, err, "flyway.conf", "schemas")
+	}
 }
 
 // Review of #305: settings that change Flyway's history validation are not

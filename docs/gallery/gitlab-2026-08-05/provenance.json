@@ -1,0 +1,252 @@
+{
+  "schema": "pgairlock.gallery-provenance/v1",
+  "case": "gitlab-2026-08-05",
+  "commit": "27b8d12151b8da760a6e47b1aed3d2d9f3b9b51c",
+  "generated": "2026-12-02",
+  "recipe_sha256": "3d2f7f6751260da57b217b65e27516cadf39bbd3e442eeb358ac0a0f9f45a42a",
+  "template": {
+    "name": "gallery_gitlab",
+    "rows": 20000
+  },
+  "budget_ms": 200,
+  "files": {
+    "V1__incident.sql": "sha256:ddb968d1461a29d5913ae33754410bbc065cca1ee3f0cb995f507639d5f0246d",
+    "V2__fixed.sql": "sha256:57f4bca8177e767557d21b0047d62b64ba0db04e0be80fca94c3fb01c78f151a",
+    "case.yaml": "sha256:a1f0639e34b0b311a494f181adb8830d2b41874f021a930f939c5f264746a2ce",
+    "template.sql": "sha256:08cd31967a1509982fe79d059695c2c29d78ddafaa8c14d5a5bddf5b716e59c0"
+  },
+  "tool": {
+    "engine_version": "0.2.0-dev",
+    "go_version": "go1.27.4"
+  },
+  "lab": {
+    "machine": "Apple M4 (darwin/arm64)",
+    "server_version": "17.12"
+  },
+  "variants": {
+    "fixed": {
+      "proof": "proofs/fixed.json",
+      "proof_digest": "sha256:5b0d1886518a210519cd3278bdda3c4cfb822519e4630a57e8691112551267b1",
+      "manifest": {
+        "attack_params": {
+          "ATK-005a.public.accounts": {
+            "hold_ms": 5000,
+            "table": "public.accounts"
+          },
+          "ATK-005a.public.releases": {
+            "hold_ms": 5000,
+            "table": "public.releases"
+          },
+          "ATK-006.public.accounts": {
+            "hold_ms": 5000,
+            "table": "public.accounts"
+          },
+          "ATK-006.public.releases": {
+            "hold_ms": 5000,
+            "table": "public.releases"
+          }
+        },
+        "attack_registry": [
+          {
+            "id": "ATK-001",
+            "version": "1"
+          },
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-004",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          },
+          {
+            "id": "ATK-006",
+            "version": "1"
+          }
+        ],
+        "attacks": [
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-006",
+            "version": "1"
+          }
+        ],
+        "budgets": {
+          "read_stall_budget.public.accounts": 200,
+          "read_stall_budget.public.releases": 200,
+          "write_stall_budget.public.accounts": 200,
+          "write_stall_budget.public.releases": 200
+        },
+        "concurrency": 0,
+        "engine_version": "0.2.0-dev",
+        "files": [
+          {
+            "name": "V2__fixed.sql",
+            "role": "forward",
+            "sha": "sha256:57f4bca8177e767557d21b0047d62b64ba0db04e0be80fca94c3fb01c78f151a",
+            "transactional": true
+          }
+        ],
+        "fixture_seed": 0,
+        "golden_schema_sha": "sha256:1af2db098d93ac2db94ffd81cec923a4891769990ba651086d4c187777ec34cc",
+        "qps": 0,
+        "rules": [
+          {
+            "id": "PGA001",
+            "version": "2"
+          },
+          {
+            "id": "PGA006",
+            "version": "2"
+          },
+          {
+            "id": "PGA007",
+            "version": "1"
+          },
+          {
+            "id": "PGA008",
+            "version": "1"
+          },
+          {
+            "id": "PGA009",
+            "version": "1"
+          },
+          {
+            "id": "PGA010",
+            "version": "1"
+          },
+          {
+            "id": "PGA011",
+            "version": "1"
+          }
+        ],
+        "schema": "pgairlock.manifest/v1",
+        "server_version_num": 170012,
+        "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+      }
+    },
+    "incident": {
+      "proof": "proofs/incident.json",
+      "proof_digest": "sha256:7df8d3ba492e107512c213d9b9930ab8a894c2164dbaac92546029b249be074c",
+      "manifest": {
+        "attack_params": {
+          "ATK-005a.public.accounts": {
+            "hold_ms": 5000,
+            "table": "public.accounts"
+          },
+          "ATK-005a.public.releases": {
+            "hold_ms": 5000,
+            "table": "public.releases"
+          },
+          "ATK-006.public.accounts": {
+            "hold_ms": 5000,
+            "table": "public.accounts"
+          },
+          "ATK-006.public.releases": {
+            "hold_ms": 5000,
+            "table": "public.releases"
+          }
+        },
+        "attack_registry": [
+          {
+            "id": "ATK-001",
+            "version": "1"
+          },
+          {
+            "id": "ATK-003",
+            "version": "1"
+          },
+          {
+            "id": "ATK-004",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-005b",
+            "version": "1"
+          },
+          {
+            "id": "ATK-006",
+            "version": "1"
+          }
+        ],
+        "attacks": [
+          {
+            "id": "ATK-005a",
+            "version": "1"
+          },
+          {
+            "id": "ATK-006",
+            "version": "1"
+          }
+        ],
+        "budgets": {
+          "read_stall_budget.public.accounts": 200,
+          "read_stall_budget.public.releases": 200,
+          "write_stall_budget.public.accounts": 200,
+          "write_stall_budget.public.releases": 200
+        },
+        "concurrency": 0,
+        "engine_version": "0.2.0-dev",
+        "files": [
+          {
+            "name": "V1__incident.sql",
+            "role": "forward",
+            "sha": "sha256:ddb968d1461a29d5913ae33754410bbc065cca1ee3f0cb995f507639d5f0246d",
+            "transactional": true
+          }
+        ],
+        "fixture_seed": 0,
+        "golden_schema_sha": "sha256:1af2db098d93ac2db94ffd81cec923a4891769990ba651086d4c187777ec34cc",
+        "qps": 0,
+        "rules": [
+          {
+            "id": "PGA001",
+            "version": "2"
+          },
+          {
+            "id": "PGA006",
+            "version": "2"
+          },
+          {
+            "id": "PGA007",
+            "version": "1"
+          },
+          {
+            "id": "PGA008",
+            "version": "1"
+          },
+          {
+            "id": "PGA009",
+            "version": "1"
+          },
+          {
+            "id": "PGA010",
+            "version": "1"
+          },
+          {
+            "id": "PGA011",
+            "version": "1"
+          }
+        ],
+        "schema": "pgairlock.manifest/v1",
+        "server_version_num": 170012,
+        "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
+      }
+    }
+  }
+}

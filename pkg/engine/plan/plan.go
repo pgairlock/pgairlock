@@ -123,6 +123,9 @@ type Statement struct {
 	// one (the tool committed a transaction segment, or an implicit
 	// multi-statement call ended), so transaction-local settings are gone.
 	TxBoundary bool `json:"-"`
+	// CreatedHere: the Subjects that an unqualified name says were created
+	// earlier in the same file. Only lint reads it (OnlyNewTables).
+	CreatedHere []string `json:"-"`
 }
 
 // Finding is a plan-level problem with the file itself.
@@ -499,6 +502,7 @@ func BuildScript(sc script.Script, o Options) Plan {
 		}
 		p.Statements = append(p.Statements, s)
 	}
+	markCreatedHere(p.Statements)
 	return p
 }
 
