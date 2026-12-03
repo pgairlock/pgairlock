@@ -88,7 +88,7 @@ func labUpFix(in doctorInputs) string {
 		labContainer, labContainer, port)
 }
 
-// labInitFix is the lab init command for the inspected lab and template; force when the template exists.
+// labInitFix is the lab init command for the inspected lab and template; force when it exists but is not valid.
 // An endpoint given as a flag is carried over (lab init takes --dsn and reads the port from the environment),
 // with the password replaced by a placeholder.
 func labInitFix(in doctorInputs, force bool) string {
@@ -186,23 +186,24 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 		add("server_version", checkPass, detail, "")
 	}
 
-	// The template is read early so the role fixes know whether lab init needs --force.
+	// The template is read early: lab init keeps a valid one and needs --force only past an invalid one.
 	var tmpl labTemplate
 	tmplFound, tmplErr := false, error(nil)
 	if lab != nil {
 		tmpl, tmplFound, tmplErr = lab.Template(ctx, in.template)
 	}
+	force := tmplFound && (!tmpl.IsTemplate || tmpl.AllowConn)
 
 	// 4. lab_config
 	var lc golden.LabConfig
 	configOK := false
 	if st, err := os.Stat(in.cfgPath); err != nil {
-		add("lab_config", checkFail, err.Error(), labInitFix(in, tmplFound))
+		add("lab_config", checkFail, err.Error(), labInitFix(in, force))
 	} else if perm := st.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
 		add("lab_config", checkFail, fmt.Sprintf("%s has mode %04o: readable by group or others (want 0600)", in.cfgPath, perm), "chmod 600 "+shellQuote(in.cfgPath))
 	} else if lc, err = golden.LoadLabConfig(in.cfgPath); err != nil {
 		// lab init reloads this file and stops on the same error: move it aside first.
-		add("lab_config", checkFail, err.Error(), "mv "+shellQuote(in.cfgPath)+" "+shellQuote(in.cfgPath+".bak")+" && "+labInitFix(in, tmplFound))
+		add("lab_config", checkFail, err.Error(), "mv "+shellQuote(in.cfgPath)+" "+shellQuote(in.cfgPath+".bak")+" && "+labInitFix(in, force))
 	} else {
 		configOK = true
 		add("lab_config", checkPass, in.cfgPath, "")
@@ -222,7 +223,7 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 			}
 		}
 		if len(problems) > 0 {
-			add("lab_roles", checkFail, strings.Join(problems, "; "), labInitFix(in, tmplFound))
+			add("lab_roles", checkFail, strings.Join(problems, "; "), labInitFix(in, force))
 		} else {
 			add("lab_roles", checkPass, lc.Rehearse.User+", "+lc.Probe.User+": least privilege, log in", "")
 		}
