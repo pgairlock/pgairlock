@@ -137,6 +137,7 @@ func (Adapter) Load(opts source.Options) (source.Result, error) {
 		if fact != nil {
 			src.Facts = append(src.Facts, *fact)
 		}
+		seg.Comments = script.Comments(parse.ParseFile(rel, string(raw)), d, 1)
 		src.Pending = append(src.Pending, d)
 		segs = append(segs, seg)
 	}

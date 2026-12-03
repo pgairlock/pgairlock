@@ -191,6 +191,7 @@ func (a Adapter) Load(opts source.Options) (source.Result, error) {
 			}
 			g.Tx = g.Tx && seg.Tx
 			g.Batches = append(g.Batches, seg.Batches...)
+			g.Comments = append(g.Comments, seg.Comments...)
 		}
 		segs = []script.Segment{g}
 	}
@@ -256,6 +257,7 @@ func (c config) segment(m migration) (script.Segment, error) {
 	if m.conf != nil {
 		seg.Tx = *m.conf
 	}
+	seg.Comments = script.Comments(f, m.id(), 1)
 	return seg, nil
 }
 
