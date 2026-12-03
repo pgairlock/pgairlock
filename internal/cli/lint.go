@@ -98,8 +98,6 @@ func lintCommand(d *Deps) *cobra.Command {
 			ignored := len(all) - active
 			env := envelope.OK(data)
 			switch {
-			case active > 0 && adapter != nil:
-				env.NextAction = "Fix the findings in the migrations named by file and line."
 			case active > 0:
 				env.NextAction = `Fix the findings, or suppress one with -- pgairlock:ignore PGAnnn reason="…" on the line above the statement.`
 			case adapter != nil:

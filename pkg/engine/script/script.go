@@ -44,6 +44,22 @@ type Statement struct {
 	Origin Origin
 }
 
+// Comment is a SQL comment of a migration file (Origin.Line is the line it
+// starts on). Comments are never sent; lint reads its directives from them.
+type Comment struct {
+	Text   string
+	Origin Origin
+}
+
+// Comments returns the comments of f, whose text starts at line of its file.
+func Comments(f parse.File, migration string, line int) []Comment {
+	var out []Comment
+	for _, c := range f.Comments {
+		out = append(out, Comment{Text: c.Text, Origin: Origin{Path: f.Name, Line: line + c.Line - 1, Migration: migration}})
+	}
+	return out
+}
+
 // Batch is exactly one simple-protocol call: SQL is the text sent, the
 // statements are what it contains, in order.
 type Batch struct {
@@ -58,11 +74,13 @@ type Segment struct {
 	Tx         bool
 	Savepoints Savepoints
 	Batches    []Batch
+	Comments   []Comment // of the segment's migration files
 }
 
 // Script is the ordered segments of a change. Each segment commits before
 // the next starts.
 type Script struct {
+	Tool     string // the migration tool that runs it; empty for a pgairlock file
 	Segments []Segment
 }
 
@@ -75,7 +93,7 @@ func FromFile(f parse.File) Script {
 		return Statement{Statement: s, Origin: Origin{Path: f.Name, Line: s.Line, Migration: f.Name}}
 	}
 	if !f.NoTransaction {
-		seg := Segment{Tx: true}
+		seg := Segment{Tx: true, Comments: Comments(f, f.Name, 1)}
 		if len(f.Statements) > 0 { // an empty or comment-only file is BEGIN and COMMIT, as before (review of #283)
 			b := Batch{Issuer: IssuerMigration, SQL: f.Text}
 			for _, s := range f.Statements {
@@ -85,7 +103,7 @@ func FromFile(f parse.File) Script {
 		}
 		return Script{Segments: []Segment{seg}}
 	}
-	seg := Segment{}
+	seg := Segment{Comments: Comments(f, f.Name, 1)}
 	for _, s := range f.Statements {
 		seg.Batches = append(seg.Batches, Batch{Issuer: IssuerMigration, SQL: s.SQL, Statements: []Statement{origin(s)}})
 	}

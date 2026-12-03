@@ -72,6 +72,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 	"github.com/pgairlock/pgairlock/pkg/engine/script"
 	"github.com/pgairlock/pgairlock/pkg/engine/source"
 	"github.com/pgairlock/pgairlock/pkg/engine/source/npm"
@@ -189,6 +190,7 @@ func (Adapter) Load(opts source.Options) (source.Result, error) {
 			if bt := script.Parse(script.IssuerMigration, rel, tag, line, chunk); len(bt.Statements) > 0 {
 				seg.Batches = append(seg.Batches, bt)
 			}
+			seg.Comments = append(seg.Comments, script.Comments(parse.ParseFile(rel, chunk), tag, line)...)
 			line += strings.Count(chunk, "\n")
 		}
 	}

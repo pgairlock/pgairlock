@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/pgairlock/pgairlock/pkg/engine/plan"
+	"github.com/pgairlock/pgairlock/pkg/engine/script"
 )
 
 // Severity of a finding.
@@ -105,6 +106,7 @@ const IgnoreCode = "PGA000"
 var ignoreRe = regexp.MustCompile(`^--\s*pgairlock:ignore\s+([A-Z0-9_,\s]+?)(?:\s+reason="([^"]*)")?\s*$`)
 
 type ignore struct {
+	file   string
 	line   int
 	rules  []string
 	reason string
@@ -136,7 +138,7 @@ func Run(p plan.Plan, rules []Rule) []Finding {
 	}
 	for _, ig := range ignores {
 		if ig.reason != "" && !ig.used {
-			out = append(out, Finding{Rule: IgnoreCode, Severity: Warning, File: p.File.Name, Line: ig.line,
+			out = append(out, Finding{Rule: IgnoreCode, Severity: Warning, File: ig.file, Line: ig.line,
 				Message: fmt.Sprintf("unused ignore of %s: nothing to suppress on the next statement", strings.Join(ig.rules, ","))})
 		}
 	}
@@ -147,29 +149,35 @@ func Run(p plan.Plan, rules []Rule) []Finding {
 func directives(p plan.Plan) ([]*ignore, []Finding) {
 	var igs []*ignore
 	var out []Finding
-	for _, c := range p.Parsed.Comments {
+	var comments []script.Comment
+	for _, seg := range p.Script.Segments {
+		comments = append(comments, seg.Comments...)
+	}
+	for _, c := range comments {
+		file, line := c.Origin.Path, c.Origin.Line
 		m := ignoreRe.FindStringSubmatch(strings.TrimSpace(c.Text))
 		if m == nil {
 			if strings.Contains(c.Text, "pgairlock:ignore") {
-				out = append(out, Finding{Rule: IgnoreCode, Severity: Error, File: p.File.Name, Line: c.Line,
+				out = append(out, Finding{Rule: IgnoreCode, Severity: Error, File: file, Line: line,
 					Message: `malformed ignore directive; use -- pgairlock:ignore PGA001 reason="…"`})
 			}
 			continue
 		}
-		ig := &ignore{line: c.Line, reason: strings.TrimSpace(m[2])}
+		ig := &ignore{file: file, line: line, reason: strings.TrimSpace(m[2])}
 		for _, r := range strings.FieldsFunc(m[1], func(r rune) bool { return r == ',' || r == ' ' }) {
 			ig.rules = append(ig.rules, r)
 		}
 		// Target: a statement ending on the directive's line (trailing comment),
-		// else the first statement starting after it.
+		// else the first statement starting after it in the same file. Never a
+		// statement the tool itself sends.
 		for _, s := range p.Statements {
-			if (s.Line <= c.Line && s.EndLine == c.Line) || s.Line > c.Line {
+			if !s.Tool && s.File == file && ((s.Line <= line && s.EndLine == line) || s.Line > line) {
 				ig.target = s.N
 				break
 			}
 		}
 		if ig.reason == "" {
-			out = append(out, Finding{Rule: IgnoreCode, Severity: Error, File: p.File.Name, Line: c.Line,
+			out = append(out, Finding{Rule: IgnoreCode, Severity: Error, File: file, Line: line,
 				Message: "ignore directive without a reason; add reason=\"…\""})
 			continue
 		}

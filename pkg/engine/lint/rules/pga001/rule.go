@@ -42,9 +42,9 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 			continue
 		}
 		if s.Operation == plan.CreateIndex {
-			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX on "+s.Subjects[0]+" without CONCURRENTLY blocks writes for the whole build").WithFix(Fix))
+			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX on "+s.Subjects[0]+" without CONCURRENTLY blocks writes for the whole build").WithFix(lint.ToolIndexFix(p.Script.Tool, Fix)))
 		} else if slices.Contains(s.Operations, plan.AddUniqueOp) {
-			out = append(out, lint.At(ID, lint.Error, s, "ADD CONSTRAINT … UNIQUE / PRIMARY KEY on "+s.Subjects[0]+" builds its index under ACCESS EXCLUSIVE: reads and writes wait for the whole build").WithFix(FixUnique))
+			out = append(out, lint.At(ID, lint.Error, s, "ADD CONSTRAINT … UNIQUE / PRIMARY KEY on "+s.Subjects[0]+" builds its index under ACCESS EXCLUSIVE: reads and writes wait for the whole build").WithFix(lint.ToolFix(p.Script.Tool, FixUnique)))
 		}
 	}
 	return out

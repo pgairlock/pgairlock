@@ -202,6 +202,7 @@ func lintSource(src store.Source) ([]app.Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	res.Script.Tool = res.Source.Tool
 	p := plan.BuildScript(res.Script, plan.Options{})
 	stmts := res.Script.Statements()
 	var out []app.Finding
@@ -213,6 +214,8 @@ func lintSource(src store.Source) ([]app.Finding, error) {
 			}
 			o := stmts[fd.Statement-1].Origin
 			msg = fmt.Sprintf("%s:%d: %s", o.Path, o.Line, msg)
+		} else if fd.File != "" { // a finding about an ignore directive
+			msg = fmt.Sprintf("%s:%d: %s", fd.File, fd.Line, msg)
 		}
 		out = append(out, app.Finding{Rule: fd.Rule, Statement: fd.Statement, Message: msg})
 	}
