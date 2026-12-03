@@ -84,6 +84,16 @@ PostgreSQL rule that several tools depend on: when one simple-protocol Query mes
   - `public` is treated the same way (`"public","$user", public`).
 - **Failure:** if a migration fails without a transaction, Flyway inserts a history row with `success=false` and logs "Please restore backups…" (`DbMigrate.java#L341-L357`).
 
+#### Concurrent statements under the default lock (checked 2026-12-03, #296)
+flyway/flyway:13.13.0 against PostgreSQL 17.12, one scratch database per run: V1 creates `ledger` and an index, V2 is the one statement, `statement_timeout` 20 s. The REINDEX cases set `executeInTransaction=false` in the script's `.sql.conf`.
+
+| V2 | Default `postgresql.transactional.lock=true` | `=false` |
+|---|---|---|
+| `CREATE INDEX CONCURRENTLY` | waits (`Lock/virtualxid`, blocked by the main connection) until the timeout (57014); leaves an invalid index | applied |
+| `REINDEX INDEX CONCURRENTLY`, `REINDEX TABLE CONCURRENTLY` | the same wait until the timeout; leaves an invalid `_ccnew` index | applied |
+| `REINDEX SCHEMA CONCURRENTLY`, `REINDEX DATABASE CONCURRENTLY` | the same wait until the timeout | applied |
+| `DROP INDEX CONCURRENTLY` | applied, no wait | applied |
+
 ### 1.4 History
 - **Table:** `flyway_schema_history` by default (setting `flyway.table`), placed in the default schema (`Flyway Table Setting.md`).
 - **Columns:** `installed_rank INT` (primary key), `version VARCHAR(50)`, `description`, `type`, `script`, `checksum INTEGER`, `installed_by`, `installed_on`, `execution_time`, `success BOOLEAN`. Index on `success`. Source: `F/flyway-database/flyway-database-postgresql/src/main/java/org/flywaydb/database/postgresql/PostgreSQLDatabase.java#L63-L93`.

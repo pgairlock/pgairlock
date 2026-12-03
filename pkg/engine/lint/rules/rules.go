@@ -9,4 +9,5 @@ import (
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga009"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga010"
 	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga011"
+	_ "github.com/pgairlock/pgairlock/pkg/engine/lint/rules/pga012"
 )

@@ -202,9 +202,42 @@ func TestDoctorRoleProblems(t *testing.T) {
 			mutate(lab)
 			got := doctorWith(t, lab, nil)
 			wantStatus(t, got, map[string]string{"lab_roles": "fail", "template": "pass"})
-			// The template exists, so lab init needs --force to get past it.
-			if !strings.Contains(got["lab_roles"].Fix, "pgairlock lab init --force") {
-				t.Errorf("fix = %q", got["lab_roles"].Fix)
+			// The template is valid: plain lab init repairs the roles and keeps it (#277).
+			if fix := got["lab_roles"].Fix; !strings.Contains(fix, "pgairlock lab init") || strings.Contains(fix, "--force") {
+				t.Errorf("fix = %q, want lab init without --force", fix)
+			}
+		})
+	}
+}
+
+// Issue #277: the role and config fixes rebuild the template only when lab init would refuse it.
+func TestDoctorRepairForcesOnlyAnInvalidTemplate(t *testing.T) {
+	malformed := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(malformed, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		tmpl  *labTemplate
+		force bool
+	}{
+		{"sealed", &labTemplate{IsTemplate: true}, false},
+		{"missing", nil, false},
+		{"not a template", &labTemplate{}, true},
+		{"accepts connections", &labTemplate{IsTemplate: true, AllowConn: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lab := healthyLab()
+			lab.tmpl = tc.tmpl
+			delete(lab.roles, "r_probe")
+			fixes := map[string]string{"lab_roles": doctorWith(t, lab, nil)["lab_roles"].Fix}
+			for _, cfg := range []string{filepath.Join(t.TempDir(), "none.json"), malformed} {
+				fixes["lab_config "+filepath.Base(cfg)] = doctorWith(t, lab, func(in *doctorInputs) { in.cfgPath = cfg })["lab_config"].Fix
+			}
+			for name, fix := range fixes {
+				if !strings.Contains(fix, "pgairlock lab init") || strings.Contains(fix, "--force") != tc.force {
+					t.Errorf("%s fix = %q, want --force=%v", name, fix, tc.force)
+				}
 			}
 		})
 	}
