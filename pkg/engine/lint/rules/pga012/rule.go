@@ -36,9 +36,9 @@ func (rule) Fixtures() lint.Fixtures {
 func (rule) Check(p plan.Plan) []lint.Finding {
 	var out []lint.Finding
 	for _, s := range p.Statements {
-		// A table created earlier in the file is not a subject: it has no rows
-		// to scan, even when the referenced table exists.
-		if s.Kind != parse.KindAlterTable || s.NewTable || !slices.Contains(s.Subjects, s.Table) {
+		// A table created earlier in the file (no subject, or in CreatedHere) has
+		// no rows to scan, even when the referenced table exists.
+		if s.Kind != parse.KindAlterTable || s.NewTable || !slices.Contains(s.Subjects, s.Table) || slices.Contains(s.CreatedHere, s.Table) {
 			continue
 		}
 		filled := false // the column being added gets values, so its inline foreign key is validated
