@@ -37,6 +37,8 @@ func TestNewTableExempt(t *testing.T) {
 
 // pgairlock lint plans without a confirmed search_path: an unqualified name is
 // exempt only while it still means the table the file created (#321).
+// This test used to require a finding on such an index: the false positive
+// that made typical Prisma migrations fail lint.
 func TestNewTableUnconfirmedSearchPath(t *testing.T) {
 	const create, index = "CREATE TABLE notes (id bigint primary key, body text);\n", "CREATE INDEX ON notes (body);"
 	for sql, want := range map[string]int{create + index: 0, create + "SET search_path = app;\n" + index: 1, index: 1} {
