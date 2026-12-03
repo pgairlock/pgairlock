@@ -72,14 +72,16 @@ Lint findings print a `fix:` line with the safe alternative and never decide the
 
 ## How it compares
 
-Based on each project's own documentation (linked in the first column), checked 2026-11-30. "–" means not documented or not a goal of the tool.
+Based on each project's own documentation, linked on the page in the first column and checked 2026-12-03 (Flyway: linked here, checked 2026-11-30). "–" means we did not find it documented, or it is not a goal of the tool.
 
 | | Static lint | Runs the migration on a clone with data | Measures read/write stalls | Attacks (old app, rollback, lock convoy) | Proof bound to inputs | Approval by a non-author; agents cannot approve | Open source |
 |---|---|---|---|---|---|---|---|
 | **pgairlock** | yes | yes, lab template clone | yes, 10 ms probes vs budgets | yes | yes, manifest + digest | yes | Apache-2.0 |
-| [Squawk](https://github.com/sbdchd/squawk) | yes | – | – | – | – | – | Apache-2.0 |
-| [Atlas](https://atlasgo.io/lint/analyzers) | yes, 50+ analyzers | [`migrate test`](https://atlasgo.io/testing/migrate) on a dev database with test data (Atlas Pro) | lock profile per statement, preview (Atlas Pro) | – | – | – | Apache-2.0 core; Pro features closed |
-| [pgroll](https://github.com/xataio/pgroll) | – | executes on the target database (expand/contract) | – | keeps old and new schema versions working; instant rollback | – | – | Apache-2.0 |
+| [Squawk](/pgairlock/compare/squawk/) | yes | – | – | – | – | – | [Apache-2.0](https://github.com/sbdchd/squawk/blob/master/LICENSE-APACHE) |
+| [strong_migrations](/pgairlock/compare/strong-migrations/) | yes, when an Active Record migration runs | – | – | – | – | – | [MIT](https://github.com/ankane/strong_migrations/blob/master/LICENSE.txt) |
+| [Atlas](/pgairlock/compare/atlas/) | yes, 50+ analyzers (Atlas Pro) | `migrate test` on a dev database with test data (Atlas Pro) | lock time per statement, with limits (preview, some Teams and Enterprise customers) | – | approved declarative plans are bound to the schema state (Atlas Pro) | declarative plans can be reviewed and approved (Atlas Pro) | [Apache-2.0 core; Pro features closed](https://atlasgo.io/community-edition) |
+| [pgroll](/pgairlock/compare/pgroll/) | – | executes on the target database (expand/contract) | – | keeps old and new schema versions working; rollback until the migration completes | – | – | [Apache-2.0](https://github.com/xataio/pgroll/blob/main/LICENSE) |
+| [Database Lab Engine](/pgairlock/compare/database-lab-engine/) | – | yes, thin clone of production-size data | flags long-lasting locks | – | – | – | [Apache-2.0](https://github.com/postgres-ai/database-lab-engine/blob/master/LICENSE) |
 | [Flyway / Redgate](https://documentation.red-gate.com/fd/check-277578869.html) | `check -code` | `check -dryrun` (Teams/Enterprise), `check -changes` (Enterprise) | – | – | – | – | Community edition Apache-2.0; check reports paid |
 
 pgroll and pgairlock solve different steps: pgroll changes how a migration is executed in production; pgairlock produces evidence about a migration before anyone approves it.
