@@ -78,7 +78,7 @@ The [quickstart](https://pgairlock.github.io/pgairlock/quickstart/) continues wi
 4. **Prove**: numbered observations, invariants, attacks as "tried, expected, got", and a list of what was not checked, bound to a manifest of the inputs. The verdict is computed by code; a model may add notes that cite observations, never the verdict.
 5. **Approve**: in the console or REST API, by a DBA who is not the author. Editing the SQL makes the proof stale.
 
-More: [how it works](https://pgairlock.github.io/pgairlock/how-it-works/) (what it catches, components, how it compares), [lint rules](https://pgairlock.github.io/pgairlock/reference/rules/pga001/), [attacks](https://pgairlock.github.io/pgairlock/reference/attacks/atk-001/), [CLI reference](https://pgairlock.github.io/pgairlock/reference/cli/).
+More: [how it works](https://pgairlock.github.io/pgairlock/how-it-works/) (what it catches, components), [how it compares](https://pgairlock.github.io/pgairlock/how-it-works/#how-it-compares) to Squawk, strong_migrations, Atlas, pgroll and Database Lab Engine, [lint rules](https://pgairlock.github.io/pgairlock/reference/rules/pga001/), [attacks](https://pgairlock.github.io/pgairlock/reference/attacks/atk-001/), [CLI reference](https://pgairlock.github.io/pgairlock/reference/cli/).
 
 ## Migration sources, CI and agents
 
