@@ -125,6 +125,7 @@ func TestCleanup_RecordedNameWithAnotherOIDIsKept(t *testing.T) {
 	}
 
 	cfg := testConfig(t, "oid1")
+	cfg.TTL = DefaultLeaseTTL // replace runs without a heartbeat, and a busy server needs longer than testTTL
 	name := cloneName(t, "oid")
 	err := WithLease(ctx, cfg, func(ctx context.Context, l *Lease) error {
 		if _, err := l.CreateClone(ctx, tinyTemplate, name); err != nil {
