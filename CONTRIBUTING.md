@@ -1,5 +1,67 @@
 # Contributing
 
+Thank you for helping. This first part is all you need for a first pull request. The [maintainer and agent workflow](#maintainer-and-agent-workflow) below is for people who run the project and for coding agents.
+
+## Your first pull request
+
+You need Git and Go 1.27 or newer. You need Docker only for the lab.
+
+### 1. Pick something small
+- Fix a page, an error message or a bug you ran into. Docs fixes need no issue.
+- Or take an open issue. Look for the label [`good first issue`](https://github.com/pgairlock/pgairlock/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22). If there is none, [open an issue](https://github.com/pgairlock/pgairlock/issues/new/choose) and ask.
+- Comment on the issue before you start, so two people do not do the same work. For anything larger than a small fix, wait for a maintainer to agree on the scope.
+
+### 2. Build and test
+Fork the repository on GitHub, then:
+```sh
+git clone https://github.com/<your-account>/pgairlock.git
+cd pgairlock
+go build -o bin/pgairlock ./cmd/pgairlock
+go test ./...
+```
+These tests need no database. The web console has its own steps in [`web/README.md`](web/README.md).
+
+### 3. Run the lab (optional for docs changes)
+The lab is a local Postgres that pgairlock clones and attacks. Never use a database with real data.
+```sh
+docker run -d --name pgairlock-lab -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=lab postgres:17 -c log_lock_waits=on -c deadlock_timeout=10ms
+until docker exec pgairlock-lab pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+bin/pgairlock lab init
+bin/pgairlock rehearse --file docs/demo/V7__customer_idx.sql --out bin/proof.json
+```
+The last command ends with a red verdict and exit code 1. That is the expected result: the demo migration blocks writes. If something else fails, run `bin/pgairlock doctor`.
+
+Integration tests use the same lab. Run the package you changed, for example:
+```sh
+export PGAIRLOCK_TEST_DSN='postgres://postgres:lab@127.0.0.1:55432/postgres?sslmode=disable'
+go test -tags integration -count=1 ./pkg/engine/probe
+```
+CI runs all of them on PostgreSQL 14 to 18. `docker rm -f -v pgairlock-lab` removes the lab.
+
+### 4. Open the pull request
+```sh
+git switch -c docs/fix-quickstart-typo
+git commit -am "docs: fix a typo in the quickstart"
+git push -u origin HEAD
+```
+- Start the title with `feat:`, `fix:`, `docs:`, `test:` or another [Conventional Commits](https://www.conventionalcommits.org/) type. CI checks it.
+- For a bug fix, add a test that fails without your change.
+- Fill in the template as far as you can. Write `none` where a field does not apply, for example when there is no spec.
+- Keep it under 600 changed lines.
+- Do not edit existing expected results to make a test pass: `testdata/`, `bad.sql`, `good.sql`, `lab/regression/` and existing `lab/gallery/` cases. Leave the test failing and say so in the pull request.
+- If you use a coding agent, it must follow [AGENTS.md](AGENTS.md).
+
+### 5. What happens next
+- A maintainer reads the change, starts the checks that do not run on forks by themselves, and merges it. You do not need to set labels.
+- An automated review may leave notes. Treat them as suggestions and ask if one is unclear.
+- A pull request with no activity for 24 hours is labelled `stale`, and it is closed 48 hours later. **If you work on this in your spare time, open it as a draft**: drafts stay open. When it is ready, ask a maintainer for the `pinned` label. A closed pull request can be reopened.
+
+You do not need the Git hooks from [Local setup](#local-setup); CI runs the same checks. If you install them, also run `export PGAIRLOCK_PRIVATE_OPTIONAL=1`. Without it every commit is refused, because one hook needs a list that only maintainers have.
+
+Questions: [SUPPORT.md](SUPPORT.md). Security problems: [SECURITY.md](SECURITY.md), never a public issue.
+
+# Maintainer and agent workflow
+
 ## Workflow
 1. **Issue** with acceptance criteria (Given/When/Then), priority and risk labels.
 2. **Spec** in `.ai/specs/YYYY-MM-DD-<slug>.md` (template in `.ai/specs/README.md`), reviewed by a reviewer who did not write it. Review notes go to `.ai/specs/reviews/`.
@@ -55,7 +117,7 @@ Recurring problems go to `.ai/lessons.md` (context, problem, rule, applies to; 8
 - Preview what the next release contains: `git cliff --unreleased`.
 - Cut a release (maintainer):
   1. `git cliff --tag vX.Y.Z -o CHANGELOG.md` turns `[Unreleased]` into `## [X.Y.Z] - date`; review the text.
-  2. Write `.github/release-notes/vX.Y.Z.md` and commit both as `chore(release): vX.Y.Z` through a pull request.
+  2. Write `.github/release-notes/vX.Y.Z.md` (copy `.github/release-notes/TEMPLATE.md`) and commit both as `chore(release): vX.Y.Z` through a pull request.
   3. After merge, tag the merge commit `vX.Y.Z` and push the tag.
 - The tag starts `.github/workflows/release.yml`: GoReleaser builds static binaries (linux, darwin, windows; amd64, arm64) with the embedded console (`web/dist` built by the GoReleaser hooks, embedded by the `web` package with `-tags webdist`; `scripts/build-console.sh` does the same for a local binary), `checksums.txt`, SBOMs, the multi-arch image `ghcr.io/pgairlock/pgairlock` (`Dockerfile.release`: distroless, non-root, from the prebuilt binary; the root `Dockerfile` is the from-source build for the docker compose demo), release notes from `.github/release-notes/<tag>.md` (written and reviewed before tagging; a tag without the file fails), and provenance attestations for the archives and the image.
 - Verify the release configuration locally without publishing:
