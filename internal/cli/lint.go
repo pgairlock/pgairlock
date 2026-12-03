@@ -55,6 +55,7 @@ func lintCommand(d *Deps) *cobra.Command {
 				if fail != nil {
 					return emit(d, format == "json", start, *fail, 0, nil)
 				}
+				src.warn(d.Stderr, res)
 				p, fs := src.lintScript(res)
 				data.Files = len(res.Source.Pending)
 				data.Findings = append(data.Findings, fs...)

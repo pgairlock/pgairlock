@@ -159,6 +159,11 @@ type Source struct {
 	Files         []File            // every file read, sorted by path
 	Pending       []string          // migration ids in execution order
 	Facts         []Fact            // semantics pgairlock does not reproduce or that were declared
+
+	// Warnings tell the user about the selection without changing how the script
+	// runs (a migration the tool silently skips). They become the proof's
+	// warnings: they never change the verdict and script_sha does not cover them.
+	Warnings []string
 }
 
 // File is one file read by the adapter.

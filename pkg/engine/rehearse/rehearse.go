@@ -317,6 +317,11 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	}
 	p.ManifestSHA = sha
 	p.Warnings = append(append([]proof.Warning{}, r.warnings...), proof.StallWarnings(p)...)
+	if o.Source != nil {
+		for _, w := range o.Source.Source.Warnings { // read from the source, not measured: no observation to cite
+			p.Warnings = append(p.Warnings, proof.Warning{What: w, Evidence: []string{}})
+		}
+	}
 	p.Verdict = proof.ComputeVerdict(p)
 	if p.ProofDigest, err = proof.Digest(p); err != nil {
 		return Result{}, err

@@ -21,7 +21,7 @@ drizzle-orm 0.45 releases (the migrator) with drizzle-kit 0.31, PostgreSQL diale
 
 The migrator follows the journal in array order, reads `<tag>.sql`, and splits it on `--> statement-breakpoint` with no other parsing. `--pending after:<tag>` selects the entries after that tag; the default is all of them.
 
-`--pending history` reads `drizzle.__drizzle_migrations` and selects as the migrator does: the entries whose journal "when" is greater than the largest applied created_at.
+`--pending history` reads `drizzle.__drizzle_migrations` and selects as the migrator does: the entries whose journal "when" is greater than the largest applied created_at. Drizzle silently skips an unapplied entry whose "when" is not newer: it is not rehearsed, and the proof carries a warning that names it.
 
 ## Transactions
 
@@ -34,7 +34,7 @@ Every chunk of every pending migration runs as one call inside one transaction f
 - the Drizzle v1 layout (`<timestamp>_<name>/migration.sql`, no journal), and a missing `meta/_journal.json`.
 - a journal with another dialect or version, a tag that is not a file name in the folder, or a tag that appears twice.
 - no `package.json`, no PostgreSQL driver in its dependencies, more than one database driver, or a driver other than `pg` and `postgres` (for example neon, vercel-postgres, pglite, aws-data-api).
-- with `--pending history`: an unapplied entry that Drizzle would silently skip because its "when" is not newer than the last applied migration, a history row without created_at, and another table that looks like Drizzle's history (a custom migrations table or schema).
+- with `--pending history`: a history row without created_at, and another table that looks like Drizzle's history (a custom migrations table or schema).
 
 ## Flags
 
