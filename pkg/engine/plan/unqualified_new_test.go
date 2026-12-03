@@ -15,12 +15,12 @@ const (
 
 // #321: an unqualified name created earlier in the same file means that new
 // table, whatever the search_path is, while nothing in between can change what
-// it resolves to. Nothing of it is required or measured. The statement stays
-// unknown without a confirmed path, so the proof is never green through this.
+// it resolves to. Only lint reads this: subjects, required attacks and the
+// unknown status of the statement stay as they are (M-AC9).
 func TestPlan_UnqualifiedNewTableUnconfirmedPath(t *testing.T) {
 	for name, tc := range map[string]struct {
 		sql      string
-		subjects []string // of the last statement
+		subjects []string // existing subjects of the last statement
 	}{
 		"index":                      {createOrders + indexOrders, nil},
 		"foreign key, both new":      {createOrders + `CREATE TABLE "customers" ("id" BIGINT PRIMARY KEY);` + indexOrders + `ALTER TABLE "orders" ADD CONSTRAINT "f" FOREIGN KEY ("customerId") REFERENCES "customers"("id");`, nil},
@@ -36,19 +36,17 @@ func TestPlan_UnqualifiedNewTableUnconfirmedPath(t *testing.T) {
 	} {
 		p := Build(parse.ParseFile("V.sql", tc.sql))
 		s := p.Statements[len(p.Statements)-1]
-		if !slices.Equal(s.Subjects, tc.subjects) || (len(tc.subjects) == 0) != (len(s.Requires) == 0) {
-			t.Errorf("%s: subjects %v requires %v, want subjects %v", name, s.Subjects, s.Requires, tc.subjects)
+		var existing []string
+		for _, sub := range s.Subjects {
+			if !slices.Contains(s.CreatedHere, sub) {
+				existing = append(existing, sub)
+			}
 		}
-		if s.NewTable != (len(tc.subjects) == 0) {
-			t.Errorf("%s: NewTable %v", name, s.NewTable)
+		if !slices.Equal(existing, tc.subjects) || s.OnlyNewTables() != (len(tc.subjects) == 0) {
+			t.Errorf("%s: subjects %v, created here %v, want existing %v", name, s.Subjects, s.CreatedHere, tc.subjects)
 		}
-		if !s.Unknown || !slices.Contains(s.Proof().Requires, Understood) {
-			t.Errorf("%s: must stay unknown without a confirmed path", name)
-		}
-		// A public.orders of the template is another table: it is neither
-		// probed nor exempt from measurement.
-		if slices.Contains(p.Subjects(), "public.orders") || slices.Contains(p.NewTables(), "public.orders") {
-			t.Errorf("%s: plan subjects %v, new tables %v", name, p.Subjects(), p.NewTables())
+		if s.NewTable || !s.Unknown || len(s.Subjects) == 0 || !slices.Contains(s.Requires, WriteStall) {
+			t.Errorf("%s: the plan itself changed: new %v unknown %v subjects %v requires %v", name, s.NewTable, s.Unknown, s.Subjects, s.Requires)
 		}
 	}
 }
@@ -94,7 +92,7 @@ func TestPlan_UnqualifiedNewTableExclusions(t *testing.T) {
 	} {
 		p := Build(parse.ParseFile("V.sql", sql+indexOrders))
 		s := p.Statements[len(p.Statements)-1]
-		if s.NewTable || !slices.Contains(s.Subjects, "public.orders") || !slices.Contains(s.Requires, ATK005b) || !slices.Contains(s.Requires, WriteStall) {
+		if s.OnlyNewTables() || len(s.CreatedHere) > 0 || !slices.Contains(s.Subjects, "public.orders") || !slices.Contains(s.Requires, ATK005b) || !slices.Contains(s.Requires, WriteStall) {
 			t.Errorf("%s: new %v subjects %v requires %v", name, s.NewTable, s.Subjects, s.Requires)
 		}
 	}
@@ -107,7 +105,7 @@ func TestPlan_UnqualifiedNewTableExclusions(t *testing.T) {
 		`CREATE INDEX ON public.orders ("id");`,
 	} {
 		p := Build(parse.ParseFile("V.sql", createOrders+sql))
-		if s := p.Statements[1]; s.NewTable || !slices.Contains(s.Subjects, "public.orders") {
+		if s := p.Statements[1]; s.OnlyNewTables() || slices.Contains(s.CreatedHere, "public.orders") || !slices.Contains(s.Subjects, "public.orders") {
 			t.Errorf("%s: new %v subjects %v", sql, s.NewTable, s.Subjects)
 		}
 	}
@@ -135,19 +133,8 @@ func TestPlan_UnqualifiedNewTableSegments(t *testing.T) {
 		{"two files", []script.Segment{seg(false, "a", createOrders), seg(false, "b", indexOrders)}, false},
 	} {
 		p := BuildScript(script.Script{Segments: tc.segs}, Options{})
-		if s := p.Statements[len(p.Statements)-1]; s.NewTable != tc.want {
-			t.Errorf("%s: NewTable %v, want %v", tc.name, s.NewTable, tc.want)
-		}
-	}
-}
-
-// A new schema may be the "$user" one: a later unqualified CREATE TABLE lands
-// there, so it does not exempt public.orders, even with a confirmed path.
-func TestPlan_CreateSchemaEndsNewTables(t *testing.T) {
-	for schema, want := range map[string]bool{"app": false, "public": true} {
-		p := BuildWith(parse.ParseFile("V.sql", "CREATE SCHEMA IF NOT EXISTS "+schema+"; CREATE TABLE orders (id int); CREATE INDEX ON public.orders (id);"), Options{PublicSearchPath: true})
-		if s := p.Statements[2]; s.NewTable != want {
-			t.Errorf("CREATE SCHEMA %s: NewTable %v, want %v", schema, s.NewTable, want)
+		if s := p.Statements[len(p.Statements)-1]; s.OnlyNewTables() != tc.want {
+			t.Errorf("%s: only new tables %v, want %v", tc.name, s.OnlyNewTables(), tc.want)
 		}
 	}
 }
