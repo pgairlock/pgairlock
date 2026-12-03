@@ -28,6 +28,7 @@
           "write_stall_budget",
           "ATK-005a",
           "ATK-001",
+          "ATK-006",
           "rows_preserved",
           "data_preserved"
         ],
@@ -50,6 +51,7 @@
             "write_stall_budget",
             "ATK-005a",
             "ATK-001",
+            "ATK-006",
             "rows_preserved",
             "data_preserved",
             "statement_understood"
@@ -77,6 +79,7 @@
           "read_stall_budget",
           "write_stall_budget",
           "ATK-005a",
+          "ATK-006",
           "rows_preserved",
           "data_preserved"
         ],
@@ -98,6 +101,7 @@
             "read_stall_budget",
             "write_stall_budget",
             "ATK-005a",
+            "ATK-006",
             "rows_preserved",
             "data_preserved",
             "statement_understood"
@@ -142,6 +146,7 @@
           "write_stall_budget",
           "ATK-005a",
           "ATK-001",
+          "ATK-006",
           "rows_preserved",
           "data_preserved"
         ],
@@ -164,6 +169,7 @@
             "write_stall_budget",
             "ATK-005a",
             "ATK-001",
+            "ATK-006",
             "rows_preserved",
             "data_preserved"
           ]
@@ -190,6 +196,7 @@
           "read_stall_budget",
           "write_stall_budget",
           "ATK-005a",
+          "ATK-006",
           "rows_preserved",
           "data_preserved"
         ],
@@ -211,6 +218,7 @@
             "read_stall_budget",
             "write_stall_budget",
             "ATK-005a",
+            "ATK-006",
             "rows_preserved",
             "data_preserved"
           ]

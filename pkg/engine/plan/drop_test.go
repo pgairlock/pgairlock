@@ -16,7 +16,7 @@ func TestPlan_DropIndexAndConstraint(t *testing.T) {
 	opts := Options{PublicSearchPath: true,
 		Indexes:     map[string]string{"public.ci_kind_idx": ci},
 		Constraints: map[string]string{ci + ".ci_chk": "", ci + ".ci_fk": "public.customers"}}
-	const ae = "read_stall_budget,write_stall_budget,ATK-005a,rows_preserved,data_preserved"
+	const ae = "read_stall_budget,write_stall_budget,ATK-005a,ATK-006,rows_preserved,data_preserved"
 	cases := []struct {
 		sql      string
 		op       Operation

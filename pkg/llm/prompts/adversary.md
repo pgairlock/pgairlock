@@ -17,3 +17,4 @@ You choose failure scenarios for a Postgres migration that is about to be rehear
 - A long-held reader (`ATK-005a`, larger `hold_ms`) when a statement takes an `ACCESS EXCLUSIVE` lock on a hot table.
 - Previous-version application queries (`ATK-001`) when a column is renamed, dropped or made `NOT NULL`.
 - Write probes during an index build (`ATK-005b`) when a statement builds an index.
+- A blocker holding `SHARE UPDATE EXCLUSIVE`, the lock an autovacuum holds (`ATK-006`, larger `hold_ms`), when a statement takes a `SHARE`, `SHARE ROW EXCLUSIVE` or `ACCESS EXCLUSIVE` lock on a table that is written to: writes queue behind the waiting statement.
