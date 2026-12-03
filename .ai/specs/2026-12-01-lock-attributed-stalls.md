@@ -95,6 +95,7 @@ For `read_stall_budget` / `write_stall_budget`:
 - Lock waits shorter than the sampler resolution.
 
 ## Changelog
+- 2026-12-03: ATK-005b decides on the per-sample lock-wait bounds of its in-window samples (#289); a start delay over two intervals is a coverage gap there too.
 - 2026-12-02: Verdict refinement: held follows from the conservative upper bound, which incomplete coverage already sets to the sample's total latency; incomplete coverage is unobserved only when that total is over the budget. Motivation: `TestSecrets_NeverLeak` went amber on 21–23 ms client scheduling gaps of the sampler inside 40 ms probe samples, whose lock wait cannot exceed 40 ms. The 3x gap rule is unchanged.
 - 2026-12-02: PR 3: one sampler poll is one simple-protocol call of four statements (one round trip, one implicit transaction) instead of four round trips; the server bracket shrank from a median of about 1.5 ms (max about 6 ms) to about 0.6 ms (max about 3 ms) on the local lab. The 3x gap rule is unchanged.
 - 2026-12-01: implementation notes from PR 1 (clock offset, execution matching, ambiguous polls, polls that count).

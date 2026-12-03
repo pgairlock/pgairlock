@@ -43,9 +43,10 @@ One package per attack: `id`, documentation (Do / Expect / Never), `bad` fixture
 - **Build window** `[w_start, w_end]`: `w_start` = `sampled_at` of the first sampler row in which the migration backend is in a build phase of `pg_stat_progress_create_index` (any phase after `initializing`); `w_end` = `sampled_at` of the first sampler row after the last such row (the build is no longer observed), or the migration's end if that comes first.
 - **In-window sample**: a write-probe sample whose interval `[scheduled_at, finished_at]` (or `[scheduled_at, scheduled_at + 60 s]` for a timed-out sample) intersects `[w_start, w_end]`. Every other write sample is **out-of-window**.
 - Materialized when: the build window was observed **and** at least one write-probe slot is scheduled inside it.
-- Broke when: any **in-window** sample's stall > `write_stall_budget` (including a timed-out probe), whether or not coverage is complete.
-- Held only when: materialized, coverage of `[w_start, w_end]` is complete (every 10 ms slot scheduled inside the window has a sample; no `probe_gap`, no `probe_error` among in-window samples), and every in-window sample ≤ budget.
-- Inconclusive when: no build window was observed or no write slot is scheduled inside it (for example, the table is too small), or coverage is incomplete without an in-window stall over budget (`incomplete_probe_coverage`).
+- The budget is judged on each in-window sample's heavyweight-lock wait bounds (`lock_wait/v1`, spec `2026-12-01-lock-attributed-stalls.md`); total latency is only reported.
+- Broke when: any **in-window** sample's lower bound > `write_stall_budget`, whether or not coverage is complete.
+- Held only when: materialized, coverage of `[w_start, w_end]` is complete (every 10 ms slot scheduled inside the window has a sample; no `probe_gap`, no `probe_error`, no timed-out probe and no lock-sampler failure among in-window samples), and every in-window upper bound ≤ budget.
+- Inconclusive when: no build window was observed or no write slot is scheduled inside it (for example, the table is too small), coverage is incomplete without a proven in-window lock wait over budget (`incomplete_probe_coverage`), or an upper bound is over budget while no lower bound is.
 - Out-of-window samples are recorded as observations and shown in the report, but never decide ATK-005b (the rehearsal's `write_stall_budget` invariant still judges them).
 - As for ATK-005a, the status is always assigned explicitly; no path returns a zero-value status.
 - This applies to plain and `CONCURRENTLY` builds alike: the `bad` fixture (plain `CREATE INDEX`) must break; the `good` fixture (`CREATE INDEX CONCURRENTLY` in a `-- pgairlock:no-transaction` file on the same large table) is `held` when the overlap was observed and the write stall stayed within budget.
@@ -131,6 +132,7 @@ RED first: each `bad` fixture test must fail against a stub attack that always r
 Attacks show that one known failure mode does or does not occur on this clone with these parameters. They do not cover failure modes outside the catalog, real concurrency patterns or production data shapes.
 
 ## Changelog
+- 2026-12-03: ATK-005b is judged on lock-wait bounds, not total latency (#289).
 - 2026-11-29: #22 NOT NULL criterion permits explained lab non-reproduction; add DEFAULT → SET NOT NULL → DROP DEFAULT as the reproducible old-INSERT case.
 - 2026-11-28: first draft.
 - 2026-11-28: review round 6 (#54): `pgairlock_rehearse` privileges pinned; `COPY … TO PROGRAM` canary (A-AC18).
