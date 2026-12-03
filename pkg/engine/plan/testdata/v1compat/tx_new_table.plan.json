@@ -175,17 +175,9 @@
           "create_index"
         ],
         "Lock": "SHARE",
-        "Subjects": [
-          "public.notes"
-        ],
-        "Requires": [
-          "write_stall_budget",
-          "ATK-005b",
-          "ATK-006",
-          "rows_preserved",
-          "data_preserved"
-        ],
-        "NewTable": false,
+        "Subjects": null,
+        "Requires": null,
+        "NewTable": true,
         "Unknown": true,
         "InTransaction": true,
         "OneWay": false,
@@ -196,15 +188,8 @@
           "sql": "CREATE INDEX notes_id_idx ON notes (id)",
           "lock": "UNKNOWN",
           "operation": "unknown",
-          "subjects": [
-            "public.notes"
-          ],
+          "subjects": null,
           "requires": [
-            "write_stall_budget",
-            "ATK-005b",
-            "ATK-006",
-            "rows_preserved",
-            "data_preserved",
             "statement_understood"
           ]
         }
@@ -393,8 +378,7 @@
       "public.shipments"
     ],
     "Subjects": [
-      "public.orders",
-      "public.notes"
+      "public.orders"
     ],
     "Unknown": true,
     "Class": "one_way"
