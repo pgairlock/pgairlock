@@ -9,7 +9,7 @@ import (
 // (measured on the lab, PostgreSQL 17): without USING INDEX it also builds the
 // index under that lock; with USING INDEX it only attaches an existing one.
 func TestPlan_AddUniqueConstraint(t *testing.T) {
-	const req = "read_stall_budget,write_stall_budget,ATK-005a,rows_preserved,data_preserved"
+	const req = "read_stall_budget,write_stall_budget,ATK-005a,ATK-006,rows_preserved,data_preserved"
 	for sql, op := range map[string]Operation{
 		"ALTER TABLE public.orders ADD CONSTRAINT orders_code_key UNIQUE (code)":                      AddUniqueOp,
 		"ALTER TABLE public.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id)":                       AddUniqueOp,

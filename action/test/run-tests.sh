@@ -49,6 +49,26 @@ o="$tmp/out-files"; : > "$o"
   INPUT_FILES=$'mig/V2__idx.sql\nmig/*.sql' INPUT_PATTERN="" bash "$scripts/run.sh" > /dev/null)
 expect "run.sh files: literal names passed" $'mig/V2__idx.sql\nmig/*.sql' "$(cat "$(out_value "$o" out-dir)/files.txt")"
 
+# Files-mode prove exits 1 for lint errors even when the proof is green or amber.
+# Warnings leave the verdict exit unchanged; artifacts and the summary remain publishable.
+for row in "green error 1" "amber error 1" "red error 1" "green warning 0" "amber warning 3"; do
+  read -r v level code <<< "$row"
+  o="$tmp/out-files-$v-$level"; : > "$o"
+  summary="$tmp/summary-$v-$level"
+  GITHUB_OUTPUT="$o" GITHUB_STEP_SUMMARY="$summary" PGAIRLOCK_BIN="$here/fake-pgairlock" \
+    OUT_DIR="$tmp/res-files-$v-$level" INPUT_FILES="mig/V2__idx.sql" \
+    FAKE_VERDICT="$v" FAKE_LINT_LEVEL="$level" FAKE_EXIT="$code" bash "$scripts/run.sh" > /dev/null
+  expect "files $v + lint $level: step succeeds" 0 $?
+  expect "files $v + lint $level: exit-code" "$code" "$(out_value "$o" exit-code)"
+  expect "files $v + lint $level: verdict" "$v" "$(out_value "$o" verdict)"
+  d="$(out_value "$o" out-dir)"
+  expect "files $v + lint $level: markdown" "$d/proof.md" "$(out_value "$o" markdown)"
+  expect "files $v + lint $level: sarif" "$d/pgairlock.sarif" "$(out_value "$o" sarif)"
+  if cmp -s "$d/proof.md" "$summary"; then ok "files $v + lint $level: summary"; else bad "files $v + lint $level: summary"; fi
+  (EXIT_CODE="$(out_value "$o" exit-code)" INPUT_FAIL_ON=never bash "$scripts/decide.sh" > /dev/null 2>&1)
+  expect "files $v + lint $level: fail-on never passes" 0 $?
+done
+
 # a file name that looks like an option is refused (usage error)
 o="$tmp/out-opt"; : > "$o"
 (cd "$tmp" && GITHUB_OUTPUT="$o" PGAIRLOCK_BIN="$here/fake-pgairlock" OUT_DIR="$tmp/res-opt" \
@@ -78,6 +98,10 @@ bad_evidence=(
   "schema-invalid proof:FAKE_PROOF=invalid FAKE_EXIT=0"
   "exit 0 with a red proof:FAKE_VERDICT=red FAKE_EXIT=0"
   "exit 1 with a green proof:FAKE_VERDICT=green FAKE_EXIT=1"
+  "exit 1 with only lint warnings:FAKE_VERDICT=green FAKE_LINT_LEVEL=warning FAKE_EXIT=1"
+  "exit 1 with only invariant errors:FAKE_VERDICT=green FAKE_LINT_LEVEL=error FAKE_RULE=write_stall_budget FAKE_EXIT=1"
+  "exit 0 with lint errors:FAKE_VERDICT=green FAKE_LINT_LEVEL=error FAKE_EXIT=0"
+  "exit 3 with lint errors:FAKE_VERDICT=amber FAKE_LINT_LEVEL=error FAKE_EXIT=3"
   "garbage proof on exit 1:FAKE_PROOF=garbage FAKE_EXIT=1"
   "proof followed by garbage:FAKE_VERDICT=green FAKE_PROOF=trailing FAKE_EXIT=0"
   "two proof documents:FAKE_VERDICT=green FAKE_PROOF=twodocs FAKE_EXIT=0"

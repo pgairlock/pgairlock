@@ -27,7 +27,7 @@ import {
   VerdictBadge,
   WarningsList,
 } from "@/components/proof";
-import { verdictReasons } from "@/lib/summary";
+import { lockWaitNote, verdictReasons } from "@/lib/summary";
 import { toneClasses, verdictStatus } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -232,7 +232,8 @@ export function ProofView({ detail, viewer: signedIn, onDeleted = openProject }:
             <PlanTable proof={proof} />
           </Section>
           <Section title="Invariants">
-            <InvariantTable invariants={proof.invariants} observations={proof.observations} />
+            {proof.evaluation === "lock_wait/v1" && <p className="text-xs text-muted-foreground">{lockWaitNote}</p>}
+            <InvariantTable invariants={proof.invariants} observations={proof.observations} evaluation={proof.evaluation} />
           </Section>
           <Section title="Attacks">
             {proof.attacks.length === 0 ? (
