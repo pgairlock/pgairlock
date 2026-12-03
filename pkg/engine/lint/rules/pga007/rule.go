@@ -15,6 +15,7 @@ const ID = "PGA007"
 const (
 	FixFile  = "move the statement to its own file whose first line is -- pgairlock:no-transaction"
 	FixBegin = "remove the surrounding BEGIN … COMMIT; keep the statement in a -- pgairlock:no-transaction file"
+	FixTool  = "run it without BEGIN … COMMIT, " + lint.NoTxFile // through lint.ToolIndexFix
 )
 
 //go:embed doc.md bad.sql good.sql
@@ -41,6 +42,8 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 		case s.Operation != plan.CreateIndexConcurrently || !s.InTransaction:
 		case p.File.Transactional:
 			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX CONCURRENTLY in a transactional file fails with 25001; add the header -- pgairlock:no-transaction").WithFix(FixFile))
+		case p.Script.Tool != "":
+			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX CONCURRENTLY runs inside a transaction here and fails with 25001").WithFix(lint.ToolIndexFix(p.Script.Tool, FixTool)))
 		default:
 			out = append(out, lint.At(ID, lint.Error, s, "CREATE INDEX CONCURRENTLY inside an explicit BEGIN fails with 25001; run it outside BEGIN … COMMIT").WithFix(FixBegin))
 		}

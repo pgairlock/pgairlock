@@ -136,6 +136,13 @@ func (s *sourceFlags) path(rel string) string {
 	return filepath.ToSlash(filepath.Join(s.dir, filepath.FromSlash(rel)))
 }
 
+// warn prints the source's warnings: lint and plan write no proof to carry them.
+func (s *sourceFlags) warn(w io.Writer, res source.Result) {
+	for _, m := range res.Source.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", m)
+	}
+}
+
 // args says how to repeat the selection on another command.
 func (s *sourceFlags) args() string {
 	a := fmt.Sprintf("--from %s --dir %s", s.from, s.dir)
@@ -153,6 +160,7 @@ func (s *sourceFlags) args() string {
 
 // scriptPlan plans the script as the rehearsal does without a lab.
 func scriptPlan(res source.Result) plan.Plan {
+	res.Script.Tool = res.Source.Tool
 	pl := plan.BuildScript(res.Script, plan.Options{})
 	pl.File.Name = res.Source.Tool
 	return pl
@@ -179,6 +187,8 @@ func (s *sourceFlags) lintScript(res source.Result) (plan.Plan, []lintFinding) {
 				continue
 			}
 			origin = stmts[f.Statement-1].Origin
+		} else if i := slices.IndexFunc(stmts, func(s script.Statement) bool { return s.Origin.Path == f.File }); i >= 0 {
+			origin = stmts[i].Origin // a finding about a directive names only its file
 		}
 		if f.File != "" && f.File != pl.File.Name {
 			f.File = s.path(f.File)

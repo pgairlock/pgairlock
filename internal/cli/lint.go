@@ -55,6 +55,7 @@ func lintCommand(d *Deps) *cobra.Command {
 				if fail != nil {
 					return emit(d, format == "json", start, *fail, 0, nil)
 				}
+				src.warn(d.Stderr, res)
 				p, fs := src.lintScript(res)
 				data.Files = len(res.Source.Pending)
 				data.Findings = append(data.Findings, fs...)
@@ -97,8 +98,6 @@ func lintCommand(d *Deps) *cobra.Command {
 			ignored := len(all) - active
 			env := envelope.OK(data)
 			switch {
-			case active > 0 && adapter != nil:
-				env.NextAction = "Fix the findings in the migrations named by file and line."
 			case active > 0:
 				env.NextAction = `Fix the findings, or suppress one with -- pgairlock:ignore PGAnnn reason="…" on the line above the statement.`
 			case adapter != nil:
