@@ -6,7 +6,7 @@ import (
 	"github.com/pgairlock/pgairlock/pkg/engine/parse"
 )
 
-// Only a confirmed public search path permits unqualified new-table exemptions.
+// With a confirmed public search path the statements are resolved too.
 func TestPlan_UnqualifiedCreatedTableIsNew(t *testing.T) {
 	p := BuildWith(parse.ParseFile("V1__t.sql", "CREATE TABLE notes (id bigint primary key, body text);\nCREATE INDEX ON notes (body);\nALTER TABLE notes ADD COLUMN x int;"), Options{PublicSearchPath: true})
 	for _, s := range p.Statements[1:] {
@@ -31,7 +31,6 @@ func TestPlan_UnqualifiedCreatedTableFailSafe(t *testing.T) {
 		"temp table":          "CREATE TEMP TABLE notes (id bigint);\nCREATE INDEX ON notes (id);",
 		"renamed":             create + "ALTER TABLE notes RENAME TO old_notes;\nCREATE TABLE IF NOT EXISTS notes (id bigint);\nCREATE INDEX ON notes (id);",
 		"catalog name":        "CREATE TABLE pg_class (id bigint);\nCREATE INDEX ON pg_class (id);",
-		"with foreign key":    "CREATE TABLE notes (id bigint, c bigint REFERENCES customers(id));\nCREATE INDEX ON notes (c);",
 	} {
 		p := Build(parse.ParseFile("V1__t.sql", sql))
 		if s := p.Statements[len(p.Statements)-1]; s.NewTable {

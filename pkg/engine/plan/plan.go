@@ -222,11 +222,12 @@ type state struct {
 	temp            map[string]bool       // relation names of temporary tables: an unqualified one may mean either
 	publicPath      bool                  // Options.PublicSearchPath: unqualified names are public
 	txnBroken       bool                  // transaction control in the middle of the file: nothing later is known
-	// createdUnq: tables created earlier in the file by an unqualified name
-	// resolved through a confirmed public search path. The same
-	// unqualified name means the same new table while nothing can change
-	// what it resolves to (see stableUnqualified).
-	createdUnq map[string]bool
+	// fresh: tables created earlier in the file by an unqualified name that
+	// still means them, whatever the search_path is (newtable.go).
+	fresh map[string]bool
+	// removed: relation names (without schema) dropped or renamed earlier in
+	// the file. A table created again under one may be in use already.
+	removed map[string]bool
 }
 
 // Options are facts about the rehearsal environment the plan cannot see.
@@ -342,7 +343,7 @@ func slots(sc script.Script) []slot {
 // single-file rule, applied per segment: anything else makes the rest unknown.
 func BuildScript(sc script.Script, o Options) Plan {
 	p := Plan{Script: sc}
-	st := state{created: map[string]bool{}, createdUnq: map[string]bool{}, constraints: map[string]constraint{}, indexes: map[string]string{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
+	st := state{created: map[string]bool{}, fresh: map[string]bool{}, removed: map[string]bool{}, constraints: map[string]constraint{}, indexes: map[string]string{}, temp: map[string]bool{}, publicPath: o.PublicSearchPath}
 	for name, table := range o.Indexes {
 		st.indexes[name] = table
 	}
@@ -372,11 +373,16 @@ func BuildScript(sc script.Script, o Options) Plan {
 		ps.N = n + 1 // positions are global to the script; lines are the origin's
 		ps.Line, ps.EndLine = x.Origin.Line, x.Origin.Line+ps.EndLine-ps.Line
 		st.pos = n
+		// An implicit call ends its transaction only when no explicit BEGIN
+		// inside it is still open (review of #283).
+		boundary := n > 0 && ((all[n-1].seg != x.seg && all[n-1].seg.Tx) || (all[n-1].implicit && all[n-1].batch != x.batch && !explicit))
+		if boundary || (n > 0 && all[n-1].Origin.Path != x.Origin.Path) {
+			clear(st.fresh) // SET LOCAL ends with its transaction; each file stands alone
+		}
 		s := classify(ps, &st)
 		if invalidatesTables(ps) {
 			st.creationUnknown = true
 			clear(st.created)
-			clear(st.createdUnq)
 			clear(st.indexes)
 			clear(st.constraints)
 			st.indexesComplete = false
@@ -396,12 +402,7 @@ func BuildScript(sc script.Script, o Options) Plan {
 		}
 		onlySettings = onlySettings && ps.Kind == parse.KindSet
 		s.File, s.Tool = x.Origin.Path, x.tool
-		if n > 0 {
-			prev := all[n-1]
-			// An implicit call ends its transaction only when no explicit BEGIN
-			// inside it is still open (review of #283).
-			s.TxBoundary = (prev.seg != x.seg && prev.seg.Tx) || (prev.implicit && prev.batch != x.batch && !explicit)
-		}
+		s.TxBoundary = boundary
 		s.InTransaction = x.seg.Tx || explicit || x.implicit
 		if ps.Kind == parse.KindTransaction && !x.seg.Tx {
 			switch ps.Txn {
@@ -416,10 +417,7 @@ func BuildScript(sc script.Script, o Options) Plan {
 		if !st.creationUnknown && ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" && !s.Unknown {
 			st.created[ps.Table] = true
 		}
-		if !st.creationUnknown && ps.Kind == parse.KindCreateTable && ps.Create != nil && !ps.Create.IfNotExists && ps.Create.Unsupported == "" &&
-			!ps.Create.Temp && len(ps.Create.Refs) == 0 && st.stableUnqualified(ps) && !slices.Contains(s.Operations, Unknown) {
-			st.createdUnq[ps.Table] = true
-		}
+		st.trackFresh(ps)
 		if ps.Kind == parse.KindCreateTable && ps.Create != nil && ps.Create.Temp {
 			st.temp[relName(ps.Table)] = true
 		}
@@ -435,8 +433,6 @@ func BuildScript(sc script.Script, o Options) Plan {
 			schema, _, _ := strings.Cut(ps.Table, ".")
 			delete(st.created, ps.Table)
 			delete(st.created, schema+"."+ps.Rename.To)
-			delete(st.createdUnq, ps.Table)
-			delete(st.createdUnq, schema+"."+ps.Rename.To)
 			for name, t := range st.indexes { // an index belongs to the table, not to its old name
 				if t == ps.Table {
 					st.indexes[name] = schema + "." + ps.Rename.To
@@ -458,14 +454,6 @@ func BuildScript(sc script.Script, o Options) Plan {
 			dropped := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, t)
 			if dropped || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
 				delete(st.indexes, name)
-			}
-		}
-		// An unqualified name of a dropped table, or after a statement the plan
-		// does not model (SET SCHEMA, …), may resolve to another table.
-		for name := range st.createdUnq {
-			dropped := ps.Kind == parse.KindDrop && ps.Drop != nil && ps.Drop.Object == "table" && slices.Contains(ps.Drop.Names, name)
-			if dropped || ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown {
-				delete(st.createdUnq, name)
 			}
 		}
 		// The same holds for constraints; a created table (even IF NOT
@@ -505,7 +493,7 @@ func BuildScript(sc script.Script, o Options) Plan {
 // invalidatesTables covers statements whose relation removals/moves are not
 // enumerated by the parser. Later creates may recreate pre-migration tables.
 func invalidatesTables(ps parse.Statement) bool {
-	return ps.Kind == parse.KindOther || ps.Kind == parse.KindUnknown ||
+	return (ps.Kind == parse.KindOther && !ps.Inert) || ps.Kind == parse.KindUnknown ||
 		(ps.Kind == parse.KindDrop && ps.Drop != nil && (ps.Drop.Object == "other" || ps.Drop.Cascade))
 }
 
@@ -515,6 +503,7 @@ func classify(ps parse.Statement, st *state) Statement {
 	s := Statement{Statement: ps, OneWay: ps.Kind == parse.KindRename}
 	var subjects []string
 	unresolved, dml := false, false
+	hidden := false // it may lock a table the plan cannot name
 	switch ps.Kind {
 	case parse.KindIndex:
 		op := CreateIndex
@@ -532,7 +521,7 @@ func classify(ps parse.Statement, st *state) Statement {
 				k, ok := st.constraints[constraintKey(ps.Table, c.Name)]
 				switch {
 				case !ok || c.Cascade: // CASCADE also drops dependent objects of other tables
-					unresolved = true // its kind, and so its locks, are not known
+					unresolved, hidden = true, true // its kind, and so its locks, are not known
 				case k.op == parse.AddForeignKey:
 					ref = k.ref
 				}
@@ -681,7 +670,7 @@ func classify(ps parse.Statement, st *state) Statement {
 	}
 
 	for _, t := range subjects {
-		if st.created[t] && !s.Unknown {
+		if (st.created[t] && !s.Unknown) || (!hidden && !slices.Contains(s.Operations, Unknown) && st.isFresh(ps, t)) {
 			continue
 		}
 		s.Subjects = append(s.Subjects, t)
@@ -694,14 +683,8 @@ func classify(ps parse.Statement, st *state) Statement {
 			s.Unknown = true
 		}
 	}
-	// NewTable: every subject was created earlier in this file. An
-	// unqualified name only receives an exemption with a confirmed public
-	// path and while nothing could change what the name means.
+	// NewTable: every subject was created earlier in this file.
 	s.NewTable = len(subjects) > 0 && len(s.Subjects) == 0
-	if !s.NewTable && ps.Kind != parse.KindDML && len(subjects) == 1 && subjects[0] == ps.Table &&
-		st.createdUnq[ps.Table] && st.stableUnqualified(ps) && !slices.Contains(s.Operations, Unknown) {
-		s.NewTable = true
-	}
 	if len(s.Subjects) == 0 {
 		s.Requires = nil
 	} else if len(s.Requires) > 0 || dml {
@@ -731,17 +714,6 @@ func lockedByParse(ps parse.Statement) []string {
 		}
 	}
 	return nil
-}
-
-// stableUnqualified reports that the statement names its table without a
-// schema, the effective path is confirmed to be exactly {public}, and
-// nothing earlier in the file can change what that name resolves
-// to: search_path, role and transaction control untouched, no temporary
-// table of the name (pg_temp is searched first) and not a pg_ name (pg_catalog
-// is searched before the path).
-func (st *state) stableUnqualified(ps parse.Statement) bool {
-	name := relName(ps.Table)
-	return st.publicPath && ps.Unqualified && ps.Ambiguous == "" && !st.searchPath && !st.txnBroken && !st.temp[name] && !strings.HasPrefix(name, "pg_")
 }
 
 // modeledTxn reports whether a transaction statement is one the plan models,
