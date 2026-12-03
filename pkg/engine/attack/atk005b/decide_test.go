@@ -22,6 +22,57 @@ func series(fromMs, toMs, durMs int) []probe.Sample {
 	return out
 }
 
+// locked is a write sample that took durMs, with lock-wait bounds [lower, upper] ms.
+func locked(atMs, durMs, lower, upper int) probe.Sample {
+	d := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+	return probe.Sample{ScheduledAt: ms(atMs), StartedAt: ms(atMs), Duration: d(durMs),
+		Lock: &probe.SampleLockWait{Lower: d(lower), Upper: d(upper), Complete: true}}
+}
+
+// #289: the budget is judged on the in-window samples' lock-wait bounds, not
+// on their total latency; start delays and timeouts never count as lock time.
+func TestDecide_LockWaitBounds(t *testing.T) {
+	window := Window{Start: ms(100), End: ms(300), Observed: true}
+	dropped := locked(150, 190, 0, 190)
+	dropped.Lock.SamplerErr = errors.New("lock sampler: connection reset")
+	droppedAfterBreak := locked(150, 250, 220, 250)
+	droppedAfterBreak.Lock.SamplerErr = dropped.Lock.SamplerErr
+	unsampled := locked(150, 250, 0, 0)
+	unsampled.Lock = nil
+	timedOut := locked(150, 250, 0, 5)
+	timedOut.LowerBound, timedOut.Err = true, errors.New("timeout")
+	timedOutLocked := locked(150, 250, 240, 250)
+	timedOutLocked.LowerBound, timedOutLocked.Err = true, errors.New("timeout")
+	late := locked(150, 2, 0, 2)
+	late.StartedAt = ms(400) // no write ran between 150 and 400 ms
+	for _, c := range []struct {
+		name string
+		s    probe.Sample
+		want proof.AttackStatus
+	}{
+		{"broke: lower bound over the budget", locked(150, 250, 201, 250), proof.AttackBroke},
+		{"held: long latency without a lock wait", locked(150, 250, 0, 9), proof.AttackHeld},
+		{"held: bounds exactly at the budget", locked(150, 250, 200, 200), proof.AttackHeld},
+		{"inconclusive: bounds straddle the budget", locked(150, 250, 195, 205), proof.AttackInconclusive},
+		{"inconclusive: long latency, lock wait unknown", unsampled, proof.AttackInconclusive},
+		{"inconclusive: sampler dropped", dropped, proof.AttackInconclusive},
+		{"broke: a proven break survives a sampler drop", droppedAfterBreak, proof.AttackBroke},
+		{"inconclusive: timeout without a proven lock wait", timedOut, proof.AttackInconclusive},
+		{"broke: timeout with a proven lock wait", timedOutLocked, proof.AttackBroke},
+		{"inconclusive: a late start left writes unmeasured", late, proof.AttackInconclusive},
+	} {
+		s := append(append(series(0, 150, 2), c.s), series(400, 500, 2)...)
+		if got, why := Decide(s, window, 200, probe.DefaultInterval); got.Status != c.want {
+			t.Errorf("%s: %s (%s)", c.name, got.Status, why)
+		}
+	}
+	// A lock wait over the budget outside the window never decides.
+	s := append(series(0, 500, 2), locked(600, 900, 890, 900))
+	if got, why := Decide(s, window, 200, probe.DefaultInterval); got.Status != proof.AttackHeld {
+		t.Errorf("out-of-window lock wait: %s (%s)", got.Status, why)
+	}
+}
+
 func TestDecide(t *testing.T) {
 	window := Window{Start: ms(100), End: ms(300), Observed: true}
 	const budget = 200
@@ -40,21 +91,23 @@ func TestDecide(t *testing.T) {
 	}
 
 	// Broke: one in-window sample over budget (blocked for 250 ms from inside the window).
-	s = append(series(0, 150, 2), probe.Sample{ScheduledAt: ms(150), StartedAt: ms(150), Duration: 250 * time.Millisecond})
+	s = append(series(0, 150, 2), locked(150, 250, 240, 250))
 	s = append(s, series(400, 500, 2)...)
 	if st, why := Decide(s, window, budget, probe.DefaultInterval); st.Status != proof.AttackBroke {
 		t.Fatalf("in-window stall over budget: %s (%s)", st.Status, why)
 	}
 
 	// A sample scheduled before the window but still running inside it is in-window.
-	s = append(series(0, 90, 2), probe.Sample{ScheduledAt: ms(90), StartedAt: ms(90), Duration: 400 * time.Millisecond})
+	s = append(series(0, 90, 2), locked(90, 400, 390, 400))
 	s = append(s, series(490, 600, 2)...)
 	if st, _ := Decide(s, window, budget, probe.DefaultInterval); st.Status != proof.AttackBroke {
 		t.Fatalf("sample overlapping the window start: %s", st.Status)
 	}
 
-	// A timed-out sample counts as [scheduled, scheduled+60 s] and is over budget.
-	s = append(series(0, 100, 2), probe.Sample{ScheduledAt: ms(50), StartedAt: ms(50), Duration: 10 * time.Millisecond, LowerBound: true, Err: errors.New("timeout")})
+	// A timed-out sample counts as [scheduled, scheduled+60 s], so it is in-window here.
+	out := locked(50, 10, 0, 10)
+	out.LowerBound, out.Err, out.Lock.Lower = true, errors.New("timeout"), 300*time.Millisecond
+	s = append(series(0, 100, 2), out)
 	if st, _ := Decide(s, window, budget, probe.DefaultInterval); st.Status != proof.AttackBroke {
 		t.Fatalf("timed-out sample: %s", st.Status)
 	}
