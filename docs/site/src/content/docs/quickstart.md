@@ -15,6 +15,7 @@ docker run --rm ghcr.io/pgairlock/pgairlock:<version> version
 
 ## 2. Start the lab
 
+<!-- exit-codes -->
 pgairlock only ever connects to a local lab Postgres (host `127.0.0.1` or `localhost`, the lab port, the maintenance database `postgres`). Anything else is refused with exit code 4.
 
 ```yaml
@@ -45,7 +46,21 @@ psql "$PGAIRLOCK_LAB_DSN" -c 'ALTER DATABASE pgairlock_golden IS_TEMPLATE true A
 export PGAIRLOCK_TEMPLATE=pgairlock_golden
 ```
 
-If something fails after `pgairlock lab init`, run `pgairlock doctor`: it checks the lab read-only and prints a fix for each failed check.
+If something fails after `pgairlock lab init`, run `pgairlock doctor`: it checks the lab read-only and prints a fix for each failed check. On a ready lab every check passes; `disk` is always skipped, and its fix shows how to look:
+
+<!-- output-lab: pgairlock doctor -->
+```text
+lab_endpoint    pass  127.0.0.1:55432/postgres
+lab_connect     pass  connected as postgres
+server_version  pass  PostgreSQL 17 (server_version_num 170012)
+lab_config      pass  /home/you/.config/pgairlock/lab.json
+lab_roles       pass  pgairlock_rehearse, pgairlock_probe: least privilege, log in
+template        pass  pgairlock_golden, 322.5 MiB
+disk            skip  pgairlock cannot see the server's free disk space; each clone needs about 322.5 MiB free on the lab data volume
+
+fixes:
+  disk: docker compose -f lab/compose.yaml exec lab df -h /var/lib/postgresql/data
+```
 
 ## 4. Lint, plan, rehearse
 
@@ -58,8 +73,11 @@ pgairlock prove --proof proof.json --format md
 
 Migrations kept in a tool's layout are read where they live and rehearsed the way that tool runs them (Flyway, Prisma Migrate and Drizzle Kit; see [Migration sources](/pgairlock/reference/sources/flyway/)): `pgairlock rehearse --from flyway --dir db/migration --tool-version 13.13.0 --out proof.json`. `lint` and `plan` take the same `--from`, `--dir`, `--pending` and `--tool-version` flags.
 
+<!-- exit-codes -->
+<!-- output: pgairlock lint --json docs/demo/V7__customer_idx.sql -->
 Exit codes: `0` green, `1` red or lint findings, `2` usage, `3` amber, `4` refused by policy, `5` environment. Add `--json` to any command for the envelope `{ok, data, error, next_action, recovery, hints, diagnostics}`.
 
+<!-- output: pgairlock lint docs/demo/V7__customer_idx.sql -->
 A plain index build is flagged by lint (PGA001, PGA006) and, on a table large enough for the build to overlap the probes, rehearses red: writers wait for the whole build.
 
 PGA011 flags adding a NOT NULL column without a default to an existing table, and setting NOT NULL on an existing column (including DDL derived by `pgairlock diff`). Add nullable, backfill in batches, add a CHECK (column IS NOT NULL) NOT VALID, validate it, then SET NOT NULL and drop the check. PostgreSQL 12+ can use the validated check to skip the SET NOT NULL scan; the short ACCESS EXCLUSIVE lock still needs a lock timeout. PGA011 is conservative: suppress the final SET with a reason documenting the validated check and server version.

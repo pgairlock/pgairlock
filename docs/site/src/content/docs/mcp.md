@@ -5,6 +5,7 @@ sidebar:
   order: 2
 ---
 
+<!-- output: pgairlock mcp tools/list -->
 `pgairlock mcp` serves eight tools over stdio: `describe_schema`, `lint_migration`, `propose_change`, `rehearse_change`, `get_proof`, `list_changes`, `list_rules`, `list_attacks`. There is no approve, apply, token, role or budget tool. In local mode, change requests are stored in `.pgairlock/changes/` and rehearsals run on the local lab (set `PGAIRLOCK_LAB_DSN` and `PGAIRLOCK_TEMPLATE`). Every result is an envelope with `next_action` and `recovery`, so the agent knows what to do next.
 
 ## Claude Code

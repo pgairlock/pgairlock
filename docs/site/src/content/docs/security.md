@@ -6,6 +6,7 @@ sidebar:
 ---
 
 ## Only the lab
+<!-- exit-codes -->
 - Rehearsals and attacks run only on clones of a prepared lab template. Before connecting, the DSN is checked: maintenance database `postgres`, host `127.0.0.1` or `localhost`, the lab port, and the same for every fallback host. Anything else is refused (exit code 4).
 - A source that is not a template database is refused; pgairlock never terminates sessions on a source database.
 - Attack helper sessions use a least-privilege database role.

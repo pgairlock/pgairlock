@@ -107,6 +107,18 @@ pgairlock prove --proof proof.json --format md
 pgairlock rehearse --file docs/demo/V8__customer_idx.sql --out green.json
 ```
 
+Step 3's lint prints each finding with its fix:
+
+<!-- output: pgairlock lint docs/demo/V7__customer_idx.sql -->
+```text
+docs/demo/V7__customer_idx.sql:1: PGA001 error: CREATE INDEX on public.customer_interactions without CONCURRENTLY blocks writes for the whole build
+  fix: use CREATE INDEX CONCURRENTLY in a file whose first line is -- pgairlock:no-transaction
+docs/demo/V7__customer_idx.sql:1: PGA006 error: SHARE lock on public.customer_interactions without a lock_timeout in force
+  fix: add SET lock_timeout = '100ms' (below the table's stall budget, 200 ms by default: queries queued behind the lock wait the whole lock_timeout; SET LOCAL inside a transaction) before the statement and retry on SQLSTATE 55P03
+1 file(s), 2 finding(s)
+```
+
+<!-- exit-codes -->
 `lint`, `rehearse` and `prove` exit with the verdict: 0 green, 1 red or lint errors, 3 amber (2 usage, 4 refused, 5 environment). Stall values depend on the machine and table size; on the default 2M-row template a plain index build usually stalls writes for a few hundred ms.
 
 If port 55432 is taken: `export PGAIRLOCK_LAB_PORT=55433 PGAIRLOCK_LAB_DSN='postgres://postgres:lab@127.0.0.1:55433/postgres?sslmode=disable'`.
@@ -243,8 +255,11 @@ pgroll and pgairlock solve different steps: pgroll changes how a migration is ex
 ## Real-world example
 
 [Three migrations adapted from an open-source e-commerce platform](docs/case-studies/ecommerce-migrations.md), rehearsed before and after fixing them (synthetic data, 1 to 3 million rows):
+<!-- proof: docs/case-studies/ecommerce-migrations/proofs/V3.json -->
 - A full-table `UPDATE` backfill in one transaction stalled reads and writes for **15.3 s** (ATK-005b: 15,063 ms). No lint rule covered it; the rehearsal measured it.
+  <!-- proof: docs/case-studies/ecommerce-migrations/proofs/V1.json docs/case-studies/ecommerce-migrations/proofs/V2.json docs/case-studies/ecommerce-migrations/proofs/V7.json docs/case-studies/ecommerce-migrations/proofs/V10.json -->
 - Five columns plus a plain index: **338.651 ms** write stall, red. With `CREATE INDEX CONCURRENTLY` and `lock_timeout = '100ms'` the stall fell to **3.869 ms**, but ATK-003 still broke: after an interrupted build, re-running the file left the index invalid, because `IF NOT EXISTS` skips it. Dropping the index concurrently first made it green (**3.327 ms**). The `'2s'` timeout lint used to suggest broke ATK-005a (2000 ms), which changed the PGA006 fix text in v0.1.1.
+  <!-- proof: docs/case-studies/ecommerce-migrations/proofs/V5.json -->
 - Renaming `name` to `title` broke a previous-version query (`42703 column "name" does not exist`); fixing the locks did not change that verdict.
 
 ## Security model
