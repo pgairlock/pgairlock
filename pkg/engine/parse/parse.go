@@ -68,6 +68,13 @@ type Statement struct {
 	// Unqualified reports that some relation has no explicit schema; it is
 	// resolved as public, which holds only while search_path is unchanged.
 	Unqualified bool
+	// TableBare reports that Table itself is written without a schema
+	// (Unqualified may come from another relation, such as a referenced table).
+	TableBare bool
+	// Inert marks a KindOther statement that cannot remove, move or fill a
+	// table: CREATE TYPE … AS ENUM and CREATE SCHEMA public. Any other new
+	// schema may be the "$user" one, where later tables are then created.
+	Inert bool
 
 	Index  *Index
 	Alter  []AlterCmd
@@ -85,6 +92,7 @@ type CreateTable struct {
 	IfNotExists bool
 	Temp        bool     // TEMP/TEMPORARY or created in pg_temp: not a permanent table
 	Refs        []string // tables referenced by inline or table-level foreign keys (qualified)
+	RefsBare    bool     // every reference is written without a schema
 	Unsupported string   // a form the plan does not model (INHERITS, PARTITION OF, …)
 }
 
@@ -122,6 +130,7 @@ type AlterCmd struct {
 	DefaultConst bool   // add_column: DEFAULT is a constant
 	NotValid     bool   // add_check / add_fk: NOT VALID
 	RefTable     string // add_fk: referenced table (qualified)
+	RefBare      bool   // add_fk: the referenced table is written without a schema
 	Inline       bool   // add_check / add_fk / other: an inline constraint of an added column
 	Cascade      bool   // drop_constraint: CASCADE
 	UsingIndex   bool   // add_unique: USING INDEX (attaches an existing index)
@@ -365,6 +374,11 @@ func (s *Statement) qualify(rv *pg.RangeVar) string {
 	return s.qualifyParts(parts)
 }
 
+// bare reports that the relation is written without a schema.
+func bare(rv *pg.RangeVar) bool {
+	return rv != nil && rv.GetSchemaname() == "" && rv.GetCatalogname() == ""
+}
+
 func (s *Statement) qualifyParts(parts []string) string {
 	for _, p := range parts {
 		if strings.Contains(p, ".") && s.Ambiguous == "" {
@@ -388,11 +402,11 @@ func facts(s *Statement, n *pg.Node) {
 	switch {
 	case n.GetIndexStmt() != nil:
 		x := n.GetIndexStmt()
-		s.Kind, s.Table = KindIndex, s.qualify(x.GetRelation())
+		s.Kind, s.Table, s.TableBare = KindIndex, s.qualify(x.GetRelation()), bare(x.GetRelation())
 		s.Index = &Index{Name: x.GetIdxname(), Concurrent: x.GetConcurrent(), Unique: x.GetUnique(), IfNotExists: x.GetIfNotExists()}
 	case n.GetAlterTableStmt() != nil:
 		x := n.GetAlterTableStmt()
-		s.Kind, s.Table = KindAlterTable, s.qualify(x.GetRelation())
+		s.Kind, s.Table, s.TableBare = KindAlterTable, s.qualify(x.GetRelation()), bare(x.GetRelation())
 		for _, c := range x.GetCmds() {
 			s.Alter = append(s.Alter, s.alterCmd(c.GetAlterTableCmd())...)
 		}
@@ -411,7 +425,7 @@ func facts(s *Statement, n *pg.Node) {
 		default:
 			r.Object = "other"
 		}
-		s.Kind, s.Table, s.Rename = KindRename, r.Table, r
+		s.Kind, s.Table, s.Rename, s.TableBare = KindRename, r.Table, r, bare(x.GetRelation())
 	case n.GetDropStmt() != nil:
 		x := n.GetDropStmt()
 		d := &Drop{Concurrent: x.GetConcurrent(), Cascade: x.GetBehavior() == pg.DropBehavior_DROP_CASCADE, IfExists: x.GetMissingOk()}
@@ -465,8 +479,8 @@ func facts(s *Statement, n *pg.Node) {
 		}
 	case n.GetCreateStmt() != nil:
 		x := n.GetCreateStmt()
-		s.Kind, s.Table = KindCreateTable, s.qualify(x.GetRelation())
-		ct := &CreateTable{IfNotExists: x.GetIfNotExists()}
+		s.Kind, s.Table, s.TableBare = KindCreateTable, s.qualify(x.GetRelation()), bare(x.GetRelation())
+		ct := &CreateTable{IfNotExists: x.GetIfNotExists(), RefsBare: true}
 		if rv := x.GetRelation(); rv != nil && (rv.GetRelpersistence() == "t" || strings.HasPrefix(rv.GetSchemaname(), "pg_temp")) {
 			ct.Temp = true
 		}
@@ -488,7 +502,8 @@ func facts(s *Statement, n *pg.Node) {
 			case pg.ConstrType_CONSTR_UNIQUE, pg.ConstrType_CONSTR_PRIMARY:
 				c.Op = AddUnique
 			case pg.ConstrType_CONSTR_FOREIGN:
-				c.Op, c.RefTable = AddForeignKey, s.qualify(k.GetPktable())
+				c.Op, c.RefTable, c.RefBare = AddForeignKey, s.qualify(k.GetPktable()), bare(k.GetPktable())
+				ct.RefsBare = ct.RefsBare && c.RefBare
 				if c.RefTable != "" && !slices.Contains(ct.Refs, c.RefTable) {
 					ct.Refs = append(ct.Refs, c.RefTable)
 				}
@@ -520,6 +535,8 @@ func facts(s *Statement, n *pg.Node) {
 		s.Kind, s.Table = KindDML, s.qualify(n.GetUpdateStmt().GetRelation())
 	default:
 		s.Kind = KindOther
+		sch := n.GetCreateSchemaStmt()
+		s.Inert = n.GetCreateEnumStmt() != nil || (sch != nil && sch.GetSchemaname() == "public" && len(sch.GetSchemaElts()) == 0)
 	}
 }
 
@@ -547,7 +564,7 @@ func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 				inline = append(inline, AlterCmd{Op: AddCheck, Name: k.GetConname(), NotValid: k.GetSkipValidation(), Inline: true})
 			case pg.ConstrType_CONSTR_FOREIGN:
 				inline = append(inline, AlterCmd{Op: AddForeignKey, Name: k.GetConname(), NotValid: k.GetSkipValidation(),
-					RefTable: s.qualify(k.GetPktable()), Inline: true})
+					RefTable: s.qualify(k.GetPktable()), RefBare: bare(k.GetPktable()), Inline: true})
 			default: // UNIQUE, PRIMARY KEY, GENERATED, IDENTITY, …: not modeled
 				inline = append(inline, AlterCmd{Op: OtherAlter, Name: strings.ToLower(strings.TrimPrefix(k.GetContype().String(), "CONSTR_")), Inline: true})
 			}
@@ -569,7 +586,7 @@ func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 		case pg.ConstrType_CONSTR_CHECK:
 			out.Op = AddCheck
 		case pg.ConstrType_CONSTR_FOREIGN:
-			out.Op, out.RefTable = AddForeignKey, s.qualify(k.GetPktable())
+			out.Op, out.RefTable, out.RefBare = AddForeignKey, s.qualify(k.GetPktable()), bare(k.GetPktable())
 		case pg.ConstrType_CONSTR_UNIQUE, pg.ConstrType_CONSTR_PRIMARY:
 			out.Op, out.UsingIndex = AddUnique, k.GetIndexname() != ""
 		}
