@@ -2,9 +2,7 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [0.3.0] - UNRELEASED
-
-<!-- Replace UNRELEASED with the tag date (YYYY-MM-DD) in the chore(release): v0.3.0 PR, before the maintainer tags. -->
+## [0.3.0] - 2026-12-03
 
 ### Added
 
