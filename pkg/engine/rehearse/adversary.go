@@ -29,7 +29,7 @@ type AdversaryOptions struct {
 
 // adversaryCatalog offers every registered attack that applies to the plan,
 // with a closed parameter schema the runner honours: tables from the plan,
-// hold_ms for ATK-005a. Required attacks (from the plan table) are marked.
+// hold_ms for ATK-005a and ATK-006. Required attacks (from the plan table) are marked.
 func adversaryCatalog(pl plan.Plan, env attack.Env) []adversary.Template {
 	required := requiredAttacks(pl)
 	var out []adversary.Template
@@ -50,7 +50,7 @@ func adversaryCatalog(pl plan.Plan, env attack.Env) []adversary.Template {
 			props["table"] = map[string]any{"enum": tables}
 			req = append(req, "table")
 		}
-		if a.ID() == "ATK-005a" {
+		if a.ID() == "ATK-005a" || a.ID() == "ATK-006" {
 			props["hold_ms"] = map[string]any{"type": "integer", "minimum": 1000, "maximum": 30000}
 			req = append(req, "hold_ms")
 		}

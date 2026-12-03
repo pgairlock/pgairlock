@@ -8,6 +8,10 @@
       "ATK-005a.public.sales_order_lines": {
         "hold_ms": 5000,
         "table": "public.sales_order_lines"
+      },
+      "ATK-006.public.sales_order_lines": {
+        "hold_ms": 5000,
+        "table": "public.sales_order_lines"
       }
     },
     "attack_registry": [
@@ -30,6 +34,10 @@
       {
         "id": "ATK-005b",
         "version": "1"
+      },
+      {
+        "id": "ATK-006",
+        "version": "1"
       }
     ],
     "attacks": [
@@ -39,6 +47,10 @@
       },
       {
         "id": "ATK-005a",
+        "version": "1"
+      },
+      {
+        "id": "ATK-006",
         "version": "1"
       }
     ],
@@ -93,5 +105,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:4be44264887eb9987684bd327e2e203229e4c8f5af691bd777f3bf2389d4e43f"
+  "manifest_sha": "sha256:6d8b062d9f03c4299626a288ee0f4e50db1821bdd4eb305f53d704da34ef2607"
 }
