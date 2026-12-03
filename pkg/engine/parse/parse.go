@@ -132,6 +132,7 @@ type AlterCmd struct {
 	NotNull      bool   // add_column: NOT NULL
 	HasDefault   bool   // add_column: DEFAULT given
 	DefaultConst bool   // add_column: DEFAULT is a constant
+	Filled       bool   `json:"-"` // add_column: existing rows get a value (DEFAULT, generated, identity or serial)
 	NotValid     bool   // add_check / add_fk: NOT VALID
 	RefTable     string // add_fk: referenced table (qualified)
 	RefBare      bool   // add_fk: the referenced table is written without a schema
@@ -551,6 +552,19 @@ func facts(s *Statement, n *pg.Node) {
 	}
 }
 
+// isSerial reports a serial pseudo-type: integer with a sequence default.
+func isSerial(t *pg.TypeName) bool {
+	n := t.GetNames()
+	if len(n) != 1 {
+		return false
+	}
+	switch strings.ToLower(n[0].GetString_().GetSval()) {
+	case "serial", "serial2", "serial4", "serial8", "smallserial", "bigserial":
+		return true
+	}
+	return false
+}
+
 // alterCmd returns the subcommand, followed by one entry per inline
 // constraint of an added column other than NULL, NOT NULL and DEFAULT.
 func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
@@ -577,9 +591,11 @@ func (s *Statement) alterCmd(c *pg.AlterTableCmd) []AlterCmd {
 				inline = append(inline, AlterCmd{Op: AddForeignKey, Name: k.GetConname(), NotValid: k.GetSkipValidation(),
 					RefTable: s.qualify(k.GetPktable()), RefBare: bare(k.GetPktable()), Inline: true})
 			default: // UNIQUE, PRIMARY KEY, GENERATED, IDENTITY, …: not modeled
+				out.Filled = out.Filled || k.GetContype() == pg.ConstrType_CONSTR_GENERATED || k.GetContype() == pg.ConstrType_CONSTR_IDENTITY
 				inline = append(inline, AlterCmd{Op: OtherAlter, Name: strings.ToLower(strings.TrimPrefix(k.GetContype().String(), "CONSTR_")), Inline: true})
 			}
 		}
+		out.Filled = out.Filled || out.HasDefault || isSerial(col.GetTypeName())
 	case pg.AlterTableType_AT_DropColumn:
 		out.Op = DropColumn
 	case pg.AlterTableType_AT_AlterColumnType:

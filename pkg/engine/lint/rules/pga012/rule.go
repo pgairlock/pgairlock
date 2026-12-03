@@ -45,9 +45,7 @@ func (rule) Check(p plan.Plan) []lint.Finding {
 		for _, c := range s.Alter {
 			switch {
 			case c.Op == parse.AddColumn:
-				filled = c.HasDefault
-			case c.Inline && c.Name == "generated":
-				filled = true
+				filled = c.Filled
 			case c.Op == parse.AddForeignKey && !c.NotValid && (!c.Inline || filled):
 				out = append(out, lint.At(ID, lint.Error, s, "FOREIGN KEY from "+s.Table+" to "+c.RefTable+" without NOT VALID checks every row while holding "+
 					string(s.Lock)+" on "+s.Table+" and SHARE ROW EXCLUSIVE on "+c.RefTable+": writes to both tables wait for the whole scan").WithFix(Fix))
