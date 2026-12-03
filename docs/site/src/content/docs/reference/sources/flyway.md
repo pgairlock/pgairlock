@@ -87,12 +87,3 @@ docker run --rm --network container:pgairlock-lab -v "$PWD":/td:ro flyway/flyway
 | `dup` | rejected: "Found more than one migration with version 1" |
 
 With the default `postgresql.transactional.lock=true`, `cic` does not finish: `CREATE INDEX CONCURRENTLY` waits (`Lock/virtualxid`) for Flyway's own main connection, which stays `idle in transaction` holding the advisory transaction lock. The adapter records this as an unreproduced fact (`flyway.postgresql.transactional.lock`).
-
-Other concurrent statements, checked the same way on 2026-12-03 (V1 creates `ledger` and an index, V2 is the one statement; `statement_timeout` 20 s on the scratch database; REINDEX with `executeInTransaction=false` in its `.sql.conf`):
-
-| V2 | Default `postgresql.transactional.lock=true` | `=false` |
-|---|---|---|
-| `CREATE INDEX CONCURRENTLY` | waits (`Lock/virtualxid`, blocked by the main connection) until the timeout (57014); leaves an invalid index | applied |
-| `REINDEX INDEX CONCURRENTLY`, `REINDEX TABLE CONCURRENTLY` | the same wait until the timeout; leaves an invalid `_ccnew` index | applied |
-| `REINDEX SCHEMA CONCURRENTLY`, `REINDEX DATABASE CONCURRENTLY` | the same wait until the timeout | applied |
-| `DROP INDEX CONCURRENTLY` | applied, no wait | applied |

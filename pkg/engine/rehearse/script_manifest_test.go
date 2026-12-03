@@ -238,7 +238,7 @@ func TestSourceFacts_Invariants(t *testing.T) {
 }
 
 // #296: under Flyway's default lock only the statements seen to hang with Flyway
-// 13.13.0 are red (pkg/engine/source/flyway/testdata/README.md). DROP INDEX
+// 13.13.0 are red (.ai/specs/research/2026-12-01-migration-tools.md, 1.3). DROP INDEX
 // CONCURRENTLY was seen to finish; the others were not run or do not wait.
 func TestSourceFacts_FlywayLockHangs(t *testing.T) {
 	const completes, unreproduced = "tool_runner_completes", "source_semantics_unreproduced"
