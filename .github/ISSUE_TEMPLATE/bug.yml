@@ -1,0 +1,51 @@
+name: Bug
+description: Something behaves differently than documented
+labels: ["type:fix"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Remove passwords, connection strings and customer data. Report security problems as described in [SECURITY.md](https://github.com/pgairlock/pgairlock/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The exact command and the smallest migration that shows the problem.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: pgairlock version
+      description: Output of `pgairlock version`. For a source build, add the commit.
+    validations:
+      required: true
+  - type: input
+    id: postgres
+    attributes:
+      label: PostgreSQL version of the lab
+      description: "For example 17.12, from `SHOW server_version`. Write `none` if the problem does not involve the lab."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and how you installed pgairlock
+      placeholder: macOS arm64, release binary
+  - type: textarea
+    id: proof
+    attributes:
+      label: Proof JSON
+      description: If the problem is about a verdict or a measurement, drag in the file that `rehearse --out` wrote. It contains the SQL of your migration.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pgairlock doctor`
+      description: Only if the lab or a rehearsal fails. Needs v0.3.0 or later.
+      render: text
