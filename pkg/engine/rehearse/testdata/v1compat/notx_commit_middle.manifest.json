@@ -59,7 +59,7 @@
       "write_stall_budget.public.orders": 200
     },
     "concurrency": 0,
-    "engine_version": "0.2.0-dev",
+    "engine_version": "0.3.0",
     "files": [
       {
         "name": "db/notx_commit_middle.sql",
@@ -74,11 +74,11 @@
     "rules": [
       {
         "id": "PGA001",
-        "version": "2"
+        "version": "3"
       },
       {
         "id": "PGA006",
-        "version": "2"
+        "version": "3"
       },
       {
         "id": "PGA007",
@@ -109,5 +109,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:b85cbb2880eae60c239d41811ab99e7c7fa7a630b1fe22d4778c2860c984dfa9"
+  "manifest_sha": "sha256:c667d845447a7b8811ffd3e44f7bad737632e996e219d75678cd2e35942b5a42"
 }
