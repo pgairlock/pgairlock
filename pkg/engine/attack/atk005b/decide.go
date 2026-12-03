@@ -20,7 +20,9 @@ type Result struct {
 	Status           proof.AttackStatus
 	InWindow         []probe.Sample
 	OutOfWindow      []probe.Sample
-	InWindowMaxMS    float64
+	InWindowMaxMS    float64 // longest total latency, reported only
+	LockLowerMS      float64 // longest proven lock wait of an in-window sample
+	LockUpperMS      float64 // longest lock wait an in-window sample may have had
 	OutOfWindowMaxMS float64
 	SlotsInWindow    int
 }
@@ -42,16 +44,26 @@ func finished(s probe.Sample) time.Time {
 	return s.StartedAt.Add(s.Duration)
 }
 
+// lockBounds bounds the longest single lock wait of a sample. Without an
+// estimate nothing is proven but that it did not exceed the sample's latency.
+func lockBounds(s probe.Sample) (lower, upper float64) {
+	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+	if s.Lock == nil {
+		return 0, ms(s.Duration)
+	}
+	return ms(s.Lock.Lower), ms(s.Lock.Upper)
+}
+
 // Decide splits samples into in-window ([scheduled_at, finished_at] intersects
 // the window; a timed-out sample spans 60 s) and out-of-window, and decides on
-// in-window samples only:
-//   - broke: any in-window stall over the budget (whether or not coverage is complete);
-//   - inconclusive: no window, no slot scheduled inside it, or incomplete
-//     coverage of the window (a hole longer than two intervals, or an in-window
-//     probe error) without a stall over the budget;
-//   - held: otherwise.
+// the lock-wait bounds of in-window samples only (lock_wait/v1):
+//   - broke: any lower bound over the budget (whether or not coverage is complete);
+//   - inconclusive: no window, no slot scheduled inside it, incomplete coverage
+//     of the window (a hole, a late start, a timeout or a probe error), a
+//     dropped lock sampler, or an upper bound over the budget;
+//   - held: otherwise (every upper bound is within the budget).
 //
-// Out-of-window samples are only reported.
+// Total latency and out-of-window samples are only reported.
 func Decide(samples []probe.Sample, w Window, budgetMS int64, interval time.Duration) (Result, string) {
 	var r Result
 	sorted := append([]probe.Sample(nil), samples...)
@@ -61,6 +73,8 @@ func Decide(samples []probe.Sample, w Window, budgetMS int64, interval time.Dura
 		if in {
 			r.InWindow = append(r.InWindow, s)
 			r.InWindowMaxMS = max(r.InWindowMaxMS, stallMS(s))
+			lower, upper := lockBounds(s)
+			r.LockLowerMS, r.LockUpperMS = max(r.LockLowerMS, lower), max(r.LockUpperMS, upper)
 			if !s.ScheduledAt.Before(w.Start) {
 				r.SlotsInWindow++
 			}
@@ -71,9 +85,9 @@ func Decide(samples []probe.Sample, w Window, budgetMS int64, interval time.Dura
 	}
 	budget := float64(budgetMS)
 	switch {
-	case r.InWindowMaxMS > budget:
+	case r.LockLowerMS > budget:
 		r.Status = proof.AttackBroke
-		return r, fmt.Sprintf("an in-window write stall of %.0f ms exceeds the %d ms budget", r.InWindowMaxMS, budgetMS)
+		return r, fmt.Sprintf("an in-window write waited on a lock for at least %.0f ms, over the %d ms budget", r.LockLowerMS, budgetMS)
 	case !w.Observed:
 		r.Status = proof.AttackInconclusive
 		return r, "no build window observed"
@@ -82,23 +96,34 @@ func Decide(samples []probe.Sample, w Window, budgetMS int64, interval time.Dura
 		return r, fmt.Sprintf("no write slot scheduled inside the %.0f ms build window (table too small?)", float64(w.End.Sub(w.Start).Microseconds())/1000)
 	}
 	tol := probe.CoverageTolerance(interval, time.Duration(budgetMS)*time.Millisecond)
-	if hole := coverageHole(r.InWindow, w, tol); hole != "" {
+	if hole := coverageHole(r.InWindow, w, tol, interval); hole != "" {
 		r.Status = proof.AttackInconclusive
 		return r, "incomplete_probe_coverage: " + hole
 	}
+	if r.LockUpperMS > budget {
+		r.Status = proof.AttackInconclusive
+		return r, fmt.Sprintf("the longest in-window lock wait is between %.0f and %.0f ms, so the %d ms budget is not decided", r.LockLowerMS, r.LockUpperMS, budgetMS)
+	}
 	r.Status = proof.AttackHeld
-	return r, fmt.Sprintf("%d in-window samples, max write stall %.0f ms within the %d ms budget", len(r.InWindow), r.InWindowMaxMS, budgetMS)
+	return r, fmt.Sprintf("%d in-window samples, longest lock wait at most %.0f ms, within the %d ms budget (max latency %.0f ms)", len(r.InWindow), r.LockUpperMS, budgetMS, r.InWindowMaxMS)
 }
 
 // coverageHole reports the first part of the window no in-window sample
 // covers (allowing a hole up to tolerance, probe.CoverageTolerance), or an
-// in-window probe error.
-func coverageHole(in []probe.Sample, w Window, tolerance time.Duration) string {
+// in-window probe error, timeout, late start (a probe gap) or sampler drop.
+func coverageHole(in []probe.Sample, w Window, tolerance, interval time.Duration) string {
 	slack := tolerance
 	covered := w.Start
 	for _, s := range in {
-		if s.Err != nil && !s.LowerBound {
+		switch late := s.StartedAt.Sub(s.ScheduledAt); {
+		case s.LowerBound:
+			return "a write probe timed out in the window; elapsed time is not lock time"
+		case s.Err != nil:
 			return fmt.Sprintf("probe error in the window: %v", s.Err)
+		case s.Lock != nil && s.Lock.SamplerErr != nil:
+			return fmt.Sprintf("lock sampler dropped: %v", s.Lock.SamplerErr)
+		case late > 2*interval:
+			return fmt.Sprintf("a write probe started %v late", late)
 		}
 		if s.ScheduledAt.Sub(covered) > slack {
 			return fmt.Sprintf("no sample between %s and %s", covered.Format(time.RFC3339Nano), s.ScheduledAt.Format(time.RFC3339Nano))
