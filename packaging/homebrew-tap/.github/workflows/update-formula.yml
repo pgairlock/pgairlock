@@ -1,0 +1,48 @@
+name: update-formula
+# Writes Formula/pgairlock.rb for the latest stable pgairlock release. It runs here with this repository's own
+# GITHUB_TOKEN, so no token with access to another repository exists. Run it by hand to update at once.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # commits the formula
+
+concurrency:
+  group: update-formula
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Render the formula from the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=pgairlock/pgairlock
+          tag="$(gh api "repos/$source/releases/latest" --jq .tag_name)"
+          if grep -qF "version \"${tag#v}\"" Formula/pgairlock.rb 2>/dev/null; then
+            echo "the formula is already at $tag"
+            exit 0
+          fi
+          release="$RUNNER_TEMP/release"
+          gh release download "$tag" -R "$source" -D "$release" -p '*.tar.gz' -p checksums.txt
+          (cd "$release" && sha256sum --check --ignore-missing --strict checksums.txt)
+          for archive in "$release"/*.tar.gz; do
+            gh attestation verify "$archive" -R "$source" --source-ref "refs/tags/$tag" \
+              --signer-workflow "$source/.github/workflows/release.yml"
+          done
+          mkdir -p Formula
+          ./render-formula.sh "$tag" "$release/checksums.txt" > "$RUNNER_TEMP/pgairlock.rb"
+          ruby -c "$RUNNER_TEMP/pgairlock.rb"
+          mv "$RUNNER_TEMP/pgairlock.rb" Formula/pgairlock.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/pgairlock.rb
+          git commit -m "feat: pgairlock ${tag#v}"
+          git push

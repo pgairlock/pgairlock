@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -232,5 +233,31 @@ func checkWheel(t *testing.T, path, binary string) {
 		if !strings.Contains(record, line) {
 			t.Errorf("%s: RECORD lacks %q", path, line)
 		}
+	}
+}
+
+func TestHomebrewFormula(t *testing.T) {
+	dir := fakeRelease(t)
+	render := func() (string, error) {
+		b, err := exec.Command("bash", "homebrew-tap/render-formula.sh", "v"+testVersion, filepath.Join(dir, "checksums.txt")).Output()
+		return string(b), err
+	}
+	got, err := render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range platforms {
+		b, err := os.ReadFile(filepath.Join(dir, archiveName(testVersion, p)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("url \"https://github.com/pgairlock/pgairlock/releases/download/v%s/%s\"\n      sha256 \"%x\"", testVersion, archiveName(testVersion, p), sha256.Sum256(b))
+		if !strings.Contains(got, want) {
+			t.Errorf("formula lacks\n%s\ngot\n%s", want, got)
+		}
+	}
+	write(t, filepath.Join(dir, "checksums.txt"), []byte("nothing here\n"))
+	if out, err := render(); err == nil || out != "" {
+		t.Errorf("a missing checksum must fail without output, got %q, %v", out, err)
 	}
 }
