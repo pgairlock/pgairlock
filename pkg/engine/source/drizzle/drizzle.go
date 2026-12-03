@@ -30,7 +30,8 @@
 //
 // `--pending history` reads `drizzle.__drizzle_migrations` and selects as the
 // migrator does: the entries whose journal "when" is greater than the largest
-// applied created_at.
+// applied created_at. Drizzle silently skips an unapplied entry whose "when" is
+// not newer: it is not rehearsed, and the proof carries a warning that names it.
 //
 // # Transactions
 //
@@ -52,10 +53,9 @@
 //   - no `package.json`, no PostgreSQL driver in its dependencies, more than
 //     one database driver, or a driver other than `pg` and `postgres` (for
 //     example neon, vercel-postgres, pglite, aws-data-api).
-//   - with `--pending history`: an unapplied entry that Drizzle would silently
-//     skip because its "when" is not newer than the last applied migration, a
-//     history row without created_at, and another table that looks like
-//     Drizzle's history (a custom migrations table or schema).
+//   - with `--pending history`: a history row without created_at, and another
+//     table that looks like Drizzle's history (a custom migrations table or
+//     schema).
 package drizzle
 
 // The package comment above is the generated docs page for --from drizzle
@@ -167,7 +167,7 @@ func (Adapter) Load(opts source.Options) (source.Result, error) {
 	}
 	pending := tags[first:]
 	if opts.Pending.History {
-		if pending, err = selectHistory(j, opts.Pending.Applied); err != nil {
+		if pending, src.Warnings, err = selectHistory(j, opts.Pending.Applied); err != nil {
 			return source.Result{}, err
 		}
 		src.Config["pending"], src.Config["history.table"] = "history", opts.Pending.Applied.Table.String()

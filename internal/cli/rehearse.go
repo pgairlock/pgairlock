@@ -64,8 +64,10 @@ func rehearseCommand(d *Deps) *cobra.Command {
 				if fail != nil {
 					return emit(d, asJSON, start, *fail, 0, nil)
 				}
+				src.warn(d.Stderr, script)
 				if len(script.Script.Statements()) == 0 {
-					return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, fmt.Sprintf("no pending migration statement under %s", src.path("")),
+					msg := strings.Join(append([]string{"no pending migration statement under " + src.path("")}, script.Source.Warnings...), "; ")
+					return emit(d, asJSON, start, failEnv(envelope.CodeInvalidInput, msg,
 						"Check --dir and --pending."), 0, nil)
 				}
 				res, err = runSourceRehearsal(cmd.Context(), &lo, &script)

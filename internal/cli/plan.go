@@ -126,6 +126,7 @@ func planSource(ctx context.Context, d *Deps, start time.Time, src *sourceFlags,
 			"plan --json describes a single file (schema plan.v1), which has no shape for a migration source's segments, batches and origins",
 			"Run pgairlock plan "+src.args()+" without --json, or pgairlock lint --json "+src.args()+"."), 0, nil)
 	}
+	src.warn(d.Stderr, res)
 	pl := scriptPlan(res)
 	env := envelope.OK(nil)
 	return emit(d, false, start, env, envelope.ExitOK, func(w io.Writer) { src.printScriptPlan(w, res, pl) })

@@ -136,6 +136,13 @@ func (s *sourceFlags) path(rel string) string {
 	return filepath.ToSlash(filepath.Join(s.dir, filepath.FromSlash(rel)))
 }
 
+// warn prints the source's warnings: lint and plan write no proof to carry them.
+func (s *sourceFlags) warn(w io.Writer, res source.Result) {
+	for _, m := range res.Source.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", m)
+	}
+}
+
 // args says how to repeat the selection on another command.
 func (s *sourceFlags) args() string {
 	a := fmt.Sprintf("--from %s --dir %s", s.from, s.dir)
