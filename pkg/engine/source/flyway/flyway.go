@@ -56,7 +56,9 @@
 // an advisory lock in an open transaction on a second connection while a
 // non-transactional migration runs. pgairlock does not reproduce that
 // connection: it records the unreproduced fact
-// `flyway.postgresql.transactional.lock`, so the proof is at best amber.
+// `flyway.postgresql.transactional.lock`, so the proof is at best amber. It is
+// red when the migration contains `CREATE INDEX CONCURRENTLY` or
+// `REINDEX … CONCURRENTLY`, which wait for that transaction forever.
 //
 // # Refused
 //

@@ -31,7 +31,7 @@ Every statement is its own batch (Flyway executes each one separately over JDBC)
 
 A migration is non-transactional when one of its statements matches Flyway's PostgreSQL list: `CREATE`/`DROP DATABASE`, `TABLESPACE` or `SUBSCRIPTION`, `ALTER SYSTEM`, `CREATE`/`DROP [UNIQUE] INDEX CONCURRENTLY`, `REINDEX SCHEMA`, `DATABASE` or `SYSTEM`, `VACUUM` and `DISCARD ALL`. `REINDEX … CONCURRENTLY` on an index or table and `DETACH PARTITION … CONCURRENTLY` are not on the list, so Flyway runs them in a transaction, where PostgreSQL rejects them. `executeInTransaction=false` (in `flyway.conf` or the script's `.sql.conf`) runs a migration without a transaction; a script's `.sql.conf` overrides the detection.
 
-With `postgresql.transactional.lock=true` (Flyway's default), Flyway holds an advisory lock in an open transaction on a second connection while a non-transactional migration runs. pgairlock does not reproduce that connection: it records the unreproduced fact `flyway.postgresql.transactional.lock`, so the proof is at best amber.
+With `postgresql.transactional.lock=true` (Flyway's default), Flyway holds an advisory lock in an open transaction on a second connection while a non-transactional migration runs. pgairlock does not reproduce that connection: it records the unreproduced fact `flyway.postgresql.transactional.lock`, so the proof is at best amber. It is red when the migration contains `CREATE INDEX CONCURRENTLY` or `REINDEX … CONCURRENTLY`, which wait for that transaction forever.
 
 ## Refused
 
@@ -81,3 +81,12 @@ docker run --rm --network container:pgairlock-lab -v "$PWD":/td:ro flyway/flyway
 | `dup` | rejected: "Found more than one migration with version 1" |
 
 With the default `postgresql.transactional.lock=true`, `cic` does not finish: `CREATE INDEX CONCURRENTLY` waits (`Lock/virtualxid`) for Flyway's own main connection, which stays `idle in transaction` holding the advisory transaction lock. The adapter records this as an unreproduced fact (`flyway.postgresql.transactional.lock`).
+
+Other concurrent statements, checked the same way on 2026-12-03 (V1 creates `ledger` and an index, V2 is the one statement; `statement_timeout` 20 s on the scratch database; REINDEX with `executeInTransaction=false` in its `.sql.conf`):
+
+| V2 | Default `postgresql.transactional.lock=true` | `=false` |
+|---|---|---|
+| `CREATE INDEX CONCURRENTLY` | waits (`Lock/virtualxid`, blocked by the main connection) until the timeout (57014); leaves an invalid index | applied |
+| `REINDEX INDEX CONCURRENTLY`, `REINDEX TABLE CONCURRENTLY` | the same wait until the timeout; leaves an invalid `_ccnew` index | applied |
+| `REINDEX SCHEMA CONCURRENTLY`, `REINDEX DATABASE CONCURRENTLY` | the same wait until the timeout | applied |
+| `DROP INDEX CONCURRENTLY` | applied, no wait | applied |

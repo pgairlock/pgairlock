@@ -135,9 +135,10 @@ func checkScript(m proof.Manifest, res *source.Result) error {
 // sourceFacts records each source fact as an observation and returns its
 // required invariant: a declared fact is never verified
 // (source_semantics_declared); Flyway's lock transaction with a CREATE INDEX
-// CONCURRENTLY in a non-transactional migration never finishes (verified with
-// Flyway 13.13.0: tool_runner_completes broken); any other fact, or a fact of
-// an unknown kind, is not reproduced (source_semantics_unreproduced).
+// CONCURRENTLY or REINDEX … CONCURRENTLY in a non-transactional migration never
+// finishes (verified with Flyway 13.13.0: tool_runner_completes broken; DROP
+// INDEX CONCURRENTLY does finish); any other fact, or a fact of an unknown kind,
+// is not reproduced (source_semantics_unreproduced).
 func (r *run) sourceFacts() []proof.Invariant {
 	if r.o.Source == nil {
 		return nil
@@ -154,7 +155,7 @@ func (r *run) sourceFacts() []proof.Invariant {
 		}
 		if f.Kind == source.FactUnreproduced && f.Name == proof.FlywayTransactionalLock {
 			for _, s := range r.plan.Statements {
-				if s.File == f.Path && !s.Tool && s.Operation == plan.CreateIndexConcurrently {
+				if s.File == f.Path && !s.Tool && (s.Operation == plan.CreateIndexConcurrently || s.ReindexConcurrently) {
 					kind, typ, value, status = proof.InvToolRunnerCompletes, proof.ObsToolRunnerHang, s.N, proof.StatusBroken
 					break
 				}
