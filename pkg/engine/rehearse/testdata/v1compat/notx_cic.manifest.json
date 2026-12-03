@@ -82,11 +82,15 @@
       {
         "id": "PGA011",
         "version": "1"
+      },
+      {
+        "id": "PGA012",
+        "version": "1"
       }
     ],
     "schema": "pgairlock.manifest/v1",
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:0844ed147c8441b30216b6ebdb131dcc2e75f6e3ee3a4b5f08641f7e795e1f52"
+  "manifest_sha": "sha256:e043514b3c2798a60e45d3ee5fe0bb1905c5945fc00f2f79e72134fc0dd83c55"
 }
