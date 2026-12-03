@@ -10,7 +10,7 @@ inputs:
     required: false
     default: ""
   version:
-    description: Release tag to download (e.g. v0.1.0). The archive is verified against the release checksums.txt.
+    description: Release tag to download (e.g. v0.3.0). The archive is verified against the release checksums.txt.
     required: false
     default: ""
   files:

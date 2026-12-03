@@ -42,7 +42,7 @@ tar -xzf pgairlock_*_linux_amd64.tar.gz pgairlock && sudo mv pgairlock /usr/loca
 
 Also: the container image `ghcr.io/pgairlock/pgairlock:<version>` (distroless, non-root), or from source with Go 1.27+: `go build -o bin/pgairlock ./cmd/pgairlock`. Homebrew, npm and pip packages are coming ([#235](https://github.com/pgairlock/pgairlock/issues/235)).
 
-The latest release is v0.2.0. `pgairlock doctor`, migration sources (`--from`), the GitLab component and lock-wait budgets are on `main` and not released yet; build from source to use them now.
+The latest release is v0.3.0. Coming from v0.2.0, read [upgrading](.github/release-notes/v0.3.0.md#upgrading-from-v020) first.
 
 ## 60-second demo
 
@@ -93,10 +93,10 @@ More: [how it works](https://pgairlock.github.io/pgairlock/how-it-works/) (what 
 
 ## Status
 
-Early: the latest release is [v0.2.0](.github/release-notes/v0.2.0.md); `main` becomes v0.3.0. Release notes and limitations of each version are in [`.github/release-notes/`](.github/release-notes/).
+Early: the latest release is [v0.3.0](.github/release-notes/v0.3.0.md). Release notes and limitations of each version are in [`.github/release-notes/`](.github/release-notes/).
 
 - **PostgreSQL 14 to 18.** CI runs the integration suite on each of the five majors; `pgairlock doctor` warns outside that range.
-- **Measured:** the longest heavyweight-lock wait of each read and write probe against per-table budgets (`lock_wait/v1` on `main`; total probe latency is recorded, not budgeted), row counts and checksums before and after, and the attack outcomes.
+- **Measured:** the longest heavyweight-lock wait of each read and write probe against per-table budgets (`lock_wait/v1`; total probe latency is recorded, not budgeted), row counts and checksums before and after, and the attack outcomes.
 - **Limits:** a proof is **evidence from this workload on this clone**, not a guarantee about production. The workload is synthetic (the probes, plus an optional declared workload replayed on the clone), the data is the lab template, and the engine connects only to a lab on `127.0.0.1`/`localhost`. Stalls not caused by lock waits (I/O, CPU, LWLocks) are observed but not budgeted, and only the tables the plan reports are probed. Each proof lists what it did not check.
 
 Security model: [security](https://pgairlock.github.io/pgairlock/security/), [security-notes.md](security-notes.md) (the tests behind each claim), [SECURITY.md](SECURITY.md) for reporting.

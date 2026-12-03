@@ -28,9 +28,9 @@ import (
 
 // EngineVersion is recorded in the manifest.
 //
-// 0.2.0-dev: stall budgets are judged on lock waits (evaluation lock_wait/v1,
-// spec 2026-12-01-lock-attributed-stalls); approvals of older proofs go stale.
-const EngineVersion = "0.2.0-dev"
+// 0.3.0: stall budgets are judged on lock waits (evaluation lock_wait/v1, spec
+// 2026-12-01-lock-attributed-stalls); approvals of older proofs go stale.
+const EngineVersion = "0.3.0"
 
 // DefaultBudgetMS is the default read and write stall budget per table (spike: 200 ms).
 const DefaultBudgetMS = 200

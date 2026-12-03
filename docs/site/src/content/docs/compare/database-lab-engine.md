@@ -6,7 +6,7 @@ sidebar:
   order: 5
 ---
 
-Statements about Database Lab Engine (DBLab) link to its own documentation or source, checked 2026-12-03 (DBLab v4.2.2). Statements about pgairlock describe the `main` branch on that date.
+Statements about Database Lab Engine (DBLab) link to its own documentation or source, checked 2026-12-03 (DBLab v4.2.2). Statements about pgairlock describe v0.3.0.
 
 Of the tools compared here, DBLab is the closest to pgairlock: both run a migration on a clone before it reaches production.
 

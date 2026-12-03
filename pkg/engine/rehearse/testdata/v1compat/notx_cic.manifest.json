@@ -42,7 +42,7 @@
       "write_stall_budget.public.customer_interactions": 200
     },
     "concurrency": 0,
-    "engine_version": "0.2.0-dev",
+    "engine_version": "0.3.0",
     "files": [
       {
         "name": "db/notx_cic.sql",
@@ -57,11 +57,11 @@
     "rules": [
       {
         "id": "PGA001",
-        "version": "2"
+        "version": "3"
       },
       {
         "id": "PGA006",
-        "version": "2"
+        "version": "3"
       },
       {
         "id": "PGA007",
@@ -92,5 +92,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:e043514b3c2798a60e45d3ee5fe0bb1905c5945fc00f2f79e72134fc0dd83c55"
+  "manifest_sha": "sha256:d714bea2a0ad910e2296c12c4260cde1e4a85b608910ca4d5cb5387603a419ce"
 }

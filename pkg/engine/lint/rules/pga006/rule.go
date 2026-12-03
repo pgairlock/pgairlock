@@ -31,7 +31,7 @@ type rule struct{}
 
 func init() { lint.Register(rule{}) }
 
-func (rule) Version() string { return "2" }
+func (rule) Version() string { return "3" }
 
 func (rule) ID() string        { return ID }
 func (rule) Aliases() []string { return []string{"require-timeout-settings"} }

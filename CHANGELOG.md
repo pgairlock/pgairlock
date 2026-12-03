@@ -2,6 +2,90 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-03
+
+### Added
+
+- **cli:** `pgairlock doctor` checks the lab and prints a fix for each problem (#278)
+- **engine:** Plan and rehearse execution scripts of several segments and batches (#283)
+- **probe:** Lock-wait sampler, estimator and judge for lock-attributed stalls (#284)
+- **source:** Flyway 13 adapter turns a migrations directory into an execution script (#291)
+- **gallery:** Case schema, runner and the Railway plain-index case (#293)
+- **cli:** `--from flyway --dir` on `lint`, `plan` and `rehearse` (#300)
+- **source:** Prisma Migrate and Drizzle Kit adapters (#301)
+- **cli:** `--from prisma` and `--from drizzle`, `--prisma-parse` (#302)
+- **gallery:** Generated docs pages and proof provenance (#303)
+- **source:** `--pending history` selects Flyway migrations from `flyway_schema_history` (#305)
+- **api:** Change requests carry migration sources; one loader for CLI, REST and MCP (#308)
+- **gitlab:** CI/CD component runs lint and rehearsal and posts the proof on the merge request (#309)
+- **action:** `from`/`dir` inputs rehearse migration sources and publish v2 proofs (#312)
+- **ci, clone:** Integration tests on PostgreSQL 14 to 18; clones work on 14 (#313)
+- **gallery:** GoCardless case: foreign key recreation queued behind a long read (#314)
+- **docs:** Generated CLI, MCP, rule, attack and migration-source reference; docs tests (#315)
+- **attack:** ATK-006 holds an autovacuum-style lock while the migration runs (#318) (breaking)
+- **packaging:** npm packages, Python wheels and a Homebrew formula can be built from the release archives; none is published yet (#320, #327)
+- **console:** Lock-wait bounds for `lock_wait/v1` proofs (#325)
+- **gallery:** GitLab case: migration blocked by a wraparound prevention vacuum (#329)
+- **source:** Flyway default schema other than `public` (#330)
+- **docs:** Comparison pages with dated, sourced claims (#332)
+- **docs:** Contributor guide, issue forms and support page (#333)
+- **lint:** PGA012 flags a foreign key added without `NOT VALID` (#337) (breaking)
+- **source:** `--pending history` for Prisma and Drizzle (#338)
+- **lint:** Ignore comments and tool-specific fixes for migration sources (#339)
+- **source:** Warn in the proof about a migration Drizzle skips (#340)
+- **case-study:** ATK-003 breaks V2 and V7 on the re-run; V10 drops first and is green (#218)
+
+### Changed
+
+- **attack:** ATK-003 breaks when an `IF NOT EXISTS` re-run leaves an invalid index (#214) (breaking)
+- **proof:** Evaluation mode `lock_wait/v1`: stall budgets judged on lock-wait bounds (#287)
+- **rehearse:** Write `lock_wait/v1` proofs: stall budgets judged on lock-wait bounds (#288) (breaking)
+- **proof:** Manifest and proof v2 for execution scripts, source facts in the verdict (#297)
+- **attack:** ATK-005b judges the write budget on lock waits (#324) (breaking)
+- **rehearse:** Load existing constraints so dropping a foreign key is modelled (#310)
+- **engine:** Engine version 0.3.0, PGA001 and PGA006 version 3; existing approvals go stale (#331)
+
+### Fixed
+
+- **plan:** Model `DROP INDEX IF EXISTS` of an index the file creates later (#217)
+- **rehearse:** Report a failed clone drop in the proof (#222)
+- **action:** Report lint errors with a green proof as a lint failure (#322)
+- **cli:** `lab init` repairs roles and config beside a valid template (#335)
+- **source:** `REINDEX … CONCURRENTLY` hangs under the Flyway transactional lock and is red (#336)
+- **lint:** PGA001 and PGA006 skip tables the same file created under unqualified names (#328)
+
+### Security
+
+- **merge-gate:** A review marker by the PR's own author approves nothing (#224)
+- **guard:** Fold Unicode look-alikes before matching protected gates (#273)
+
+### Maintenance
+
+- **ai:** Add two lesson candidates to the inbox (#210)
+- **scripts:** Whose-move report from the API and a maintainer-only block label (#211)
+- **maintenance:** Weekly queue and health report on a maintenance issue (#212)
+- **scripts:** Treat a check with a conclusion as done in pr-queue (#213)
+- **ai-review:** Reviewer prompt evals with seeded and clean cases (#215)
+- **ruleset:** Keep the main ruleset as code and report drift weekly (#219)
+- **stale:** Label inactive PRs after 24 h and close them after 72 h (#220)
+- **pr-policy:** Size, stack and WIP limits checked on every PR (#221)
+- **skill:** Every command, flag, rule, attack and MCP tool the skill names exists (#223)
+- **attack:** Move every attack's status decision into `decide.go` (#225)
+- **guard:** Protect attack `decide.go` and lint fixtures; allow creating new gate files (#227)
+- **merge-gate:** Review markers come from the pgairlock-reviewer App (#228)
+- **specs:** Map v0.3.0 stories and epics to issues (#259)
+- **spec:** Failure gallery format, runner and page rules (#274)
+- **spec:** Migration sources: adapters with each tool's transaction semantics (#275)
+- **spec:** Migration sources: batch boundaries in autocommit segments, rolled-back Prisma rows (#276)
+- **ci:** Pass the Claude review to the ai-review gate as an artifact (#279)
+- **spec:** Lock-attributed stalls: budgets judge lock waits, latency stays an observation (#281)
+- **guard:** Protect `lab/gallery`: new case directories creatable, existing cases sealed (#290)
+- **first-proof:** A clean machine reaches the first proof in under 5 minutes (#316, #319)
+- **readme:** Lead with the problem, a real proof and a runnable demo (#317)
+- **docs:** Compare quoted outputs with real output (#323)
+- **spec:** ATK-005b judges the write budget on lock waits (#326)
+- **clone:** A slow server no longer expires the lease in the ownership test (#341)
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

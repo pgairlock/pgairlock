@@ -49,7 +49,7 @@
       "write_stall_budget.public.customer_interactions": 200
     },
     "concurrency": 0,
-    "engine_version": "0.2.0-dev",
+    "engine_version": "0.3.0",
     "files": [
       {
         "name": "db/tx_index.sql",
@@ -64,11 +64,11 @@
     "rules": [
       {
         "id": "PGA001",
-        "version": "2"
+        "version": "3"
       },
       {
         "id": "PGA006",
-        "version": "2"
+        "version": "3"
       },
       {
         "id": "PGA007",
@@ -99,5 +99,5 @@
     "server_version_num": 170002,
     "workload_sha": "sha256:04ea36a44e172e4cc11cb729ba03929e60a58bc8c382f2a2387292ac4e8fb380"
   },
-  "manifest_sha": "sha256:0d177f6be95c947d668d223dfedbde598c339489abe8f6bac1fb5de66634d1d0"
+  "manifest_sha": "sha256:bd3020fe10339524c07750b1abe53230b9afae7f2092b5e0cdbac2bda16b0fd6"
 }
