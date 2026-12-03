@@ -67,7 +67,7 @@ func TestSpec_Validation(t *testing.T) {
 	}{
 		{Spec{}, "tool is required"},
 		{Spec{Tool: "liquibase"}, `unknown migration tool "liquibase" (supported: drizzle, flyway, prisma)`},
-		{Spec{Tool: "flyway", Pending: "latest"}, "want all or after:<id>"},
+		{Spec{Tool: "flyway", Pending: "latest"}, "want all, after:<id> or history"},
 		{Spec{Tool: "flyway", PrismaParse: "split"}, "prisma_parse needs tool prisma"},
 		{Spec{Tool: "prisma", PrismaParse: "maybe"}, "want split or whole"},
 		{Spec{Tool: "flyway", Dir: "../x"}, "dir"},
@@ -138,5 +138,16 @@ func TestLoadFiles_DirAndRoot(t *testing.T) {
 	}
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("a migrations dir below the virtual root changes the script")
+	}
+}
+
+// Review of #305: pending "history" needs the history read from the lab; REST
+// and MCP cannot supply it, so the loader refuses instead of selecting all.
+func TestHistoryWithoutAppliedIsRefused(t *testing.T) {
+	for _, tool := range []string{"flyway", "prisma", "drizzle"} {
+		_, err := LoadFiles(Spec{Tool: tool, ToolVersion: "13.13.0", Pending: "history"}, map[string][]byte{"V1__a.sql": []byte("SELECT 1;\n")})
+		if err == nil || !strings.Contains(err.Error(), "history") {
+			t.Errorf("%s: err = %v, want a refusal of pending history", tool, err)
+		}
 	}
 }

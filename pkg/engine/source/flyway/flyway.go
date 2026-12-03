@@ -161,7 +161,14 @@ func (a Adapter) Load(opts source.Options) (source.Result, error) {
 	src.Files = append(src.Files, files...)
 	slices.SortFunc(src.Files, func(x, y source.File) int { return strings.Compare(x.Path, y.Path) })
 
-	pending, err := selectPending(migs, opts.Pending)
+	var pending []migration
+	if opts.Pending.History {
+		pending, err = cfg.selectHistory(migs, opts.Pending.Applied)
+		src.Config["pending"] = "history"
+		src.Config["history.table"] = source.HistoryTable{Schema: "public", Table: cfg.table}.String()
+	} else {
+		pending, err = selectPending(migs, opts.Pending)
+	}
 	if err != nil {
 		return source.Result{}, err
 	}

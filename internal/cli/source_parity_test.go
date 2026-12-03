@@ -70,7 +70,7 @@ func TestSourceParity_CLI_MCP_Action(t *testing.T) {
 
 			// CLI and Action: --from flyway --dir <dir> --tool-version 13.13.0.
 			src := sourceFlags{from: "flyway", dir: dir, pending: "all", toolVersion: "13.13.0"}
-			res, fail := src.load(sourceAdapters["flyway"], source.Pending{})
+			res, fail := src.load(context.Background(), sourceAdapters["flyway"], source.Pending{})
 			if fail != nil {
 				t.Fatalf("cli: %+v", fail.Error)
 			}

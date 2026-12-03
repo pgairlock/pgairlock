@@ -20,9 +20,16 @@ case "$1 $2" in
            {"number":2,"title":"b","createdAt":"2025-11-23T00:00:00Z","mergedAt":"2025-11-23T03:00:00Z"},
            {"number":3,"title":"c","createdAt":"2025-11-23T00:00:00Z","mergedAt":"2025-11-23T10:00:00Z"},
            {"number":4,"title":"too old","createdAt":"2025-11-01T00:00:00Z","mergedAt":"2025-11-17T00:00:00Z"}]' ;;
-  "run list") echo '[{"workflowName":"ci","event":"push","conclusion":"failure","url":"u1","createdAt":"2025-11-22T00:00:00Z"},
+  "run list") if [[ " $* " == *" --workflow first-proof.yml "* ]]; then
+      [[ -n "${FAKE_NO_FIRST_PROOF:-}" ]] && { echo '[]'; exit 0; }
+      echo '[{"databaseId":42,"conclusion":"success","createdAt":"2025-11-24T05:40:00Z","url":"u42"}]'; exit 0; fi
+    echo '[{"workflowName":"ci","event":"push","conclusion":"failure","url":"u1","createdAt":"2025-11-22T00:00:00Z"},
            {"workflowName":"ci","event":"push","conclusion":"success","url":"u2","createdAt":"2025-11-22T00:00:00Z"},
            {"workflowName":"guards","event":"push","conclusion":"cancelled","url":"u3","createdAt":"2025-11-22T00:00:00Z"}]' ;;
+  "run download") [[ " $* " == *" 42 "*" -n first-proof "* ]] || { echo "bad download: $*" >&2; exit 9; }
+    a="$*"; d="${a##* -D }"; d="${d%% *}"; mkdir -p "$d"
+    echo '{"version":"v0.2.0","ok":true,"total_ms":125400,"first_proof_ms":98000,"limit_ms":300000,
+      "steps":[{"name":"install (release v0.2.0)","ms":2345,"status":"ok"},{"name":"2. Demo template","ms":61000,"status":"ok"}]}' > "$d/first-proof.json" ;;
   "api repos/o/r/rulesets") echo '[{"id":7,"name":"main rules"}]' ;;
   "api repos/o/r/rulesets/7") echo "{\"name\":\"main rules\",\"target\":\"branch\",\"enforcement\":\"${FAKE_ENFORCEMENT:-active}\",\"conditions\":{},\"rules\":[{\"type\":\"deletion\"}],\"bypass_actors\":[]}" ;;
   "issue list") echo '[{"number":9,"title":"newer","createdAt":"2025-11-10T00:00:00Z"},{"number":8,"title":"older","createdAt":"2025-10-01T00:00:00Z"}]' ;;
@@ -44,6 +51,10 @@ has "2 open; oldest: #8 older; #9 newer." "follow-ups oldest first"
 has "2 candidate(s)." "lesson inbox counted"
 has "- 2025-11-21: two" "inbox lines listed"
 has "- ruleset 'main rules' matches .github/rulesets/main.json" "ruleset in sync"
+has "Latest run 2025-11-24T05:40:00Z: success (u42)" "first-proof run linked"
+has "v0.2.0: total 125.4 s (limit 300 s), first proof after 98.0 s; install (release v0.2.0) 2.3 s, 2. Demo template 61.0 s." "first-proof timings"
+out="$(FAKE_NO_FIRST_PROOF=1 bash "$tmp/repo/scripts/weekly-report.sh" 7 o/r)" || { echo "FAIL weekly-report.sh exited $? without a first-proof run"; exit 1; }
+has "No first-proof run yet." "missing first-proof run is not fatal"
 out="$(FAKE_ENFORCEMENT=evaluate bash "$tmp/repo/scripts/weekly-report.sh" 7 o/r)" || { echo "FAIL weekly-report.sh exited $? on drift"; exit 1; }
 has "**drift** (rc 1)" "ruleset drift is reported, not fatal"
 has '+  "enforcement": "evaluate",' "drift shows the live value"

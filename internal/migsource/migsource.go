@@ -99,12 +99,32 @@ func (s Spec) options() (source.Options, error) {
 // LoadDir reads the migrations under dir (the CLI and the Action) with the
 // adapter a, which the caller selected for s.Tool.
 func LoadDir(a source.Adapter, s Spec, dir string) (source.Result, error) {
+	return LoadDirApplied(a, s, dir, nil)
+}
+
+// LoadDirApplied is LoadDir with the tool's history already read (pending
+// "history"): the applied set the adapter selects against.
+func LoadDirApplied(a source.Adapter, s Spec, dir string, applied *source.History) (source.Result, error) {
 	opts, err := s.options()
 	if err != nil {
 		return source.Result{}, err
 	}
 	opts.Dir = dir
+	opts.Pending.Applied = applied
+	if err := needsHistory(opts.Pending); err != nil {
+		return source.Result{}, err
+	}
 	return a.Load(opts)
+}
+
+// needsHistory refuses pending "history" without the history read from the
+// lab: REST and MCP cannot read it, and an adapter given no history must never
+// fall back to selecting every migration (review of #305).
+func needsHistory(p source.Pending) error {
+	if p.History && p.Applied == nil {
+		return errors.New(`pending "history" needs the tool's history table read from the lab (the CLI's --pending history); it is not available here: use "all" or "after:<id>"`)
+	}
+	return nil
 }
 
 // ValidPath accepts a relative, slash-separated, clean path of valid UTF-8
@@ -179,8 +199,11 @@ func mapsKeys(m map[string][]byte) func(func(string) bool) {
 // the result and in a *source.SemanticsError are relative to s.Dir, as with
 // LoadDir.
 func LoadFiles(s Spec, files map[string][]byte) (source.Result, error) {
-	a, _, err := s.Resolve()
+	a, opts, err := s.Resolve()
 	if err != nil {
+		return source.Result{}, err
+	}
+	if err := needsHistory(opts.Pending); err != nil {
 		return source.Result{}, err
 	}
 	if err := ValidFiles(files); err != nil {
