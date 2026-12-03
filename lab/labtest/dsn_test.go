@@ -59,3 +59,17 @@ func TestDSN_RequireDB(t *testing.T) {
 		t.Fatalf("with a DSN: got %q, skipped %q, failed %q", got, f.skipped, f.failed)
 	}
 }
+
+// Tests create databases and roles, so a DSN with any non-loopback host fails.
+func TestDSN_LoopbackOnly(t *testing.T) {
+	for v, ok := range map[string]bool{
+		"postgres://u@127.0.0.1:55432/db": true, "postgres://u@localhost:5432/db": true, "postgres://u@[::1]/db": true,
+		"postgres://u@db.example.com/db": false, "postgres://u@localhost,db.example.com/db": false, "host=10.0.0.5 user=u": false,
+	} {
+		t.Setenv(EnvDSN, v)
+		f := &fakeTB{}
+		if got := dsn(f); (got == v && f.failed == "") != ok {
+			t.Errorf("%s: got %q, failed %q", v, got, f.failed)
+		}
+	}
+}

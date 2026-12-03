@@ -12,8 +12,7 @@ import (
 )
 
 // HistoryTable implements source.HistorySource: flyway.table (default
-// flyway_schema_history) in the default schema, which this adapter only
-// supports as public.
+// flyway_schema_history) in the default schema.
 func (Adapter) HistoryTable(opts source.Options) (source.HistoryTable, error) {
 	if err := checkVersion(opts.ToolVersion); err != nil {
 		return source.HistoryTable{}, err
@@ -22,7 +21,7 @@ func (Adapter) HistoryTable(opts source.Options) (source.HistoryTable, error) {
 	if err != nil {
 		return source.HistoryTable{}, err
 	}
-	return source.HistoryTable{Tool: "flyway", Schema: "public", Table: cfg.table}, nil
+	return source.HistoryTable{Tool: "flyway", Schema: cfg.schema(), Table: cfg.table}, nil
 }
 
 // checksum is Flyway's checksum of one script (ChecksumCalculator.java at

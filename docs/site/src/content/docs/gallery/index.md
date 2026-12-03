@@ -11,6 +11,7 @@ Each case is a public Postgres migration incident that pgairlock reproduces on i
 
 | Case | Incident | Reproduced | Incident migration | Fixed migration |
 |---|---|---|---|---|
+| [Migration blocked by a wraparound prevention vacuum](gitlab-2026-08-05/) | 2026-08-05 | the migration's DDL kept from running by a wraparound prevention vacuum's lock (staged as a SHARE UPDATE EXCLUSIVE holder); the DDL failing to get its lock within its 2 s lock_timeout (55P03) | red | green |
 | [Foreign key recreation queued behind a long read](gocardless-2015-05-27/) | 2015-05-27 | the ALTER TABLE that drops and recreates the foreign key queued behind a long-running read on the referenced table; reads of the referenced table piling up behind the queued ALTER TABLE | red | green |
 | [Plain index build on a large table](railway-2025-10-28/) | 2025-10-28 | write stall while a non-concurrent index builds | red | green |
 
