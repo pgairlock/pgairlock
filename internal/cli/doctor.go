@@ -75,7 +75,18 @@ var doctorConnect = func(ctx context.Context, dsn string, port int) (labInspecto
 	return pgxLab{c}, nil
 }
 
-const labUpCmd = "docker compose -f lab/compose.yaml up -d"
+// labContainer is the lab container the README and the quickstart start; the fixes below name it.
+const labContainer = "pgairlock-lab"
+
+// labUpFix starts the documented lab container, or creates it publishing the inspected lab port.
+func labUpFix(in doctorInputs) string {
+	port := uint16(golden.DefaultLabPort)
+	if p, err := golden.LabPort(in.port); err == nil {
+		port = p
+	}
+	return fmt.Sprintf("start the lab: docker start %s, or create it: docker run -d --name %s -p 127.0.0.1:%d:5432 -e POSTGRES_PASSWORD=lab postgres:17 -c log_lock_waits=on -c deadlock_timeout=10ms",
+		labContainer, labContainer, port)
+}
 
 // labInitFix is the lab init command for the inspected lab and template; force when it exists but is not valid.
 // An endpoint given as a flag is carried over (lab init takes --dsn and reads the port from the environment),
@@ -158,7 +169,7 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 		skip("lab_connect", "lab_endpoint")
 	} else if lab, err = in.connect(ctx, in.dsn, in.port); err != nil {
 		lab = nil
-		add("lab_connect", checkFail, err.Error(), "start the lab: "+labUpCmd)
+		add("lab_connect", checkFail, err.Error(), labUpFix(in))
 	} else {
 		defer lab.Close()
 		add("lab_connect", checkPass, "connected as "+cfg.User, "")
@@ -168,9 +179,9 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 	if lab == nil {
 		skip("server_version", "lab_connect")
 	} else if v, err := lab.ServerVersionNum(ctx); err != nil {
-		add("server_version", checkFail, err.Error(), "check the lab server log: docker compose -f lab/compose.yaml logs lab")
+		add("server_version", checkFail, err.Error(), "check the lab server log: docker logs "+labContainer)
 	} else if detail := fmt.Sprintf("PostgreSQL %d (server_version_num %d)", v/10000, v); v < 140000 || v >= 190000 {
-		add("server_version", checkWarn, detail+"; supported: 14 to 18", "run the lab on PostgreSQL 14 to 18 (image: postgres:17 in lab/compose.yaml)")
+		add("server_version", checkWarn, detail+"; supported: 14 to 18", "run the lab on PostgreSQL 14 to 18 (the documented lab uses the image postgres:17)")
 	} else {
 		add("server_version", checkPass, detail, "")
 	}
@@ -223,7 +234,7 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 	case lab == nil:
 		skip("template", "lab_connect")
 	case tmplErr != nil:
-		add("template", checkFail, tmplErr.Error(), "check the lab server log: docker compose -f lab/compose.yaml logs lab")
+		add("template", checkFail, tmplErr.Error(), "check the lab server log: docker logs "+labContainer)
 	case !tmplFound:
 		add("template", checkFail, fmt.Sprintf("database %q does not exist", in.template), labInitFix(in, false))
 	case !tmpl.IsTemplate || tmpl.AllowConn:
@@ -235,7 +246,7 @@ func runDoctor(ctx context.Context, in doctorInputs) []doctorCheck {
 		skip("disk", "template")
 	} else {
 		add("disk", checkSkip, fmt.Sprintf("pgairlock cannot see the server's free disk space; each clone needs about %s free on the lab data volume", humanBytes(tmpl.Size)),
-			"docker compose -f lab/compose.yaml exec lab df -h /var/lib/postgresql/data")
+			"docker exec "+labContainer+" df -h /var/lib/postgresql/data")
 	}
 	return out
 }

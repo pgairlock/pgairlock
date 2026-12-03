@@ -63,7 +63,8 @@ INSERT INTO flyway_schema_history VALUES (1, '1', 'ledger', 'SQL', 'V1__ledger.s
 	}
 
 	// V1 is in the template: rehearsing it again would fail on CREATE TABLE.
-	_, p := rehearseSource(t, env, cfg, dir, envelope.ExitAmber, "--pending", "history")
+	// Red: ATK-006 holds a vacuum's lock, and a plain CREATE INDEX without a lock_timeout queues writes behind it.
+	_, p := rehearseSource(t, env, cfg, dir, envelope.ExitFindings, "--pending", "history")
 	if got := p.Change.Source.Pending; !reflect.DeepEqual(got, []string{"2"}) {
 		t.Errorf("rehearsed %v, want only [2]", got)
 	}
